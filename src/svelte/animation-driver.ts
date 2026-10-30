@@ -6,7 +6,8 @@
  * 分工：计划生成归 animation-plan.ts（时间线/次序/目标）；节点进场/退场走 Svelte
  * `transition:`（唯一能延后摘 DOM 的机制，参数由 `nodeTransitionParams` 在过渡开始
  * 那刻给出）；边生长/箭头/镜头走自有 rAF（animation-edge.ts / animation-camera.ts）。
- * `lift` 效果归 22——本驱动只出接口与占位（`noop`），不实现抬升视觉。
+ * `lift` 频道由本驱动的 `openLift()`/`lift()` 实装（票 22：flip/grow/center 开场帧；
+ * 退场淡出归视图层 LiftOverlay）。
  *
  * 收口（永不 reject）：正常到终点 `{completed:true}`（镜头被接管 +
  * `cameraInterrupted:true`）；同频道顶替 `superseded`；signal/手动 abort
@@ -66,6 +67,9 @@ export interface RendererAnimationDriver extends AnimationDriver {
   /** 抬升开场（票 22，controller 侧车经可选方法读取）：按视图 lift 选项与当前镜头
    * 构图并起 lift 频道 run；lift 关档/无配置 → instant（不刷 DOM）。 */
   openLift(node: CanvasNode): AnimationRun;
+  /** run 变更订阅（票 15 剔除消费）：run 起与 settle 各通知一次；instant 不入表不通知。
+   * 返回退订面。 */
+  subscribeRuns(listener: () => void): () => void;
 }
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
@@ -88,6 +92,7 @@ class AnimationDriverImpl implements RendererAnimationDriver {
   private readonly clock = new FrameClock();
   /** 抬升轨独立时钟（与 graph 轨并行互不取消——频道间并行的调度面）。 */
   private readonly liftClock = new FrameClock();
+  private readonly runListeners = new Set<() => void>();
   private activeEntry: EntryState | undefined;
   private removalWindow: RemovalWindow | undefined;
 
@@ -145,16 +150,17 @@ class AnimationDriverImpl implements RendererAnimationDriver {
   }
 
   /** 抬升开场 run（票 22，21 §4）：卡片刻度由 request 给出；rAF 逐帧写卡片 inline
-   * transform/opacity（与背板淡入），终态/中断撤净（视图层退场从终态淡出）。 */
+   * transform/opacity（与背板淡入）。completed/superseded/disposed 撤净 inline 覆写；
+   * `aborted` 保留末帧——视图层退场窗口从当前视觉淡出（21 §4）。 */
   lift(request: LiftRunRequest): AnimationRun {
     this.settleCurrent('lift', 'superseded');
     const hostConfig = resolveAnimationConfig(this.host.config());
-    const duration = request.config.duration;
-    if (gatedByMode(hostConfig) || duration <= 0) {
+    if (gatedByMode(hostConfig) || request.config.duration <= 0) {
       return this.instant('lift', { completed: true, instant: true });
     }
     const run = new ChannelRun('lift');
     this.runs.set('lift', run);
+    this.notifyRuns();
     const card = this.liftElement('[data-fl-lift]');
     const backdrop = this.liftElement('[data-fl-lift-backdrop]');
     const start = liftStartDescriptor({
@@ -166,15 +172,16 @@ class AnimationDriverImpl implements RendererAnimationDriver {
     });
     const startTime = now();
     applyLiftFrame(card(), backdrop(), start, 0);
-    run.onSettle(() => {
+    run.onSettle((result) => {
       this.liftClock.cancel();
-      clearLiftFrame(card(), backdrop());
+      if (result.reason !== 'aborted') clearLiftFrame(card(), backdrop());
       if (this.runs.get('lift') === run) this.runs.delete('lift');
+      this.notifyRuns();
     });
     const step = (): void => {
       if (run.isSettled) return;
       const elapsed = now() - startTime;
-      const progress = Math.min(1, elapsed / duration);
+      const progress = Math.min(1, elapsed / request.config.duration);
       applyLiftFrame(card(), backdrop(), start, ANIM_EASING[request.config.easing](progress));
       if (progress >= 1) {
         run.settle({ completed: true });
@@ -215,6 +222,13 @@ class AnimationDriverImpl implements RendererAnimationDriver {
     return this.runs.get(channel);
   }
 
+  subscribeRuns(listener: () => void): () => void {
+    this.runListeners.add(listener);
+    return () => {
+      this.runListeners.delete(listener);
+    };
+  }
+
   private beginGraph(plan: GraphPlan): AnimationRun {
     const run = new ChannelRun('graph');
     this.runs.set('graph', run);
@@ -222,6 +236,7 @@ class AnimationDriverImpl implements RendererAnimationDriver {
     const tracks = this.createTracks(plan);
     run.onSettle(() => this.closeRun(run, plan, tracks));
     this.scheduleFrames(run, plan, tracks);
+    this.notifyRuns();
     return run;
   }
 
@@ -270,6 +285,12 @@ class AnimationDriverImpl implements RendererAnimationDriver {
     tracks.edge?.finish();
     if (this.activeEntry === plan.entry) this.activeEntry = undefined;
     if (this.runs.get('graph') === run) this.runs.delete('graph');
+    this.notifyRuns();
+  }
+
+  /** run 起/落通知（票 15 剔除消费）：钉住集随 run 结束即时失效，剔除派生面重算。 */
+  private notifyRuns(): void {
+    for (const listener of [...this.runListeners]) listener();
   }
 
   private settleCurrent(channel: AnimationChannel, reason: AnimationResultReason): void {

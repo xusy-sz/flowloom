@@ -20,7 +20,7 @@ import type {
   AnimationDriver,
   EntryTargets,
   FlyPlan,
-} from './controller-types';
+} from './animation-types';
 import type { AnimationRun } from '../kernel/index';
 import type { LiftSlot } from './lift-slot';
 

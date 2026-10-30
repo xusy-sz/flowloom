@@ -118,6 +118,22 @@ describe('节点窗口编排（05 §4 错峰次序 = (y,x,id) 升序）', () => 
     expect(driver.pinnedEdgeIds().size).toBe(0);
     nodeOnly.abort('aborted');
   });
+
+  it('subscribeRuns：run 起与 settle 各一次；退订后不再通知（票 15 复核）', () => {
+    const { driver } = setup({ node: { duration: 100 } });
+    let calls = 0;
+    const off = driver.subscribeRuns(() => {
+      calls += 1;
+    });
+    const run = driver.entry(targets(['a']), {});
+    expect(calls).toBe(1);
+    run.abort('aborted');
+    expect(calls).toBe(2);
+    off();
+    const again = driver.entry(targets(['a']), {});
+    again.abort('aborted');
+    expect(calls).toBe(2);
+  });
 });
 
 describe('配置按 run 缓存（改配置只影响下一次）', () => {

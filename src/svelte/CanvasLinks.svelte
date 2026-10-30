@@ -8,8 +8,8 @@
    * 走中性缺省）。票 13 增聚焦/调暗标记：focus prop 自查 id 落边轨道 path+箭头
    * path 的 data-fl-focus/data-fl-dim（箭头随边；零内建视觉）。票 15 增剔除面：
    * cull prop 过滤边/端口点/中继点与跨线桥输入集，svg 携挂载边数读数。票 20 增
- * 缩放档：低配档只留骨架路径（无箭头/中继点/桥、端口点只给回全量节点），svg 根
- * `data-fl-lod`=基准档（不受逐节点覆盖影响）。不出 barrel。 */
+   * 缩放档：低配档只留骨架路径（无箭头/中继点/桥、端口点只给回全量节点），svg 根
+   * `data-fl-lod`=基准档（不受逐节点覆盖影响）。不出 barrel。 */
   import type {
     Bounds,
     CanvasGraphState,

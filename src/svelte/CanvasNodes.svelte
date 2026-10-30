@@ -28,11 +28,11 @@
    * 身份优先——用户裁定），标题条以下内容区交 nodeComponents[typeId] 组件填满；无
    * 端口行/widget 行/折叠钮；未注册组件=空内容区（不回退三段式——内核几何/锚点已
    * 按 content 算）。默认档 DOM 零变化（无 data-fl-chrome 钩）。票 14 增只读姿态：
- * readOnly prop 下折叠 chevron 不渲染（标题条抽 NodeHeader 内件）；供件原样收
- * readOnly（widget 五型 disabled、内容组件加性 prop），DOM/盒契约其余零变化。票 20
- * 增缩放档（19 §3）：实际档位=基准档∪逐节点回全量集；低配根零子树（只去阴影，
- * 视觉全宿主 CSS）、中间档=标题条+内容、全量档逐字如旧；行块抽 NodePortRows/
- * NodeWidgetRows 守 400 行红线。 */
+   * readOnly prop 下折叠 chevron 不渲染（标题条抽 NodeHeader 内件）；供件原样收
+   * readOnly（widget 五型 disabled、内容组件加性 prop），DOM/盒契约其余零变化。票 20
+   * 增缩放档（19 §3）：实际档位=基准档∪逐节点回全量集；低配根零子树（只去阴影，
+   * 视觉全宿主 CSS）、中间档=标题条+内容、全量档逐字如旧；行块抽 NodePortRows/
+   * NodeWidgetRows 守 400 行红线。 */
   import type { CanvasController } from './controller';
   import type { CanvasGraphState, CanvasNode, LodTier } from '../kernel/index';
   import {

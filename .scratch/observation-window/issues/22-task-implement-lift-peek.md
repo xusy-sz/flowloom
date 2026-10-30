@@ -34,3 +34,7 @@ AFK
 - **测试/门禁**：新测 62 面 1167/1167（纯函数 17、controller 12、驱动 5、jsdom 28）；`npm run check` 全绿；`npm run play:build` 通过；`dist` 不重建（仅 `dist/tokens.css` 原样同步——`dist-shape` 逐字节测试）。
 - **文档**：`docs/usage.md` + `usage.en.md` 新「抬升查看（细节卡）/ Lift peek」节 + TOC + API 参考；`CHANGELOG.md` 本条。
 - **交接 17**：props `lift`、API 三方法、`LiftOptions`/`LiftProp` 导出、`data-fl-lift*` 钩、`animation.lift` v2 配置、`lod.selectionFull:false` 组合、宿主景深 CSS 配方均已定稿。
+
+### 复核修订（2026-10-30，review fixes）
+
+退场淡出改为从当前视觉起（含开场中途）：驱动 `aborted` 保留末帧，卡片/背板在退场窗口开始时捕获 inline opacity、保留 transform、设 inline transition 并于下一帧归零（CSS 类不再设 `opacity:0`；`exitMs===0` 仍即时卸载）。卡片 DOM id 改用独立随机前缀 `fl-lift-*`（不再与节点 id 前缀共享命名空间，节点 id 恰为 `lift` 也不撞）；`data-fl-lift-head`/`data-fl-lift-content` 已补进公共钩文档。

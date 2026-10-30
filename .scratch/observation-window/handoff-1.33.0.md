@@ -18,6 +18,7 @@ Status: 交接单（跨仓说明，不进发布包） · 2026-10-30
 | `lift` `maxSize` / `margin` | `lift={{ maxSize: { width: 560, height: 420 }, margin: 24 }}`；卡片按内容区比例装框、视口居中；`true`=560×420 / 24 | [抬升查看（细节卡）](../../docs/usage.md#抬升查看细节卡) |
 | `animation.lift` shape / duration / easing | `animation={{ version: 2, lift: { shape: 'flip', duration: 640, easing: 'spring' } }}`；退场 `exitDuration: 160`（不 await）；`shape: 'flip'` 缺省，可换 `'grow'` / `'center'` | [动画（入场与镜头）](../../docs/usage.md#动画入场与镜头) |
 | `controller.lift` / `closeLift` / `getLiftedId` | `await controller.lift(id)`（开场 run 的 Promise，永不 reject）/ `controller.closeLift()` / `controller.getLiftedId()`；`liftedId` 侧车不进图/undo/快照/序列化 | [抬升查看（细节卡）](../../docs/usage.md#抬升查看细节卡) |
+| 抬升卡片 DOM 钩 | 卡片根 `data-fl-lift` / `data-fl-lift-node` / `data-fl-lift-type` / `data-fl-satellite`；标题条 `data-fl-lift-head`；内容区 `data-fl-lift-content`；背板 `data-fl-lift-backdrop`；画布根 `data-fl-lift-active` | [抬升查看（细节卡）](../../docs/usage.md#抬升查看细节卡) |
 | `ExternalNodeChange.below` + `controller.stackNodes` | 流式追加：`applyExternal({ nodes: { upsert: [{ id, typeId, below, x }] } })`（y 由库按锚实际高 + 80 算）；收列：`controller.stackNodes(ids, { top, left })`（名单序即列序，不清 reroute） | [增量布局](../../docs/usage.md#增量布局) |
 | `focus` | `focus={{ nodes: chain, edges: chainEdges, dim: { nodes } }}`；宿主算谱系，库只落 `data-fl-focus` / `data-fl-dim` / `data-fl-focus-active` 钩，视觉全宿主 CSS | [聚焦与调暗](../../docs/usage.md#聚焦与调暗) |
 | `readOnly` | `readOnly` prop 或 `controller.setReadOnly(true)` / `isReadOnly()`；保留看/选/缩放/平移/宿主右键菜单，锁死一切用户发起的图写入 | [只读姿态](../../docs/usage.md#只读姿态) |

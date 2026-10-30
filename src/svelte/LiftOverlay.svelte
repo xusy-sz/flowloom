@@ -9,14 +9,18 @@
    * 背板 pointerdown/click/wheel 关卡片并吞该次手势（不缩放/不平移）。
    * 焦点（21 §8）：打开（含换节点）焦点进卡片首个可聚焦元素，无则卡片根；Tab/
    * Shift+Tab 在卡内循环；Esc 关卡片（焦点归还真源在 lift-view，关闭即还）。
+   * 退场（21 §4）：从当前视觉（含开场中途）淡出——捕获 inline opacity、保留 transform、
+   * 内联 transition 后下一帧归零；CSS 类只管手势不命中。卡片 DOM id 走独立随机前缀
+   * （`prefix`，不与节点 id 前缀共享命名空间）。
    * 宿主内容组件的可聚焦元素是其自己的责任；shadow DOM 不在焦点收集面。 */
   import type { LiftView } from './lift-view.svelte';
   import { satelliteIsolation } from './satellite';
 
-  let { liftView, idPrefix }: { liftView: LiftView; idPrefix: string } = $props();
+  let { liftView, prefix }: { liftView: LiftView; prefix: string } = $props();
 
   const model = $derived(liftView.card);
   let cardEl: HTMLDivElement | undefined = $state();
+  let backdropEl: HTMLDivElement | undefined = $state();
   /** 上次聚焦代次（数据更新/几何重算不重聚焦；换节点/重开才进焦点）。 */
   let focusedEpoch = -1;
 
@@ -48,6 +52,14 @@
     focusedEpoch = epoch;
     const first = focusables()[0];
     (first ?? cardEl)?.focus();
+  });
+
+  /** 退场窗口：从当前 inline 视觉淡出（重开/卸载取消待写帧并清 transition）。 */
+  $effect(() => {
+    if (!liftView.exiting) return;
+    const ms = liftView.exitDuration;
+    if (ms <= 0) return;
+    return beginExitFade([cardEl, backdropEl], ms);
   });
 
   /** Tab/Shift+Tab 卡内循环（无焦点元素时停在卡片根）。 */
@@ -87,6 +99,41 @@
     e.stopPropagation();
     liftView.close();
   }
+
+  /** 下一个绘制帧（double rAF；无 rAF 环境回落 setTimeout(0)）——目标值与起点必须
+   * 隔一帧，transition 才从当前视觉起跑。返回取消面。 */
+  function nextFrame(run: () => void): () => void {
+    const raf = globalThis.requestAnimationFrame;
+    if (typeof raf !== 'function') {
+      const timer = setTimeout(run, 0);
+      return () => clearTimeout(timer);
+    }
+    let second: number | undefined;
+    const first = raf(() => {
+      second = raf(run);
+    });
+    return () => {
+      globalThis.cancelAnimationFrame?.(first);
+      if (second !== undefined) globalThis.cancelAnimationFrame?.(second);
+    };
+  }
+
+  /** 退场淡出：起点=各元素当前 inline opacity（无则 1）；transform 不动（开场中途
+   * =从当前矩阵淡出）。返回取消面（只清 transition——opacity/transform 归驱动）。 */
+  function beginExitFade(elements: (HTMLElement | undefined)[], ms: number): () => void {
+    const targets = elements.filter((el): el is HTMLElement => el !== undefined);
+    for (const el of targets) {
+      el.style.transition = `opacity ${ms}ms ease-out`;
+      el.style.opacity = el.style.opacity || '1';
+    }
+    const cancelFrame = nextFrame(() => {
+      for (const el of targets) el.style.opacity = '0';
+    });
+    return () => {
+      cancelFrame();
+      for (const el of targets) el.style.transition = '';
+    };
+  }
 </script>
 
 <!-- 无卡/关档=零 DOM（组件常在挂载——抬升 prop 关时 DOM 逐字同今天） -->
@@ -95,6 +142,7 @@
   <div
     class="fl-lift-backdrop"
     class:fl-lift-exiting={liftView.exiting}
+    bind:this={backdropEl}
     data-fl-lift-backdrop
     data-fl-satellite
     aria-hidden="true"
@@ -107,10 +155,10 @@
     class="fl-lift-card"
     class:fl-lift-exiting={liftView.exiting}
     bind:this={cardEl}
-    id={`${idPrefix}-lift`}
+    id={`${prefix}-card`}
     role="dialog"
     aria-modal="true"
-    aria-labelledby={`${idPrefix}-lift-title`}
+    aria-labelledby={`${prefix}-title`}
     tabindex="-1"
     data-fl-lift
     data-fl-lift-node={model.node.id}
@@ -121,12 +169,11 @@
     style:width="{model.cardWidth}px"
     style:height="{model.cardHeight}px"
     style:--fl-node-cat={model.category}
-    style:--fl-lift-exit-ms="{liftView.exitDuration}ms"
     {...satelliteIsolation}
     onkeydown={onCardKeyDown}
   >
     <div class="fl-lift-head" data-fl-lift-head>
-      <span class="fl-lift-title" id={`${idPrefix}-lift-title`}>{model.title}</span>
+      <span class="fl-lift-title" id={`${prefix}-title`}>{model.title}</span>
       <span class="fl-lift-type" aria-hidden="true">{model.typeLabel}</span>
     </div>
     <div class="fl-lift-content" data-fl-lift-content>
@@ -214,12 +261,11 @@
     min-width: 0;
     min-height: 0;
   }
-  /* 退场（160ms 缺省；关档/减动由 lift-view 把时长置 0 直接卸载）：以当前视觉
-   * 为起点淡出，手势不再命中 */
+  /* 退场（缺省 160ms；关档/减动由 lift-view 把时长置 0 直接卸载）：手势不再命中；
+   * 目标 opacity 与 transition 由组件从当前视觉内联驱动（CSS 不设 opacity:0——
+   * 否则开场帧的 inline opacity 会压过它） */
   .fl-lift-backdrop.fl-lift-exiting,
   .fl-lift-card.fl-lift-exiting {
     pointer-events: none;
-    opacity: 0;
-    transition: opacity var(--fl-lift-exit-ms, 160ms) ease-out;
   }
 </style>

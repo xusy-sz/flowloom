@@ -8,6 +8,7 @@ import type { AnimationConfig } from '../src/kernel/animation';
 import { createNodeRegistry } from '../src/kernel/registry';
 import type { CullOptions } from '../src/svelte/canvas-props';
 import { createCanvasController, type CanvasController } from '../src/svelte/controller';
+import type { FocusSet } from '../src/svelte/focus-props';
 import CanvasView from '../src/svelte/CanvasView.svelte';
 
 /** 票 15 验收口径：1280×800、scale=1、overscan=200。 */
@@ -78,6 +79,8 @@ export interface MountCulledOptions {
   cull?: boolean | CullOptions;
   size?: Size;
   animation?: AnimationConfig;
+  /** 聚焦集（07 呈现通道；与剔除正交面用）。 */
+  focus?: FocusSet;
   /** 不发布尺寸（fail-open 面：viewSize 未发布/0×0）。 */
   publishSize?: boolean;
 }
@@ -93,6 +96,7 @@ export function mountCulled(options: MountCulledOptions = {}): MountedCulled {
     controller,
     ...(options.cull === undefined ? {} : { cull: options.cull }),
     ...(options.animation === undefined ? {} : { animation: options.animation }),
+    ...(options.focus === undefined ? {} : { focus: options.focus }),
   };
   const instance = mount(CanvasView, { target, props });
   const canvas = target.querySelector('.fl-canvas') as HTMLElement;

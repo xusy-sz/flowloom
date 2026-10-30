@@ -73,9 +73,10 @@ describe('内建触发（只读 + lift + content 档）', () => {
       // dialog 三角与 id 关系
       expect(card.getAttribute('role')).toBe('dialog');
       expect(card.getAttribute('aria-modal')).toBe('true');
-      const title = card.querySelector(`#${card.id}-title`);
-      expect(card.getAttribute('aria-labelledby')).toBe(`${card.id}-title`);
-      expect(title?.textContent).toBe('甲');
+      const titleId = card.getAttribute('aria-labelledby')!;
+      expect(card.id).toMatch(/-card$/); // 独立随机前缀（票 22 复核）
+      expect(titleId).toMatch(/-title$/);
+      expect(card.querySelector(`#${titleId}`)?.textContent).toBe('甲');
       expect(card.querySelector('.fl-lift-type')?.textContent).toBe('截图');
       expect(card.querySelector('.fl-lift-type')?.getAttribute('aria-hidden')).toBe('true');
       expect(card.style.getPropertyValue('--fl-node-cat')).toBe('#0ea5e9');

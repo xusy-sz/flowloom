@@ -12,7 +12,7 @@
  * 内容比例 = content 档内容区（nodeSize 去标题条）宽高比；退化（高 0/宽 0）回落
  * 1:1 防 Infinity。负可用区 clamp 0：极小视口只保标题条、内容压 0，不抛。 */
 import type { CanvasNode, CanvasViewport, DefSource, LiftShape, Rect, Size } from '../kernel/index';
-import { NODE_HEADER_HEIGHT, graphToScreen, nodeSize } from '../kernel/index';
+import { graphToScreen, nodeContentSize, nodeSize } from '../kernel/index';
 import type { ResolvedLiftOptions } from './lift-props';
 
 /** 卡片标题条高（屏幕 px，含在 `maxSize.height` 内）。 */
@@ -170,9 +170,8 @@ export function liftOpacityOf(start: LiftStart, p: number): number {
   return Math.min(1, Math.max(0, start.opacity + (1 - start.opacity) * p));
 }
 
-/** 内容区尺寸（content 档：nodeSize 去标题条；与 nodeContentSize 同式——本模块
- * 不 import 视图层，只用于卡片几何）。 */
+/** 内容区尺寸（content 档：委托 kernel `nodeContentSize`——同一公式单一源，
+ * 卡片几何与内容组件 props 不会各算一份）。 */
 export function liftContentSize(source: DefSource, node: CanvasNode): Size {
-  const size = nodeSize(source, node);
-  return { width: size.width, height: Math.max(0, size.height - NODE_HEADER_HEIGHT) };
+  return nodeContentSize(source, node);
 }

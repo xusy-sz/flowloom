@@ -7,9 +7,11 @@ import { describe, expect, it } from 'vitest';
 import { flushSync } from 'svelte';
 import {
   clickAt,
+  contentNode,
   dblClickAt,
   fireKeyOn,
   fireWheelOn,
+  liftGraph,
   mountLiftView,
 } from '../../fixtures/lift-view';
 import { liftProbe } from '../../fixtures/LiftContentProbe.svelte';
@@ -239,12 +241,41 @@ describe('可达性（对话框焦点与键盘隔离）', () => {
       const ids = [...m.target.querySelectorAll('[id]')].map((el) => el.id);
       expect(new Set(ids).size).toBe(ids.length);
       expect(m.card()!.id).not.toBe(m.node('a')!.id);
-      expect(m.card()!.id).toBe(
-        m
-          .card()!
-          .getAttribute('aria-labelledby')!
-          .replace(/-title$/, ''),
-      );
+      expect(m.card()!.id).toMatch(/-card$/);
+      expect(
+        m.target.querySelector(`#${m.card()!.getAttribute('aria-labelledby')}`),
+      ).not.toBeNull();
+    } finally {
+      m.teardown();
+    }
+  });
+
+  it('节点 id 恰为 lift：卡片 id 走独立前缀不撞节点 id；aria-labelledby 解析到标题', () => {
+    const m = mountLiftView({
+      lift: true,
+      readOnly: true,
+      animation: NONE,
+      graph: {
+        ...liftGraph(),
+        nodes: [contentNode('lift', 0, 0), contentNode('b', 0, 300)],
+      },
+    });
+    try {
+      void m.controller.lift('lift');
+      flushSync();
+      const card = m.card()!;
+      const node = m.node('lift')!;
+      const titleId = card.getAttribute('aria-labelledby')!;
+      expect(node.id.endsWith('-lift')).toBe(true); // 旧派生面：节点 id = `${idPrefix}-lift`
+      expect(card.id).not.toBe(node.id);
+      expect(card.id.startsWith('fl-lift-')).toBe(true);
+      const nodePrefix = node.id.slice(0, -'-lift'.length);
+      expect(card.id.startsWith(`${nodePrefix}-`)).toBe(false); // 文档 id 不派生自节点前缀
+      const title = m.target.querySelector<HTMLElement>(`#${titleId}`);
+      expect(title).not.toBeNull();
+      expect(title?.textContent).toBe(card.querySelector('.fl-lift-title')?.textContent);
+      const ids = [...m.target.querySelectorAll('[id]')].map((el) => el.id);
+      expect(new Set(ids).size).toBe(ids.length);
     } finally {
       m.teardown();
     }

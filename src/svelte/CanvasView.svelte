@@ -35,7 +35,7 @@
   import { createCanvasViewState } from './canvas-state.svelte';
   import { canvasClassOf, groupSelectedOf, worldTransformOf } from './canvas-surface';
   import { attachViewSizePublish } from './view-size';
-  import { attachAnimationView } from './animation-view';
+  import { createAnimationView } from './animation-view.svelte';
   import { boxRect, graphToScreen, nodeSize } from '../kernel/index';
 
   let {
@@ -59,6 +59,8 @@
   let root: HTMLDivElement | undefined = $state();
   /** 节点 DOM id 前缀（票 50 aria-activedescendant 引用面）：实例随机前缀保多画布文档级唯一。 */
   const idPrefix = `fl-${Math.random().toString(36).slice(2, 8)}`;
+  /** 抬升卡片 DOM id 前缀（票 22 复核）：独立随机前缀，不与节点 id 命名空间共享。 */
+  const liftPrefix = `fl-lift-${Math.random().toString(36).slice(2, 8)}`;
   // 反应式镜像（票 15 后外置 canvas-state.svelte.ts）：初值捕获+订阅直写。
   const view = createCanvasViewState(controller);
   const graph = $derived(view.graph);
@@ -74,8 +76,10 @@
   const titleEdit = createTitleEdit(controller, () => graph);
   // 视图尺寸订阅（票 15）：槽变更直写镜像（订阅即现值校正——发布先于挂载也不丢）
   $effect(() => view.syncViewSize());
-  // 视口剔除派生面（票 15，09 §6）：接线外置 cull.svelte.ts；输入全走 getter
-  // （事件时点读当前值——$derived 依赖追踪自然成立）。缺省关。
+  // 动画驱动挂载（票 12）+run 起/落代次（票 15）：props 走 getter（run 起点读）。
+  const animationLook = () => ({ edgeShape, edgeJump, lift });
+  const runEpoch = createAnimationView(controller, () => root, () => animation, animationLook);
+  // 视口剔除派生面（票 15，09 §6）：接线外置 cull.svelte.ts；输入全走 getter——缺省关
   // svelte-ignore state_referenced_locally
   const culler = createCullView({
     controller,
@@ -87,6 +91,7 @@
     titleEditNodeId: () => titleEdit.open?.nodeId,
     linkOriginNodeId: () => (link.gesture.kind === 'drag' ? link.gesture.origin.nodeId : undefined),
     rerouteEdgeId: () => (reroute.gesture.kind === 'drag' ? reroute.gesture.edgeId : undefined),
+    runEpoch: () => runEpoch.value,
   });
   // 缩放档派生面（票 20，19 §2/§4）：基准档由 viewport.scale 解析；覆盖集一次算成
   // 集合（选中/标题编辑/宿主 fullIds，抬升节点豁免选中路——22 侧车缝）。
@@ -105,7 +110,6 @@
     nodeComponents: () => nodeComponents,
     animation: () => animation,
     root: () => root,
-    idPrefix,
   });
   // svelte-ignore state_referenced_locally
   const pointer = createCanvasPointer(controller, () => root);
@@ -183,11 +187,6 @@
 
   // 视图尺寸发布（票 45）：量自身容器写 viewSize 旁挂缓存（接线细节在 view-size.ts）。
   $effect(() => attachViewSizePublish(controller, root));
-
-  // 动画驱动挂载（票 12）：写 controller.animationDriver；卸载时 abort('disposed') 后清槽。
-  // props 走 getter（run 起点读——改配置只影响下一次）。svelte-ignore state_referenced_locally
-  const animationLook = () => ({ edgeShape, edgeJump, lift });
-  $effect(() => attachAnimationView(controller, () => root, () => animation, animationLook));
 
   // 右键菜单 DOM 接线（票 31）：opt-out/隔离让位/压系统菜单/归一化——context-menu.ts
   // svelte-ignore state_referenced_locally
@@ -312,7 +311,7 @@
       ></div>
     {/if}
   </div>
-  <LiftOverlay {liftView} {idPrefix} />
+  <LiftOverlay {liftView} prefix={liftPrefix} />
   {#if place.search !== undefined}
     <NodeSearchBox
       controller={controller}

@@ -13,7 +13,7 @@ import type {
   AnimationRun,
 } from '../kernel/animation';
 import { createCanvasController } from './controller';
-import type { AnimationDriver } from './controller-types';
+import type { AnimationDriver } from './animation-types';
 
 const registry = createNodeRegistry([
   {

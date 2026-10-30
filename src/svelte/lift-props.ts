@@ -1,8 +1,10 @@
-/** 抬升查看 options 声明面（票 22，21 §7；focus-props / lod-props 先例）：纯数据 +
- * 呈现透传，零 kernel 依赖。`CanvasView.lift` prop 的值型——不传/`false` 零变化
- * （DOM 逐字同今天、无 `data-fl-lift*`）；`true`=缺省上限框；对象档改上限框与边距。
- * 抬升是纯声明式渲染旁挂面：不进图数据、undo、序列化、`semanticHash`；卡片渲染
- * 归视图层，controller 只持 liftedId 侧车。 */
+/** 抬升查看声明面（票 22，21 §7；focus-props / lod-props 先例）：options 值型 +
+ * 可抬升判据 + 呈现透传（只吃 kernel 纯函数）。`CanvasView.lift` prop 的值型——
+ * 不传/`false` 零变化（DOM 逐字同今天、无 `data-fl-lift*`）；`true`=缺省上限框；
+ * 对象档改上限框与边距。抬升是纯声明式渲染旁挂面：不进图数据、undo、序列化、
+ * `semanticHash`；卡片渲染归视图层，controller 只持 liftedId 侧车。 */
+import type { CanvasNode, DefSource } from '../kernel/index';
+import { isReservedNode, nodeChrome } from '../kernel/index';
 
 /** 卡片上限框（含 32px 标题条）。 */
 export interface LiftMaxSize {
@@ -21,6 +23,12 @@ export interface LiftOptions {
 
 /** `CanvasView.lift` prop 值型（opt-in 开关与对象档同形）。 */
 export type LiftProp = boolean | LiftOptions;
+
+/** 可抬升判据（21 §1）：非保留型 + `chrome:'content'`。控制器侧车（有效性）与
+ * 渲染触发（内建手势）共用同一实现——分派口径不另立第二份。 */
+export function isLiftableNode(source: DefSource, node: CanvasNode): boolean {
+  return !isReservedNode(node) && nodeChrome(source, node) === 'content';
+}
 
 /** 上限框缺省（21 §3 裁定：560×420 含标题条）。 */
 export const LIFT_DEFAULT_MAX_SIZE: LiftMaxSize = { width: 560, height: 420 };

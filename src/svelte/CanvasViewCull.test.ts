@@ -18,7 +18,7 @@ import {
   panTo,
   stepRegistry,
 } from '../../fixtures/cull-view';
-import { installAnimateProbe } from '../../fixtures/animation-view';
+import { installAnimateProbe, waitFor } from '../../fixtures/animation-view';
 
 function expectedVisible(graph: CanvasGraphState, offsetX = 0, offsetY = 0): number {
   const rect = visibleGraphRect({ scale: 1, offsetX, offsetY }, CULL_SIZE, CULL_OVERSCAN)!;
@@ -192,6 +192,18 @@ describe('钉住集只为正确性（a11y / 编辑 / 手势）', () => {
       m.teardown();
     }
   });
+
+  it('focus 集合不钉（07 §7 / 09 §4）：可见成员带 data-fl-focus，圈外成员不挂载，根旗标仍在', () => {
+    const m = mountCulled({ cull: true, focus: { nodes: ['a', 'c'] } });
+    try {
+      expect(m.node('a')?.hasAttribute('data-fl-focus')).toBe(true);
+      expect(m.node('c')).toBeNull();
+      expect(m.canvas.hasAttribute('data-fl-focus-active')).toBe(true);
+      expect(m.mountedNodeCount()).toBe(2); // a/b 可见；c/d 圈外
+    } finally {
+      m.teardown();
+    }
+  });
 });
 
 describe('动画接缝（剔除卸载/重进/图删除）', () => {
@@ -267,6 +279,45 @@ describe('动画接缝（剔除卸载/重进/图删除）', () => {
       expect(driver?.runOf('graph')).toBeDefined();
       expect(m.node('far-a')).not.toBeNull();
       expect(m.edge('far-e')).not.toBeNull();
+    } finally {
+      m.teardown();
+      probe.restore();
+    }
+  });
+
+  it('run settle 即释放 pin（无平移/缩放）：离屏新增节点随 run 结束卸载、挂载数回落', async () => {
+    const probe = installAnimateProbe();
+    const m = mountCulled({
+      cull: true,
+      animation: {
+        entryDelay: 0,
+        node: { duration: 60 },
+        edge: { duration: 0 },
+        camera: { enabled: false },
+      },
+    });
+    try {
+      const baseline = m.mountedNodeCount();
+      void m.controller.applyExternal(
+        {
+          nodes: {
+            upsert: [
+              { id: 'far-a', typeId: 'step', x: 6000, y: 6000 },
+              { id: 'far-b', typeId: 'step', x: 6200, y: 6000 },
+            ],
+          },
+        },
+        { animate: true },
+      );
+      flushSync();
+      const driver = m.controller.animationDriver as
+        { runOf(channel: 'graph'): unknown } | undefined;
+      expect(driver?.runOf('graph')).toBeDefined();
+      expect(m.node('far-a')).not.toBeNull();
+      expect(m.mountedNodeCount()).toBe(baseline + 2); // run 期间 pinned
+      await waitFor(() => m.node('far-a') === null);
+      expect(driver?.runOf('graph')).toBeUndefined();
+      expect(m.mountedNodeCount()).toBe(baseline); // settle 当拍释放，无需手势
     } finally {
       m.teardown();
       probe.restore();

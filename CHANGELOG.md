@@ -74,6 +74,8 @@ semver；每里程碑发版。
 
 **接缝总览**：八项能力两两正交——剔除与 LOD 只决定「挂不挂/挂多细」，不改图模型、命中、选区、undo、导出；动画 run 的节点/边被剔除钉住；focus/只读属性在三档低配都落根；抬升卡片在剔除/LOD/只读/focus 之上独立一层；`stackNodes` 在只读下按程序化写面放行。
 
+**复核修订（review fixes）**：抬升退场从当前视觉（含开场中途）淡出，动画 run settle 即触发剔除重算释放 pin（不再等下一次平移/缩放）。
+
 **文档与演示**：`docs/usage.md` + `docs/usage.en.md` 新增「观察窗能力一览」跨引表与「聚焦与调暗」「增量布局」「只读姿态」三节（原为既有节内粗体段），八项能力各有声明样例 + 边界；`README.md` / `README.zh-CN.md` 功能表补「富内容节点 / 观察窗与直播流 / 大规模性能」三行，本地演示清单补 `observation.html`（`content-nodes.html`/`cull.html`/`lod.html` 已在册）；`GLOSSARY.md` 术语随各票已立。
 
 **测试数与 dist**：`npm run check` 全绿——124 文件 / 1167 测试（1.32.1 基线 843，八项能力与验收载体共新增 324 面），code_limits 0 违规、0 豁免；`npm run play:build` 通过。`dist/` 四件套本版统一重建提交：`index.js` / `kernel.js` / `svelte.js` / `tokens.css`（`dist/kernel.js` 零 import、`dist/svelte.js` 只引 bare `svelte` 子路径、tokens 与 `src/svelte/tokens.css` 逐字节同）。

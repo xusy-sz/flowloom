@@ -56,7 +56,7 @@ export interface EntryTargets {
 
 /** 驱动缝（渲染层内部面，onLinkEmptyDrop 先例）：CanvasView 挂载时赋值、卸载时
  * 清空；每频道至多一个 run（21 §4），新同频道 run 顶替旧 run（superseded），
- * 频道间并行。`lift` 效果归 22——本票只出接口与占位（instant/noop）。 */
+ * 频道间并行。`lift` 效果由渲染层驱动实装（票 22）。 */
 export interface AnimationDriver {
   entry(targets: EntryTargets, options: EntryRunOptions): AnimationRun;
   fly(plan: FlyPlan): AnimationRun;

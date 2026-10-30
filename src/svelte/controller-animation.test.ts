@@ -12,7 +12,7 @@ import type {
   AnimationRun,
 } from '../kernel/animation';
 import { createCanvasController } from './controller';
-import type { AnimationDriver, EntryRunOptions, EntryTargets, FlyPlan } from './controller-types';
+import type { AnimationDriver, EntryRunOptions, EntryTargets, FlyPlan } from './animation-types';
 
 /** 假驱动：录参 + 可控收尾（auto=false 时手动 abort/完成）。 */
 interface FakeDriver extends AnimationDriver {
