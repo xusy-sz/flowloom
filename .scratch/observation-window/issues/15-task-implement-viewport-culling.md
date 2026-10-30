@@ -62,3 +62,7 @@ Resolved: 2026-10-30
 - prop 面：`CanvasView cull?: boolean | CullOptions`；`CullOptions { overscanPx?, pinnedIds? }`（`flowloom/svelte` 类型导出）。
 - 挂载读数：`.fl-canvas[data-fl-mounted-node-count]`、`.fl-edges[data-fl-mounted-edge-count]`；图总数属性不变。
 - 内部读取面：`cull.svelte.ts` 的 `createCullView(deps)` 输出 `{ nodes, groups, edgeCull }`（20 号可在同一派生面加缩放档决策）；`PortWorld.nodeIndex` 与 `portAnchor` 索引路；驱动 `pinnedNodeIds()`/`pinnedEdgeIds()`。
+
+### 复核修订（2026-10-30，review fixes）
+
+动画 run 的 pin 解除不再依赖下一次输入重算：驱动新增 run 变更订阅（run 起/落各通知一次），CanvasView 镜像为 `$state` 代次并接入 `createCullView` 的 `runEpoch()` 派生依赖——run settle 当拍即重算释放 pin（替代上方「偏离 / 记录」中的旧口径）。

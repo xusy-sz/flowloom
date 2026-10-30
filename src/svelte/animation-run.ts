@@ -8,12 +8,14 @@ import type {
   AnimationRun,
 } from '../kernel/index';
 
-/** 单频道 run：settle 幂等；清理函数在 settle 前跑（边终态写回/停帧/清 run 位）。 */
+/** 单频道 run：settle 幂等；清理函数在 settle 前跑（边终态写回/停帧/清 run 位），
+ * 并收到收口结果——`aborted` 的末帧去留由清理方决定（抬升退场从这里淡出）。 */
 export class ChannelRun implements AnimationRun {
   readonly finished: Promise<AnimationResult>;
   private resolveFinished!: (result: AnimationResult) => void;
   private settled = false;
-  private cleanups: (() => void)[] = [];
+  private result: AnimationResult | undefined;
+  private cleanups: ((result: AnimationResult) => void)[] = [];
 
   constructor(readonly channel: AnimationChannel) {
     this.finished = new Promise((resolve) => {
@@ -25,15 +27,16 @@ export class ChannelRun implements AnimationRun {
     return this.settled;
   }
 
-  onSettle(cleanup: () => void): void {
-    if (this.settled) cleanup();
-    else this.cleanups.push(cleanup);
+  onSettle(cleanup: (result: AnimationResult) => void): void {
+    if (this.settled && this.result !== undefined) cleanup(this.result);
+    else if (!this.settled) this.cleanups.push(cleanup);
   }
 
   settle(result: AnimationResult): void {
     if (this.settled) return;
     this.settled = true;
-    for (const cleanup of this.cleanups.splice(0)) cleanup();
+    this.result = result;
+    for (const cleanup of this.cleanups.splice(0)) cleanup(result);
     this.resolveFinished(result);
   }
 

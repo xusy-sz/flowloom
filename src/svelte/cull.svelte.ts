@@ -6,12 +6,13 @@
  * 钉住集**只为正确性钉**（09 §4）：aria-activedescendant 锚点、标题编辑目标、连线
  * 手势起点、reroute 拖拽边、动画 run（节点+边）、宿主 `pinnedIds`。**不钉**选区
  * （kernel 态，Ctrl+A 不该让剔除失效）、focus 集合、nodeLocks、readOnly。
- * 动画 run 的 pin 经驱动读取面（`pinnedNodeIds`/`pinnedEdgeIds`）——run 结束后的
- * 解除发生在下一次输入重算（平移/缩放/图变即触发，无独立计时器）。
+ * 动画 run 的 pin 经驱动读取面（`pinnedNodeIds`/`pinnedEdgeIds`）；解除由驱动 run
+ * 变更订阅推进的 `runEpoch()` 触发（run 起/落递增——settle 当拍即重算，不等下一次
+ * 平移/缩放/图变）。
  *
  * fail-open：`viewSize` 未发布或 0×0 → 输出全 undefined（挂全量——jsdom/首帧/晚
  * 布局不炸）；尺寸发布后收窄。 */
-import { visibleGraphRect, visibleGroups, visibleNodes } from '../kernel/index';
+import { nodeRectsOf, visibleGraphRect, visibleGroups, visibleNodes } from '../kernel/index';
 import type {
   Bounds,
   CanvasGraphState,
@@ -23,7 +24,7 @@ import type {
 } from '../kernel/index';
 import type { CullOptions } from './canvas-props';
 import type { CanvasController } from './controller';
-import { collectPins, nodeRectMap } from './cull-pins';
+import { collectPins } from './cull-pins';
 
 /** 保留圈缺省（屏幕 px——所有缩放档一致；09 §1）。 */
 export const CULL_DEFAULT_OVERSCAN_PX = 200;
@@ -45,6 +46,8 @@ export interface CullViewDeps {
   linkOriginNodeId(): string | undefined;
   /** reroute 拖拽边 id（拖点中）。 */
   rerouteEdgeId(): string | undefined;
+  /** 动画 run 变更代次（驱动起/落递增——settle 触发重算，pin 即时释放）。 */
+  runEpoch(): number;
 }
 
 /** 剔除输出（cull 关/fail-open 时全 undefined——调用方回退全量）。 */
@@ -83,6 +86,7 @@ export function createCullView(deps: CullViewDeps): CullView {
 function computeCull(deps: CullViewDeps): CullModel {
   const option = deps.cull();
   if (option === undefined || option === false) return CULL_OFF;
+  void deps.runEpoch(); // 依赖：run 起/落即重算（pin 随 settle 释放）
   const size = deps.viewSize();
   const viewport = deps.viewport();
   const graph = deps.graph();
@@ -97,7 +101,7 @@ function computeCull(deps: CullViewDeps): CullModel {
     edgeCull: {
       rect,
       scale: viewport.scale,
-      nodeRects: nodeRectMap(source, graph.nodes),
+      nodeRects: nodeRectsOf(source, graph.nodes),
       pinnedEdgeIds: pins.edges,
     },
   };

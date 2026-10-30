@@ -18,8 +18,8 @@ import type {
   CanvasNode,
   DefSource,
 } from '../kernel/index';
-import { isReservedNode, nodeChrome } from '../kernel/index';
-import type { AnimationDriver } from './controller-types';
+import type { AnimationDriver } from './animation-types';
+import { isLiftableNode } from './lift-props';
 
 /** 开场 run 返回的 instant 收口（关档/无驱动/无 lift 视图面）。 */
 const INSTANT: AnimationResult = { completed: true, instant: true };
@@ -56,7 +56,9 @@ export class LiftSlot {
 
   lift(nodeId: string): Promise<AnimationResult> {
     const node = this.deps.view().nodes.find((candidate) => candidate.id === nodeId);
-    if (node === undefined || !liftable(this.deps.source(), node)) return Promise.resolve(NOOP);
+    if (node === undefined || !isLiftableNode(this.deps.source(), node)) {
+      return Promise.resolve(NOOP);
+    }
     if (this.lifted === nodeId) return this.repeat();
     return this.open(nodeId, node);
   }
@@ -74,7 +76,7 @@ export class LiftSlot {
   reconcile(): void {
     if (this.lifted === undefined) return;
     const node = this.deps.view().nodes.find((candidate) => candidate.id === this.lifted);
-    if (node !== undefined && liftable(this.deps.source(), node)) return;
+    if (node !== undefined && isLiftableNode(this.deps.source(), node)) return;
     this.lifted = undefined;
     this.abort('aborted');
   }
@@ -115,9 +117,4 @@ export class LiftSlot {
     this.pending = false;
     run?.abort(reason);
   }
-}
-
-/** 可抬升判据：非保留型 + content 档（与渲染/分派同一词表源）。 */
-function liftable(source: DefSource, node: CanvasNode): boolean {
-  return !isReservedNode(node) && nodeChrome(source, node) === 'content';
 }

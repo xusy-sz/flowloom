@@ -22,7 +22,8 @@ const CAMERA_WHENS: readonly CameraWhen[] = ['always', 'ifNeeded'];
 const CAMERA_MODES: readonly ('pan' | 'zoom')[] = ['pan', 'zoom'];
 const LIFT_SHAPES: readonly LiftShape[] = ['flip', 'grow', 'center'];
 
-/** lift 组（21 §4）：细节卡的开场/退场节奏——效果实装归 22，本票只出配置面。 */
+/** lift 组（21 §4）：细节卡的开场/退场节奏——效果实装归渲染层（票 22），
+ * kernel 只出配置面。 */
 export interface LiftAnimationConfig {
   /** 缺省 'flip'（整卡真 FLIP）。 */
   shape?: LiftShape;

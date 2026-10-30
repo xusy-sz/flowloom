@@ -15,16 +15,14 @@ import { untrack } from 'svelte';
 import type { AnimationConfig, CanvasNode, Size } from '../kernel/index';
 import {
   displayNodeTitle,
-  isReservedNode,
   nodeCategoryColor,
-  nodeChrome,
   nodeContentSize,
   resolveAnimationConfig,
 } from '../kernel/index';
 import type { CanvasController } from './controller';
 import { liftCardGeometry, type LiftGeometry } from './lift-geometry';
 import type { LiftProp } from './lift-props';
-import { resolveLiftOptions } from './lift-props';
+import { isLiftableNode, resolveLiftOptions } from './lift-props';
 import { gatedByMode } from './motion-gate';
 import type { NodeComponent } from './node-components';
 
@@ -74,8 +72,6 @@ export interface LiftViewDeps {
   nodeComponents(): Record<string, NodeComponent>;
   animation(): AnimationConfig | undefined;
   root(): HTMLElement | undefined;
-  /** 节点 DOM id 前缀（卡片 id `${idPrefix}-lift`/标题 `${idPrefix}-lift-title`）。 */
-  idPrefix: string;
 }
 
 /** 反应式状态袋（一个 `$state` 对象——生命周期函数可住模块级守函数行数红线）。 */
@@ -264,7 +260,7 @@ function activateLift(deps: LiftViewDeps, node: CanvasNode, enabled: boolean): b
   if (!enabled || !deps.controller.isReadOnly()) return false;
   const graph = deps.controller.getState();
   const source = { registry: deps.controller.registry, subgraphs: graph.subgraphs };
-  if (isReservedNode(node) || nodeChrome(source, node) !== 'content') return false;
+  if (!isLiftableNode(source, node)) return false;
   void deps.controller.lift(node.id);
   return true;
 }

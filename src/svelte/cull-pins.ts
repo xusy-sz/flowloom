@@ -1,9 +1,9 @@
-/** 剔除钉住集与节点矩形表（票 15，自 cull.svelte.ts 抽出）：普通 .ts 模块——
- * 这些 Map/Set 每次重算新建、纯一次性容器，不承担响应式职责（放 .svelte.ts 会被
- * svelte/prefer-svelte-reactivity 误报）。钉住口径见 cull.svelte.ts 模块头：
- * 只为正确性钉（读屏锚点/编辑中/手势/动画 run/宿主 pinnedIds）。 */
-import { nodeRect, selectionAnchor } from '../kernel/index';
-import type { CanvasGraphState, CanvasNode, DefSource, Rect } from '../kernel/index';
+/** 剔除钉住集（票 15，自 cull.svelte.ts 抽出）：普通 .ts 模块——这些 Set 每次重算
+ * 新建、纯一次性容器，不承担响应式职责（放 .svelte.ts 会被 svelte/prefer-svelte-
+ * reactivity 误报）。钉住口径见 cull.svelte.ts 模块头：只为正确性钉（读屏锚点/
+ * 编辑中/手势/动画 run/宿主 pinnedIds）。节点矩形表归 kernel `nodeRectsOf`。 */
+import { selectionAnchor } from '../kernel/index';
+import type { CanvasGraphState } from '../kernel/index';
 import type { RendererAnimationDriver } from './animation-driver';
 import type { CullOptions } from './canvas-props';
 import type { CanvasController } from './controller';
@@ -61,11 +61,4 @@ function hostPinnedIds(option: true | CullOptions): readonly string[] {
 
 function addId(target: Set<string>, id: string | undefined): void {
   if (id !== undefined) target.add(id);
-}
-
-/** 节点矩形表（id→Rect；全图一遍——长边跨视口时两端矩形也要能度量，09 §3）。 */
-export function nodeRectMap(source: DefSource, nodes: readonly CanvasNode[]): Map<string, Rect> {
-  const rects = new Map<string, Rect>();
-  for (const node of nodes) rects.set(node.id, nodeRect(source, node));
-  return rects;
 }

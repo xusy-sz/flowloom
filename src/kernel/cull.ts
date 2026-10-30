@@ -15,7 +15,7 @@
  */
 import type { CanvasEdge, CanvasGroup, CanvasNode, CanvasViewport } from './types';
 import type { Bounds } from './viewport';
-import { nodeSize } from './geometry';
+import { nodeRect, nodeSize } from './geometry';
 import type { DefSource, Rect } from './geometry';
 import type { PortWorld } from './hittest';
 
@@ -89,10 +89,11 @@ export interface EdgeCullOptions {
   pinnedEdgeIds?: ReadonlySet<string>;
 }
 
-/** 节点矩形表（id→Rect；nodeSize 单一源）。 */
-function nodeRectsOf(source: DefSource, nodes: readonly CanvasNode[]): Map<string, Rect> {
+/** 节点矩形表（id→Rect；nodeSize/nodeRect 单一源）。可见边粗筛的缺省表与渲染层
+ * 剔除接线共用同一实现（票 15 复核：原 svelte/cull-pins 的第二份 copy 已删）。 */
+export function nodeRectsOf(source: DefSource, nodes: readonly CanvasNode[]): Map<string, Rect> {
   const rects = new Map<string, Rect>();
-  for (const node of nodes) rects.set(node.id, { x: node.x, y: node.y, ...nodeSize(source, node) });
+  for (const node of nodes) rects.set(node.id, nodeRect(source, node));
   return rects;
 }
 

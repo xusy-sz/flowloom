@@ -44,7 +44,7 @@ export interface AnimationRun {
 }
 
 /** 细节卡开场 run 请求（21 §7）：from/to 为画布本地屏幕矩形，viewSize 为可视区；
- * 效果实装归 22，本票只出类型（驱动接口占位返回 instant/noop）。 */
+ * 效果实装归渲染层驱动（票 22），kernel 只出请求类型。 */
 export interface LiftRunRequest {
   nodeId: string;
   from: Rect;

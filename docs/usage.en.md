@@ -866,11 +866,11 @@ The card and backdrop live inside `.fl-canvas` but outside `.fl-world` (screen-s
 
 Card structure = 32px title bar (category band + `displayNodeTitle` + type label) + content area; **no** port rows/widget rows/chevron/badge/progress bar. The content area has no padding and the host content component fills it.
 
-Public hooks: card root `data-fl-lift` / `data-fl-lift-node` / `data-fl-lift-type` / `data-fl-satellite`; backdrop `data-fl-lift-backdrop`; canvas root `data-fl-lift-active="true"` (covers the exit window).
+Public hooks: card root `data-fl-lift` / `data-fl-lift-node` / `data-fl-lift-type` / `data-fl-satellite`; title bar `data-fl-lift-head`; content area `data-fl-lift-content`; backdrop `data-fl-lift-backdrop`; canvas root `data-fl-lift-active="true"` (covers the exit window).
 
 ### Accessibility and seams
 
-- Card root `role="dialog"` / `aria-modal="true"` / `aria-labelledby="<idPrefix>-lift-title"` / `tabindex="-1"` / `id="<idPrefix>-lift"`; backdrop `aria-hidden="true"`. The card is not a node: no `role="group"`, no node `aria-label`, no `aria-activedescendant` change.
+- Card root `role="dialog"` / `aria-modal="true"` / `aria-labelledby="<liftPrefix>-title"` / `tabindex="-1"` / `id="<liftPrefix>-card"`; backdrop `aria-hidden="true"`. `liftPrefix` is a random prefix independent of the node-id prefix (`fl-lift-...`) - a node literally named `lift` never collides with the card id. The card is not a node: no `role="group"`, no node `aria-label`, no `aria-activedescendant` change.
 - On open, focus moves to the first focusable element inside the card (or the card root); Tab/Shift+Tab cycle inside; Esc returns focus to the canvas root. Other keys stop at the card root - canvas commands (Delete/undo/...) never fire while the dialog is open. Focusables inside host content are the content component's responsibility; shadow DOM is not collected; content must not use graph ids as DOM ids.
 - The content component **mounts a second time**: props = `{ id, typeId, data, selected, width, height, lod:'full', readOnly }`, keyed by `liftedId` (old unmounts, new mounts), 1:1 with open/close (still mounted during the exit window); an unregistered content component = empty content area, the card still opens.
 - focus/dim never lands on the card; culling excludes the card, does not pin the lifted node, and `data-fl-mounted-*` excludes card/content; export/serialization/toUiFormat/undo never include the card.

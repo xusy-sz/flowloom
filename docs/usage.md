@@ -856,11 +856,11 @@ FLIP 起点 = 节点整块屏幕矩形（含低配块）；节点完全出视口
 
 卡片结构 = 32px 标题条（类别色带 + `displayNodeTitle` + 类型 label）+ 内容区；**无**端口行/widget 行/chevron/徽章/进度条。内容区无 padding，宿主内容组件填满。
 
-公共钩：卡片根 `data-fl-lift` / `data-fl-lift-node` / `data-fl-lift-type` / `data-fl-satellite`；背板 `data-fl-lift-backdrop`；画布根 `data-fl-lift-active="true"`（覆盖退场窗口）。
+公共钩：卡片根 `data-fl-lift` / `data-fl-lift-node` / `data-fl-lift-type` / `data-fl-satellite`；标题条 `data-fl-lift-head`；内容区 `data-fl-lift-content`；背板 `data-fl-lift-backdrop`；画布根 `data-fl-lift-active="true"`（覆盖退场窗口）。
 
 ### 可达性与接缝
 
-- 卡片根 `role="dialog"` / `aria-modal="true"` / `aria-labelledby="<idPrefix>-lift-title"` / `tabindex="-1"` / `id="<idPrefix>-lift"`；背板 `aria-hidden="true"`。卡片不是节点：无 `role="group"`、无 node `aria-label`、不改 `aria-activedescendant`。
+- 卡片根 `role="dialog"` / `aria-modal="true"` / `aria-labelledby="<liftPrefix>-title"` / `tabindex="-1"` / `id="<liftPrefix>-card"`；背板 `aria-hidden="true"`。`liftPrefix` 是卡片独立的随机前缀（`fl-lift-…`），**不与节点 id 前缀共享命名空间**——节点 id 恰为 `lift` 也不会撞卡片 id。卡片不是节点：无 `role="group"`、无 node `aria-label`、不改 `aria-activedescendant`。
 - 打开时焦点进卡片首个可聚焦元素（没有则卡片根）；Tab/Shift+Tab 卡内循环；Esc 归还画布根。其余键在卡片根截断——Delete/undo 等画布命令不穿透。宿主内容里的可聚焦元素由内容组件负责；shadow DOM 不在焦点收集面；内容组件不得把 graph id 当 DOM id。
 - 内容组件**第二次挂载**：props = `{ id, typeId, data, selected, width, height, lod:'full', readOnly }`，按 `liftedId` 键控（换节点卸旧挂新），开/关 1:1（退场期间仍挂载）；未注册内容组件 = 空内容区，卡片照开。
 - focus/dim 不落卡片；剔除不含卡片、不 pin 被抬升节点、`data-fl-mounted-*` 不含卡片/内容；导出/序列化/toUiFormat/undo 不含卡片。

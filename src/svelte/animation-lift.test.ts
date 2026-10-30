@@ -104,15 +104,17 @@ describe('lift 频道与帧写入（flip 缺省）', () => {
     expect(driver.runOf('lift')).toBeUndefined();
   });
 
-  it('grow/center 用中心 origin；abort 撤净并 aborted', async () => {
+  it('grow/center 用中心 origin；abort 保留末帧（退场从当前视觉淡出）', async () => {
     const stage = mountStage();
     const { driver } = makeDriver(stage, true, { lift: { shape: 'grow' } });
     const run = driver.openLift({ id: 'a', typeId: 'shot', x: 40, y: 60, data: {} });
     expect(stage.card.style.transformOrigin).toBe('center');
+    const transform = stage.card.style.transform;
     run.abort('aborted');
     await expect(run.finished).resolves.toEqual({ completed: false, reason: 'aborted' });
-    expect(stage.card.style.transform).toBe('');
-    expect(stage.card.style.opacity).toBe('');
+    expect(stage.card.style.transform).toBe(transform);
+    expect(stage.card.style.transform).toContain('scale(');
+    expect(stage.card.style.opacity).toBe('0.35'); // grow 起点 opacity
   });
 
   it('同频道新 run 顶替旧 run（superseded），不同频道互不打断', async () => {

@@ -87,12 +87,7 @@ describe('主题 token 集中表（票 22）', () => {
     // 袋逐键注根，值全宿主供不入集中表）、挂载点局部开关与嵌套回落键（不独立设值
     // ——--fl-reroute-active-bg 缺省回落 --fl-selection 一族一色）不入集中表
     const openSet = /^--fl-(port|link|state)-/;
-    const localOnly = new Set([
-      '--fl-widget-resize',
-      '--fl-node-cat',
-      '--fl-reroute-active-bg',
-      '--fl-lift-exit-ms',
-    ]);
+    const localOnly = new Set(['--fl-widget-resize', '--fl-node-cat', '--fl-reroute-active-bg']);
     const referenced = new Set<string>();
     for (const file of files) {
       // 剥注释（「--fl-panel-* 系」类通配提及不是真实引用面）
