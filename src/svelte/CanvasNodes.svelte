@@ -31,7 +31,7 @@
  * readOnly prop 下折叠 chevron 不渲染（标题条抽 NodeHeader 内件）；供件原样收
  * readOnly（widget 五型 disabled、内容组件加性 prop），DOM/盒契约其余零变化。 */
   import type { CanvasController } from './controller';
-  import type { CanvasGraphState, WidgetDef } from '../kernel/index';
+  import type { CanvasGraphState, CanvasNode, WidgetDef } from '../kernel/index';
   import {
     PORT_ROW_HEIGHT,
     WIDGET_BLOCK_TAIL,
@@ -58,6 +58,7 @@
   let {
     controller,
     graph,
+    nodes,
     selected,
     panYield = false,
     widgetComponents = {},
@@ -71,6 +72,9 @@
   }: {
     controller: CanvasController;
     graph: CanvasGraphState;
+    /** 实际挂载的节点（票 15 剔除面——`{#each}` 迭代它；缺省/全量=graph.nodes）。
+     * graph 仍供 registry 源与 subgraphs（派生尺寸/端口/子图合成）。 */
+    nodes: readonly CanvasNode[];
     selected: ReadonlySet<string>;
     /** 平移态让位（票 21 R1 直接输入）：true=widget 行不吞 pointer 事件（画布起平移）。 */
     panYield?: boolean;
@@ -116,7 +120,7 @@
   }
 </script>
 
-{#each graph.nodes as node (node.id)}
+{#each nodes as node (node.id)}
   {@const size = nodeSize(source, node)}
   {@const chrome = nodeChrome(source, node)}
   {@const contentSize = nodeContentSize(source, node)}

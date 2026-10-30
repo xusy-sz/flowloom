@@ -327,6 +327,19 @@
       </section>
 
       <section>
+        <h2><a href="./cull.html">视口剔除</a> <code>cull.html</code></h2>
+        <p class="hub-note">
+          长图长流的 DOM 压力面：5600 节点+约 7300 边，只挂当前画面与保留圈内的内容。
+          剔除开关/保留圈滑杆（屏幕 px）/缩放钮+节点与边的挂载数、帧耗时读数。
+        </p>
+        <ul>
+          <li>节点按派生矩形、边按路径包围盒、组按组框相交；端口点随节点 <i>（票 15）</i></li>
+          <li>钉住只为正确性：读屏锚点/编辑中/连线与 reroute 手势/动画 run/宿主 pinnedIds</li>
+          <li>缺省关（DOM 零变化）；fail-open：尺寸未发布全量挂载；只压 DOM 不压图模型</li>
+        </ul>
+      </section>
+
+      <section>
         <h2><a href="./export.html">PNG·SVG 导出</a> <code>export.html</code></h2>
         <p class="hub-note">
           全图导出为自包含 SVG 串/PNG Blob（<code>controller.exportSVG()/exportPNG()</code>

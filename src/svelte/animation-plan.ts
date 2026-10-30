@@ -48,6 +48,10 @@ export interface EntryState {
   nodes: ReadonlySet<string>;
   removed: ReadonlySet<string>;
   pinned: ReadonlySet<string>;
+  /** 边 pin 名单（票 15 剔除消费）：本批新增边与退场边。 */
+  edges: ReadonlySet<string>;
+  removedEdges: ReadonlySet<string>;
+  pinnedEdges: ReadonlySet<string>;
 }
 
 /** graph 频道的一次 run 计划（入场/飞行共用：飞行只有 camera 轨）。 */
@@ -114,6 +118,8 @@ function entryState(
   const ordered = orderEntryNodes(targets.nodes, graph);
   const nodes = new Set(ordered);
   const removed = new Set(targets.removedNodes);
+  const edges = new Set(targets.edges);
+  const removedEdges = new Set(targets.removedEdges);
   return {
     config,
     timeline: compileEntryTimeline(config, ordered.length),
@@ -123,6 +129,9 @@ function entryState(
     nodes,
     removed,
     pinned: new Set([...nodes, ...removed]),
+    edges,
+    removedEdges,
+    pinnedEdges: new Set([...edges, ...removedEdges]),
   };
 }
 

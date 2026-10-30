@@ -37,6 +37,7 @@ export type { NodeComponent, NodeContentProps } from './node-components';
 export type { NodeState } from './node-states';
 export type { FocusSet } from './focus-props';
 export type { CanvasLabels } from './labels';
+export type { CullOptions } from './canvas-props';
 export type { ExportImageOptions, ExportPngOptions, ExportTheme } from './export-image';
 export type {
   AnimatedApplyOptions,

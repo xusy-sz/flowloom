@@ -4,7 +4,8 @@
    * 增量面：02/03 两路落位+连线；09/10 组框/子图；11 reroute；14 命令键（绑定表可查改
    * 存、量测/系统桥执行体在此覆写）；21 widget；31 右键菜单；33 nodeStates；36 锁单；
    * 13 focus/dim；50 a11y；51 校验单；52 边形状；53 跨线桥；56 导出环境发布；14 只读
-   * 姿态（readOnly prop→controller 旁挂槽，画布根 data-fl-read-only；皆 props 贯入）。 */
+   * 姿态（readOnly prop→controller 旁挂槽，画布根 data-fl-read-only；皆 props 贯入）；
+   * 15 视口剔除（cull prop→cull.svelte.ts 派生面；挂载计数属性）。 */
   import type { CanvasViewProps } from './canvas-props';
   import { focusActive } from './focus-props';
   import BreadcrumbBar from './BreadcrumbBar.svelte';
@@ -13,7 +14,7 @@
   import ContextMenu from './ContextMenu.svelte';
   import { copyToSystemClipboard, pasteFromSystemClipboard } from './clipboard';
   import { createContextMenuDom } from './context-menu';
-  import { attachWheelGuard, elementRect, normalizePointer } from './input-normalize';
+  import { attachWheelGuard } from './input-normalize';
   import { createKeyboardBridge } from './keyboard';
   import { activeDescendantId, resolveCanvasLabels } from './labels';
   import { attachSidecarDecls } from './sidecar-props';
@@ -25,6 +26,8 @@
   import { createNodePlacement } from './placement.svelte';
   import { createHoverTooltip } from './hover-tooltip.svelte';
   import { createTitleEdit } from './title-edit.svelte';
+  import { createCullView } from './cull.svelte';
+  import { createCanvasPointer } from './canvas-pointer';
   import { attachViewSizePublish } from './view-size';
   import { attachAnimationView } from './animation-view';
   import { boxRect, graphToScreen, nodeSize } from '../kernel/index';
@@ -43,6 +46,7 @@
     focus,
     readOnly,
     animation,
+    cull,
   }: CanvasViewProps = $props();
   let root: HTMLDivElement | undefined = $state();
   /** 节点 DOM id 前缀（票 50 aria-activedescendant 引用面）：实例随机前缀保多画布文档级唯一。 */
@@ -62,9 +66,31 @@
   let reroute = $state(controller.getRerouteState());
   // svelte-ignore state_referenced_locally
   let breadcrumb = $state(controller.getBreadcrumb());
+  // 视图尺寸镜像（票 15，Minimap 先例）：剔除需要已发布尺寸；槽订阅即现值校正
+  // （发布/订阅时序无关）。初值捕获是有意的——后续全靠订阅直写。
+  // svelte-ignore state_referenced_locally
+  let viewSize = $state(controller.viewSize.get());
   // 落位两路接线（票 02）+票 15 双击面收口（普通节点分派标题编辑）——工具模块持态
   // svelte-ignore state_referenced_locally
   const titleEdit = createTitleEdit(controller, () => graph);
+  // 视图尺寸订阅（票 15）：槽变更直写镜像（订阅即现值校正——发布先于挂载也不丢）
+  $effect(() => controller.viewSize.subscribe(() => (viewSize = controller.viewSize.get())));
+  // 视口剔除派生面（票 15，09 §6）：接线外置 cull.svelte.ts；输入全走 getter
+  // （事件时点读当前值——$derived 依赖追踪自然成立）。缺省关。
+  // svelte-ignore state_referenced_locally
+  const culler = createCullView({
+    controller,
+    cull: () => cull,
+    graph: () => graph,
+    viewport: () => viewport,
+    viewSize: () => viewSize,
+    selection: () => selection.selected,
+    titleEditNodeId: () => titleEdit.open?.nodeId,
+    linkOriginNodeId: () => (link.gesture.kind === 'drag' ? link.gesture.origin.nodeId : undefined),
+    rerouteEdgeId: () => (reroute.gesture.kind === 'drag' ? reroute.gesture.edgeId : undefined),
+  });
+  // svelte-ignore state_referenced_locally
+  const pointer = createCanvasPointer(controller, () => root);
   // 悬停 tooltip 接线（票 15 跟随件）：hover-tooltip 工具模块（title-edit 先例同款）
   // svelte-ignore state_referenced_locally
   const hoverTip = createHoverTooltip({
@@ -160,38 +186,6 @@
     root: () => root,
   });
 
-  function onPointerDown(e: PointerEvent) {
-    if (e.button === 1) e.preventDefault(); // 中键默认行为=自动滚动
-    dispatchPointer(e);
-    // 平移（镜头手势）/选区手势/连线手势/reroute 手势起拖即捕获：拖出画布仍持续收事件
-    if (
-      controller.getViewportMachineState().panning ||
-      controller.getSelectionState().gesture.kind !== 'idle' ||
-      controller.getLinkState().gesture.kind !== 'idle' ||
-      controller.getRerouteState().gesture.kind !== 'idle'
-    ) {
-      capturePointer(e);
-    }
-  }
-
-  /** 指针取消（系统手势接管等）= 交互终止：视同 pointer-up（机内 pointer-up 不读坐标），防平移态卡死。 */
-  function onPointerCancel() {
-    controller.dispatchInput({ type: 'pointer-up', x: 0, y: 0, modifiers: [] });
-  }
-
-  function dispatchPointer(e: PointerEvent) {
-    controller.dispatchInput(normalizePointer(e, elementRect(root)));
-  }
-
-  /** 平移拖拽期间捕获指针：快速拖出画布仍持续收事件（jsdom 无实现，容错跳过）。 */
-  function capturePointer(e: PointerEvent) {
-    try {
-      root?.setPointerCapture(e.pointerId);
-    } catch {
-      /* 指针已失效或环境无指针捕获（jsdom） */
-    }
-  }
-
   const worldTransform = $derived(
     `translate(${(-viewport.offsetX * viewport.scale).toFixed(2)}px, ${(
       -viewport.offsetY * viewport.scale
@@ -235,12 +229,13 @@
   aria-activedescendant={activeDescendant}
   data-fl-node-count={graph.nodes.length}
   data-fl-edge-count={graph.edges.length}
+  data-fl-mounted-node-count={culler.nodes?.length ?? graph.nodes.length}
   data-fl-focus-active={focusActive(focus)}
   data-fl-read-only={readOnlyView.active ? 'true' : undefined}
-  onpointerdown={onPointerDown}
-  onpointermove={dispatchPointer}
-  onpointerup={dispatchPointer}
-  onpointercancel={onPointerCancel}
+  onpointerdown={pointer.onPointerDown}
+  onpointermove={pointer.onPointerMove}
+  onpointerup={pointer.onPointerUp}
+  onpointercancel={pointer.onPointerCancel}
   onblur={keys.onBlur}
   onkeydown={keys.onKeyDown}
   onkeyup={keys.onKeyUp}
@@ -255,7 +250,7 @@
     <BreadcrumbBar crumbs={breadcrumb} onNavigate={crumbTarget} />
   {/if}
   <div class="fl-world" data-fl-world style:transform={worldTransform}>
-    {#each graph.groups as group (group.id)}
+    {#each (culler.groups ?? graph.groups) as group (group.id)}
       <!-- 组框（票 09）：层级在边/节点之下；命中判定在内核坐标面，DOM 不吞事件 -->
       <div
         class="fl-group"
@@ -279,6 +274,7 @@
       {edgeShape}
       {edgeJump}
       {focus}
+      cull={culler.edgeCull}
     />
     <!-- 节点渲染（票 21 起抽内部件 CanvasNodes：退化形/三段形两态+widget 供件+
          事件隔离——盒契约 DOM 盒=kernel 派生矩形；平移态（空格按住/平移中）
@@ -286,6 +282,7 @@
     <CanvasNodes
       {controller}
       {graph}
+      nodes={culler.nodes ?? graph.nodes}
       selected={selection.selected}
       panYield={machine.panning || machine.spaceDown}
       {widgetComponents}

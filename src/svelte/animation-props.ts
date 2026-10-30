@@ -58,6 +58,11 @@ export function flNodeTransition(
   _element: Element,
   params: NodeTransitionParams,
 ): TransitionConfig {
+  // 两腿皆 0ms（无 run／剔除卸载/重挂）：直接给同步配置——Svelte 源码在 duration=0
+  // 时同帧收尾；不走「延迟配置函数」分支（该分支把 animate 排进 microtask，同一
+  // each 块在初始挂载批次未收尾前再收窄会撞上 its outrogroups 空窗——票 15 剔除
+  // 首帧收窄实测）。两腿同值 0 时返回单份配置与按 direction 分派逐字等价。
+  if (params.in.duration <= 0 && params.out.duration <= 0) return { duration: 0 };
   // 返回延迟配置函数（Svelte 源生：animations 的 is_function(options) 分支），但公开
   // 类型面只声明 TransitionConfig（Svelte 类型未收编该形）——运行期按真实 direction 选腿。
   const deferred = (options: { direction: 'in' | 'out' }): TransitionConfig =>

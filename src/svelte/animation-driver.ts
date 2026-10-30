@@ -44,6 +44,9 @@ export interface RendererAnimationDriver extends AnimationDriver {
   nodeTransitionParams(nodeId: string): NodeTransitionParams;
   /** 运行中钉住名单（票 15 视口剔除消费）：当前 graph run 的新增+退场节点 id。 */
   pinnedNodeIds(): ReadonlySet<string>;
+  /** 运行中钉住边名单（票 15 视口剔除消费）：当前 graph run 的新增+退场边 id——
+   * 入场边生长要写 `[data-fl-edge]` 的 d 串，离屏也必须挂载。 */
+  pinnedEdgeIds(): ReadonlySet<string>;
   /** 频道当前 run（票 22 lift 换卡时判在途用；无则 undefined）。 */
   runOf(channel: AnimationChannel): AnimationRun | undefined;
 }
@@ -199,6 +202,10 @@ class AnimationDriverImpl implements RendererAnimationDriver {
 
   pinnedNodeIds(): ReadonlySet<string> {
     return this.activeEntry?.pinned ?? EMPTY_IDS;
+  }
+
+  pinnedEdgeIds(): ReadonlySet<string> {
+    return this.activeEntry?.pinnedEdges ?? EMPTY_IDS;
   }
 
   runOf(channel: AnimationChannel): AnimationRun | undefined {

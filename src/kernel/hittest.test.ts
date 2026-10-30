@@ -5,6 +5,7 @@ import {
   hitTestNode,
   hitTestPort,
   nodesIntersectingRect,
+  portAnchor,
   portPositions,
   PORT_HIT_RADIUS,
 } from './hittest';
@@ -275,5 +276,40 @@ describe('nodesIntersectingRect（框选矩形相交命中——票 04）', () =
     expect(nodesIntersectingRect(src, nodes, { x: 80, y: 24, width: 0, height: 48 })).toEqual([]);
     // 矩形左缘恰抵 a 右缘 x=160：a.x < rect 右缘不成立（160<160 假）
     expect(nodesIntersectingRect(src, nodes, { x: 160, y: 0, width: 40, height: 48 })).toEqual([]);
+  });
+});
+
+describe('portAnchor nodeIndex（票 15 裁定 B——可选 id→节点索引消 O(E×N)）', () => {
+  const registry = createNodeRegistry([
+    {
+      typeId: 'io',
+      label: '口',
+      inputs: [{ portId: 'in', label: '入' }],
+      outputs: [{ portId: 'out', label: '出' }],
+    },
+  ]);
+  const nodes = [node({ id: 'a', typeId: 'io', x: 0, y: 0 })];
+
+  it('无索引：线性 find 回退（既有行为不变）', () => {
+    expect(portAnchor({ registry, nodes }, { nodeId: 'a', portId: 'out' }, 'output')).toEqual({
+      x: 160,
+      y: 34,
+    });
+  });
+
+  it('索引命中：O(1) 查找同一锚点；索引未收录的 id 回退线性 find', () => {
+    const indexed = {
+      registry,
+      nodes,
+      nodeIndex: new Map(nodes.map((n) => [n.id, n])),
+    };
+    expect(portAnchor(indexed, { nodeId: 'a', portId: 'out' }, 'output')).toEqual({
+      x: 160,
+      y: 34,
+    });
+    // 索引只收录 b，a 走回退
+    const b = node({ id: 'b', typeId: 'io', x: 300, y: 0 });
+    const partial = { registry, nodes, nodeIndex: new Map([[b.id, b]]) };
+    expect(portAnchor(partial, { nodeId: 'a', portId: 'in' }, 'input')).toEqual({ x: 0, y: 34 });
   });
 });

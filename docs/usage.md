@@ -18,6 +18,7 @@
 - [节点呈现定制](#节点呈现定制)
 - [富内容节点](#富内容节点)
 - [动画（入场与镜头）](#动画入场与镜头)
+- [视口剔除](#视口剔除)
 - [卫星组件](#卫星组件)
 - [外部数据源与 AI agent 接入](#外部数据源与-ai-agent-接入)
 - [持久化](#持久化)
@@ -496,7 +497,7 @@ await controller.animate({ to: { kind: 'ids', ids: [clickedId] } });
 
 飞行是每次一次性动作；用户滚轮/拖拽即接管镜头（飞行停止、视口留用户值），「跟播」由宿主在流事件里决定是否再调一次 `animate`。
 
-边界：无 `controller.setFocus`/双入口（宿主从外面注入的呈现态走 prop）；无自动飞、`focusNode` 糖、跟随模式；不出遍历助手（谱系推导在宿主 sidecar，未来形态=单跳邻接原语）；组框/端口点/小地图不参与；视口剔除（后续票）不 pin 聚焦 id；selected 与 focus 独立通道可叠加（同一节点可既选中又聚焦）；只读画布照常可用（纯呈现零写路径）；导出不识 focus/dim，取中性态（要带调暗的图走 `nodeStates` 或截活动 DOM）。
+边界：无 `controller.setFocus`/双入口（宿主从外面注入的呈现态走 prop）；无自动飞、`focusNode` 糖、跟随模式；不出遍历助手（谱系推导在宿主 sidecar，未来形态=单跳邻接原语）；组框/端口点/小地图不参与；视口剔除不 pin 聚焦 id（按空间规则离屏即卸）；selected 与 focus 独立通道可叠加（同一节点可既选中又聚焦）；只读画布照常可用（纯呈现零写路径）；导出不识 focus/dim，取中性态（要带调暗的图走 `nodeStates` 或截活动 DOM）。
 
 ## 富内容节点
 
@@ -641,12 +642,36 @@ camEnd    = camStart + camera.duration                  1320
 
 - **只读**：动画与写操作无关——只读画布照常可播（宿主调 `{ animate }` 即可），不加开关。
 - **focus/dim**：进场淡入期间会短暂压过宿主的 opacity 类属（可接受）；动画收尾由 Svelte 撤销 WAAPI、库自写的边/箭头 inline 覆写收尾撤净，宿主 CSS 不被常驻覆盖。
-- **剔除**：run 期间 `run.nodes` / 退场名单的节点应钉住（驱动 `controller.animationDriver.pinnedNodeIds()` 是渲染层读取面）；两边同住渲染层，不加公共 API。
+- **剔除**：run 期间 `run.nodes` / 退场名单的节点与 run 的新增/退场边恒钉住（驱动 `pinnedNodeIds()` / `pinnedEdgeIds()` 是渲染层读取面；剔除接线自动消费）；两边同住渲染层，不加公共 API。
 - **导出**：动画不影响导出（导出取当前图/视口——飞行途中导出取当时视口）。
 - **跨线桥**：`edgeJump` 开启时端点档自动退化为 dash（前缀会破桥形，与 `edge.reveal:'endpoint'` 的组合记档）；箭头是独立 path，按 `arrowFade` 末段淡入。
 - **无渲染层**（无头/jsdom）：两个入口照常解析 `{ completed: true, instant: true }`、图照应用——无头/测试环境可跑。
 - **多 CanvasView 共享 controller**：驱动缝单槽，最后挂载者生效（多实例隔离沿用现约定，不做广播）。
 - 不做：动画时间轴编辑器、点名重播入场、入场期间的图变重排动画、组框动画、`alt`/`auto` 自动档、`|global` 过渡。
+
+## 视口剔除
+
+长图/长直播流的 DOM 压力面：`CanvasView` 的 `cull` prop 只把当前画面及外侧保留圈内的节点、边、组挂进 DOM，其余留在图模型里不渲染。**剔除只压 DOM 挂载**——图模型、`nodeStates` 袋、图片解码缓存不降；命中、选区、锁、连接校验、只读、undo、序列化、导出全在 kernel 全图面，不受影响。
+
+```svelte
+<CanvasView {controller} cull />                                       <!-- 全套缺省 -->
+<CanvasView {controller} cull={{ overscanPx: 320, pinnedIds: ['inspector'] }} />
+```
+
+| 选项 | 缺省 | 语义 |
+|---|---|---|
+| `cull` | 不传/`false` | 关：DOM 与不开启时逐字一致（存量零变化） |
+| `cull: true` | — | 全套缺省 |
+| `overscanPx` | `200` | 视口外保留圈，**屏幕 px**（所有缩放档一致，不是图 px）；clamp `[0, 2000]` |
+| `pinnedIds` | `[]` | 宿主强制挂载的节点/边 id（同时匹配两个命名空间） |
+
+- **保留圈**：视口外一圈已挂载但还看不见的内容——平移时先进入画面、不用现挂。缺省 200 屏幕 px ≈ 1x 下默认节点宽加一档间隙；宿主节点组件很重或平移很快时可调 300–400（常驻 DOM 增加）。没有任何「停留/迟滞」窗口：出圈立即卸载。
+- **剔除口径**：节点=派生矩形与剔除矩形相交（折叠/content/未注册型全走 `nodeSize`）；组=组框相交（不看成员）；边=两端节点矩形∪中继点包围盒外扩屏幕恒定 20px 后相交（横穿视口的长边即使两端都在圈外也保留；不按「任一端点可见」）。端口点只给可见节点，中继点跟边可见性。
+- **钉住（只为正确性钉）**：`aria-activedescendant` 锚点节点、标题编辑目标、连线手势起点、reroute 拖拽边、动画 run 的新增/退场节点与边、宿主 `pinnedIds`。**选区、focus 集合、`nodeLocks`、`readOnly` 不钉**——选中但完全离屏的节点会被卸载（选区住 kernel，平移回来重挂、选中态照旧）；需要「选中即保留」用 `pinnedIds` 显式表达。
+- **挂载读数**：`.fl-canvas` 根 `data-fl-mounted-node-count`（当前挂载节点数）、`.fl-edges` svg `data-fl-mounted-edge-count`（当前挂载边数）；`data-fl-node-count` / `data-fl-edge-count` 仍是**图总数**（语义不变）。
+- **动画接缝**：剔除导致的卸载/重挂恒 0ms（不播退场/入场，配了 `node.exitDuration` 也一样）；图删除且可见的节点照常播一次退场、删除已剔除的节点零退场；动画 run 的 id 全程钉住。
+- **fail-open**：`viewSize` 未发布或 0×0（jsdom / 首帧 / 晚布局的嵌入环境）→ 全量挂载，尺寸发布后收窄。超大图首帧全量成本由宿主控制（先给尺寸或先小图）。
+- **边界**：零内建 CSS/token 面（既有选择器与变量不受影响；唯一可观察差异=节点/组/边的卸载与重挂）；节点/组/边随剔除真正卸载重挂——内容组件局部 DOM 状态（图片加载、滚动位置、textarea 光标）随之重置，需要离屏继续的动画请用 `pinnedIds`（tldraw `canCull=false` 同义）；低缩放档（如 scale=0.1）几乎全图可见、剔除收益自然下降，低配渲染档归后续能力；导出从图模型拼 SVG，不受剔除影响；与只读/focus/locks/`edgeJump` 正交（`edgeJump` 的跨线桥只对可见边两两检测）。
 
 ## 卫星组件
 
@@ -901,6 +926,7 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | `focus` | 聚焦/调暗集（`FocusSet`，属性钩纯呈现；不传=关闭） |
 | `readOnly` | 只读姿态（undefined=不碰槽；true/false=声明式绑定槽，卸载复位 false） |
 | `animation` | 动画配置（纯数据/可序列化/带版本；不传=06 全套缺省；关档用 `mode:'none'`） |
+| `cull` | 视口剔除（不传=关；`true`=缺省；对象档 `overscanPx` 屏幕 px 保留圈 + `pinnedIds` 宿主常驻项） |
 
 ### 消费指引
 
@@ -966,6 +992,7 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 | `a11y.html` | 无障碍键盘面+aria 读数 |
 | `edge-shapes.html` | 边形状四型对照+词表 per-type 覆盖 |
 | `edge-jump.html` | 跨线桥：交叉弧+开关对照 |
+| `cull.html` | 视口剔除压力页：5000 节点+剔除开关+保留圈滑杆+缩放+挂载/帧耗时读数 |
 | `connection-rules.html` | 连接校验：矩阵例+谓词例+读数面 |
 | `export.html` | PNG·SVG 导出：浅深两档+透明背景+pixelRatio |
 | `dist.html` | dist 分发面：整页 import 走 dist 入口 |
