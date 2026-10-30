@@ -228,6 +228,21 @@ controller.autoLayoutSelection(); // layout the selection (for a group domain: c
 
 Layout clears the affected edges' waypoints (edges follow the new layering directly; displacement + clearing return in the same single snapshot); a no-op with nothing to clear takes zero snapshots. Default single key L (the `fl:auto-layout` command, rebindable).
 
+**Incremental layout (streamed append without re-layout)**: `autoLayout` is the initial placement for the whole graph or a selection; live batched appends use two primitives — the external `below` hint (hang a new node downward) and the `stackNodes` command (stack existing nodes into one column in list order). Both share `nodeSize`-derived dimensions and `AUTO_LAYOUT_GAP_Y` (80), so collapsed heights and widget rows track automatically, and appending after an `autoLayout` pass leaves no visible seam:
+
+```js
+// Streamed append: hang the new node right under the previous one (x = the host-pinned
+// column edge; omit x to take the anchor's left edge)
+controller.applyExternal({
+  nodes: { upsert: [{ id: 'T-110', typeId: 'ticket', below: 'T-109', x: 400 }] },
+});
+// Stack existing nodes: list order is column order; the first lands at {top,left},
+// each next advances by the predecessor's actual height + 80
+controller.stackNodes(['T-101', 'T-104', 'T-110'], { top: 120, left: 400 });
+```
+
+`below` allows overlap and does no occupancy scan (two nodes hung under one anchor overlap — a visible host bug, not an error), falls back to the default rung when the anchor is missing without throwing, is mutually exclusive with `near`/`y` (the guard throws), and never auto-creates edges (edges always come from the host via `edges.upsert`); later entries in one envelope may use `below` on earlier ones. `stackNodes` only moves listed nodes, never clears reroutes, takes exactly one snapshot (a no-op returns false with zero snapshots), skips dead ids, and de-dupes repeated ids keeping the first occurrence. Two boundaries: **column x and column width are host-owned** (`below`'s x can be overridden by the host; the library never measures column widths or avoids inter-column collisions); **the gap is not overridable (intentional in v1)** — overriding it would drift the spacing between the `autoLayout` and `below`/`stackNodes` paths. Mid-column insertion is two steps: `below` onto the target predecessor (overlapping the follower), then `stackNodes` over the whole column; deleting a middle/head node leaves a hole that `stackNodes` closes.
+
 ## Command registry and keybindings
 
 Commands (id + label + executable) are separated from keybindings: twenty-three built-in commands are registered with a default binding table; hosts register their own commands, rebind, inspect, and persist without touching library code. Bindings only fire within the canvas focus scope (host-global keys are never hijacked); unmatched combos fall through to the kernel interaction machines:
@@ -499,7 +514,7 @@ controller.applyExternal({
 });
 ```
 
-Field policy (externals write semantics, not craft): node data is replaced wholesale (defaulting to `{}`; canvas hand-edits being overwritten by the next sync is exactly mirror semantics); typeId/geometry-view fields (x/y/width/height/collapse) are never written on existing nodes (re-typing = remove+add, two envelopes); edges are connectable-writable, waypoint-not; group membership lists are writable, box geometry automatic. New-node placement takes a three-step ladder: ① x/y in the envelope are used as-is → ② the `near` hint (one step right of the anchor, vertically centered, stepping +x when occupied) → ③ deterministic default (one step right of the content bounding box, vertically centered; origin on an empty graph; the same state and envelope always replay to the same spot). Three-state preservation: the camera doesn't move; the selection prunes; an in-flight drag colliding with ingestion is harmlessly wasted. The domain is the root container; malformed envelopes throw loudly naming the field, with zero side effects.
+Field policy (externals write semantics, not craft): node data is replaced wholesale (defaulting to `{}`; canvas hand-edits being overwritten by the next sync is exactly mirror semantics); typeId/geometry-view fields (x/y/width/height/collapse) are never written on existing nodes (re-typing = remove+add, two envelopes); edges are connectable-writable, waypoint-not; group membership lists are writable, box geometry automatic. New-node placement takes a four-step ladder: ① x/y in the envelope are used as-is → ② the `below` hint (anchor bottom + 80, left-aligned, `x` overridable by the host; overlap allowed, no auto-connect) → ③ the `near` hint (one step right of the anchor, vertically centered, stepping +x when occupied) → ④ deterministic default (one step right of the content bounding box, vertically centered; origin on an empty graph; the same state and envelope always replay to the same spot). Three-state preservation: the camera doesn't move; the selection prunes; an in-flight drag colliding with ingestion is harmlessly wasted. The domain is the root container; malformed envelopes throw loudly naming the field, with zero side effects.
 
 State and structure, two seams: state goes through the `nodeStates` prop (live, zero pollution); structure goes through this gate — split one source-of-truth dataset into two envelopes.
 
@@ -654,7 +669,7 @@ The full public surface of controller and CanvasView props (verified against the
 | Placement | `placeNode(typeId,x,y)` / `placeNodeConnected(typeId,x,y,origin)` (seeded when registry `initialData` is present) |
 | External ingestion (always zero snapshots) | `applyExternal(changes)` changeset primary name / `applyExternalGraph(graph)` whole-graph primary name / `applyGraph(graph)` whole-graph alias (≡applyExternalGraph) |
 | Clipboard | `copySelection()` / `paste(text?)` |
-| Groups & layout | `toggleGroupSelection()` / `fitGroupsToContents()` / `alignSelection(axis)` / `distributeSelection(axis)` / `autoLayout(options?)` / `autoLayoutSelection(options?)` |
+| Groups & layout | `toggleGroupSelection()` / `fitGroupsToContents()` / `alignSelection(axis)` / `distributeSelection(axis)` / `autoLayout(options?)` / `autoLayoutSelection(options?)` / `stackNodes(ids, options?)` |
 | Subgraphs | `convertSelectionToSubgraph()` / `enterSubgraph(id,fitSize?)` / `exitSubgraph(fitSize?)` / `navigateTo(path,fitSize?)` / `navigateBack()` |
 | Viewport (never in undo) | `setViewport(viewport)` / `fitView(width,height,margin?)` |
 | Input | `dispatchInput(event)` (normalized event, direct feed for headless) |

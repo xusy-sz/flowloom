@@ -21,6 +21,7 @@ import type {
   Point,
   PortHit,
   SnapshotStore,
+  StackNodesOptions,
   ViewportLimits,
 } from '../kernel/index';
 import type { CanvasController, CanvasControllerOptions } from './controller-types';
@@ -34,7 +35,7 @@ import type { ExternalGate } from './external-actions';
 import { CommandActions } from './command-actions';
 import { wiringHostOf, wireCommands, wireController } from './controller-wiring';
 import { createViewSizeSlot } from './view-size';
-import { ExportActions, createExportEnvSlot, type ExportHost } from './export-actions';
+import { ExportActions, createExportEnvSlot, exportHostOf } from './export-actions';
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
 import { SubgraphNavigation, breadcrumbOf, type FitSize } from './subgraph-navigation';
 import {
@@ -112,17 +113,7 @@ class CanvasControllerImpl implements CanvasController {
     this.graph = containerViewAt(this.root, []);
     this.snapshots = createSnapshotStore(this.root, options.undoLimit ?? 100);
     this.commands = wireCommands(this, wired.keyboard);
-    this.exports = new ExportActions(this.exportHost());
-  }
-
-  private exportHost(): ExportHost {
-    return {
-      registry: this.registry,
-      view: () => this.graph,
-      locks: () => this.loop.locks,
-      edgeShape: () => this.loop.edgeShape,
-      env: this.exportEnv,
-    };
+    this.exports = new ExportActions(exportHostOf(this));
   }
 
   getState(): CanvasGraphState {
@@ -237,6 +228,10 @@ class CanvasControllerImpl implements CanvasController {
 
   autoLayoutSelection(options?: AutoLayoutOptions): boolean {
     return this.layout.autoLayoutSelection(options);
+  }
+
+  stackNodes(ids: readonly string[], options?: StackNodesOptions): boolean {
+    return this.layout.stack(ids, options);
   }
 
   convertSelectionToSubgraph(): boolean {

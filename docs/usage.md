@@ -228,6 +228,19 @@ controller.autoLayoutSelection(); // 选区排布（分组域=点组框选全体
 
 排布时所涉边中继点清空重置（边随新分层直接走新路径，恰一张快照位移+清点同回）；已就位且无中继点可清时 no-op 零快照。默认单键 L（`fl:auto-layout` 命令，可换绑）。
 
+**增量布局（流式追加不重排）**：`autoLayout` 是整图/选区的初始摆位；直播式逐批追加走两个原语——外部单 `below`（新节点往下挂）与命令 `stackNodes`（既有节点按名单收成一列）。两者共用 `nodeSize` 派生尺寸与 `AUTO_LAYOUT_GAP_Y`（80），折叠高/widget 行高自动随动，先用 `autoLayout` 摆整图再流式续列看不出接缝：
+
+```js
+// 流式追加：新节点挂在上一个节点正下方（x=宿主钉的列左缘；省略 x 则取锚左缘）
+controller.applyExternal({
+  nodes: { upsert: [{ id: 'T-110', typeId: 'ticket', below: 'T-109', x: 400 }] },
+});
+// 既有节点收列：名单序即列序，首节点落 {top,left}，其后按前驱实际高+80 递进
+controller.stackNodes(['T-101', 'T-104', 'T-110'], { top: 120, left: 400 });
+```
+
+`below` 允许重叠、不做占用扫描（同锚挂两节点重叠=宿主 bug，不报错），缺锚降级到默认档不抛错，与 `near`/`y` 互斥（守卫抛错），也不自动连边（边恒由宿主 `edges.upsert` 递）；批内后项可 `below` 前项。`stackNodes` 只动名单内、不清 reroute、恰一张快照可撤销（no-op 零快照返回 false），死 id 跳过、重复 id 去重保首见。两条边界：**列 x 与列宽宿主自管**（`below` 的 x 可被宿主覆写，库不量列宽、不做列间碰撞）；**gap 不可覆写（v1 有意）**——覆写会让 `autoLayout` 与 `below`/`stackNodes` 两条路径的间距漂开。列内插队=两步：`below` 落到目标前驱下方（此时与后邻重叠），随后对整列 `stackNodes` 收干净；删中间/头部留洞同理用 `stackNodes` 收列。
+
 ## 命令注册制与快捷键
 
 命令（id+label+可执行）与键位绑定分离：内建廿三命令已注册+默认键位表在册；宿主注册自家命令、换键、查表、存档全程不碰库码。键位只在画布聚焦域触发（不劫持宿主全局键）；未命中组合键照常落内核交互机：
@@ -490,7 +503,7 @@ controller.applyExternal({
 });
 ```
 
-字段政策（外部写语义不写手艺）：节点 data 整包替换（缺省读 `{}`，画布手编被下次同步盖掉正是镜像语义）、typeId/几何视图字段（x/y/宽高/折叠）既有节点恒不写（换型=删旧加新两张单）、边连通可写拐点不写、组成员名单可写框几何自动。新节点落位三级阶梯：①信封带 x/y 照用 → ②`near` 近旁提示（锚节点右缘一步垂直居中、被占沿 +x 步进）→ ③确定性默认（内容包围盒右外缘一步垂直居中、空图落原点；同态同单重放落点恒同）。三态保全：镜头不动、选区经 prune 收缩、拖拽在途撞入=这一下白拖不炸。辖域=根容器；形状坏大声抛错指明字段且零副作用。
+字段政策（外部写语义不写手艺）：节点 data 整包替换（缺省读 `{}`，画布手编被下次同步盖掉正是镜像语义）、typeId/几何视图字段（x/y/宽高/折叠）既有节点恒不写（换型=删旧加新两张单）、边连通可写拐点不写、组成员名单可写框几何自动。新节点落位四级阶梯：①信封带 x/y 照用 → ②`below` 正下方提示（锚底+80、左缘对齐、`x` 可被宿主覆写；允许重叠、不自动连边）→ ③`near` 近旁提示（锚节点右缘一步垂直居中、被占沿 +x 步进）→ ④确定性默认（内容包围盒右外缘一步垂直居中、空图落原点；同态同单重放落点恒同）。三态保全：镜头不动、选区经 prune 收缩、拖拽在途撞入=这一下白拖不炸。辖域=根容器；形状坏大声抛错指明字段且零副作用。
 
 状态与结构两缝分工：状态单走 `nodeStates` props（活图零污染），结构单走本门。同一份真源数据拆两张单。
 
@@ -642,7 +655,7 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | 落位 | `placeNode(typeId,x,y)` / `placeNodeConnected(typeId,x,y,origin)`（词表 `initialData` 在场则播种） |
 | 外部摄入（恒零快照） | `applyExternal(changes)` 变更单主名 / `applyExternalGraph(graph)` 整图主名 / `applyGraph(graph)` 整图别名（≡applyExternalGraph） |
 | 剪贴板 | `copySelection()` / `paste(text?)` |
-| 组与排布 | `toggleGroupSelection()` / `fitGroupsToContents()` / `alignSelection(axis)` / `distributeSelection(axis)` / `autoLayout(options?)` / `autoLayoutSelection(options?)` |
+| 组与排布 | `toggleGroupSelection()` / `fitGroupsToContents()` / `alignSelection(axis)` / `distributeSelection(axis)` / `autoLayout(options?)` / `autoLayoutSelection(options?)` / `stackNodes(ids, options?)` |
 | 子图 | `convertSelectionToSubgraph()` / `enterSubgraph(id,fitSize?)` / `exitSubgraph(fitSize?)` / `navigateTo(path,fitSize?)` / `navigateBack()` |
 | 视口（不入 undo） | `setViewport(viewport)` / `fitView(width,height,margin?)` |
 | 输入 | `dispatchInput(event)`（归一化事件，无头直喂） |

@@ -83,7 +83,12 @@ const NODE_DERIVED_FIELDS: ReadonlySet<string> = new Set(['width', 'height', 'co
 
 export function assertNodeChange(raw: unknown, at: string): void {
   if (!isPlainObject(raw)) throw new Error(`变更单形状坏：${at} 须为对象（改递条目对象）`);
-  assertKnownKeys(raw, at, ['id', 'typeId', 'data', 'x', 'y', 'near'], NODE_DERIVED_FIELDS);
+  assertKnownKeys(
+    raw,
+    at,
+    ['id', 'typeId', 'data', 'x', 'y', 'near', 'below'],
+    NODE_DERIVED_FIELDS,
+  );
   assertId(raw.id, `${at}.id`);
   if (raw.typeId !== undefined) assertString(raw.typeId, `${at}.typeId`);
   if (raw.data !== undefined && !isPlainObject(raw.data)) {
@@ -92,6 +97,25 @@ export function assertNodeChange(raw: unknown, at: string): void {
   if (raw.x !== undefined) assertFinite(raw.x, `${at}.x`);
   if (raw.y !== undefined) assertFinite(raw.y, `${at}.y`);
   if (raw.near !== undefined) assertString(raw.near, `${at}.near`);
+  if (raw.below !== undefined) assertId(raw.below, `${at}.below`);
+  assertPlacementExclusive(raw, at);
+}
+
+/** 落位提示互斥（票 16 §2）：near×below 与 y×below 同递=宿主矛盾——below 的 y 恒
+ * 从锚底算、near 是另一档提示，同时给出说明宿主以为两条路能叠加。 */
+function assertPlacementExclusive(raw: Record<string, unknown>, at: string): void {
+  if (raw.near !== undefined && raw.below !== undefined) {
+    throw new Error(
+      `变更单形状坏：${at} near 与 below 互斥（落位提示二选一：near=锚右缘一步、` +
+        `below=锚正下方）——请去掉其一`,
+    );
+  }
+  if (raw.y !== undefined && raw.below !== undefined) {
+    throw new Error(
+      `变更单形状坏：${at} y 与 below 互斥（below 的 y 恒从锚底算）——` +
+        `要钉 y 请 x+y 走坐标档，否则去掉 y`,
+    );
+  }
 }
 
 export function assertEdgeChange(raw: unknown, at: string): void {

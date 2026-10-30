@@ -188,3 +188,62 @@ describe('controller.autoLayout / autoLayoutSelection（票 13；票 23 方向�
     expect(controller.getState().groups[0]).toMatchObject({ y: -GROUP_PADDING, height: 98 + 40 });
   });
 });
+
+describe('controller.stackNodes（票 16：程序化恒放行——只读姿态归票 14）', () => {
+  it('名单序收列：恰一张快照（undo 一次全回）、选区不动、不清 reroute', () => {
+    const controller = controllerWith(
+      [step('c', 50, 400), step('b', 0, 200), step('a', 100, 0)],
+      [
+        {
+          id: 'l1',
+          from: { nodeId: 'a', portId: 'out' },
+          to: { nodeId: 'b', portId: 'in' },
+          reroutes: [{ x: 7, y: 9 }],
+        },
+      ],
+    );
+    select(controller, ['c']);
+    let fired = 0;
+    controller.subscribe(() => (fired += 1));
+    expect(controller.stackNodes(['a', 'b', 'c'])).toBe(true);
+    expect(at(controller, 'a')).toEqual({ x: 100, y: 0 });
+    expect(at(controller, 'b')).toEqual({ x: 100, y: 48 + GAP_Y });
+    expect(at(controller, 'c')).toEqual({ x: 100, y: 2 * (48 + GAP_Y) });
+    expect(controller.getState().edges[0]!.reroutes).toEqual([{ x: 7, y: 9 }]); // 不清点
+    expect(controller.getSelectionState().selected).toEqual(new Set(['c'])); // 选区不动
+    expect(fired).toBe(1);
+    expect(controller.undo()).toBe(true);
+    expect(at(controller, 'b')).toEqual({ x: 0, y: 200 });
+    expect(controller.undo()).toBe(false); // 恰一张
+  });
+
+  it('缺省原地锚与 {top,left} 锚：首节点不挪/整列平移两档', () => {
+    const controller = controllerWith([step('a', 10, 10), step('b', 500, 500)]);
+    expect(controller.stackNodes(['a', 'b'])).toBe(true);
+    expect(at(controller, 'a')).toEqual({ x: 10, y: 10 });
+    expect(at(controller, 'b')).toEqual({ x: 10, y: 10 + 48 + GAP_Y });
+    expect(controller.stackNodes(['a', 'b'], { top: 700, left: 300 })).toBe(true);
+    expect(at(controller, 'a')).toEqual({ x: 300, y: 700 });
+    expect(at(controller, 'b')).toEqual({ x: 300, y: 700 + 48 + GAP_Y });
+    expect(controller.undo()).toBe(true);
+    expect(at(controller, 'a')).toEqual({ x: 10, y: 10 });
+    expect(controller.undo()).toBe(true);
+    expect(at(controller, 'a')).toEqual({ x: 10, y: 10 });
+    expect(controller.undo()).toBe(false); // 恰两张
+  });
+
+  it('no-op 同引用零订阅：已收列/空名单/单枚无 options 返回 false', () => {
+    const controller = controllerWith([
+      step('a', 0, 0),
+      step('b', 0, 48 + GAP_Y),
+      step('c', 0, 2 * (48 + GAP_Y)),
+    ]);
+    let fired = 0;
+    controller.subscribe(() => (fired += 1));
+    expect(controller.stackNodes(['a', 'b', 'c'])).toBe(false);
+    expect(controller.stackNodes([])).toBe(false);
+    expect(controller.stackNodes(['a'])).toBe(false);
+    expect(controller.stackNodes(['a'], { top: 0, left: 0 })).toBe(false);
+    expect(fired).toBe(0);
+  });
+});
