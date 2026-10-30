@@ -71,6 +71,15 @@
   --fl-panel-max-height: 320px;
   --fl-panel-z: 10;
 
+  /* 抬升查看族（票 22）：卡片中性皮缺省接面板族；z 层=世界层之上、宿主其他浮层
+   * 可自行压过（20/19）。背板 dim/blur 归宿主 CSS——--fl-lift-backdrop-z 只定层 */
+  --fl-lift-z: 20;
+  --fl-lift-backdrop-z: 19;
+  --fl-lift-bg: #ffffff;
+  --fl-lift-border: #e2e8f0;
+  --fl-lift-radius: 6px;
+  --fl-lift-shadow: 0 18px 50px rgb(15 23 42 / 30%);
+
   /* 右键菜单族（票 31 ContextMenu）：几何缺省（估宽上限+滚动高——收边钳制与
    * max-width/max-height 同源一份，深色段不翻） */
   --fl-ctx-width: 220px;
@@ -115,6 +124,11 @@
     --fl-panel-bg: #1a2332;
     --fl-panel-border: #334155;
     --fl-panel-shadow: 0 4px 12px rgb(0 0 0 / 40%);
+    --fl-lift-z: 20;
+    --fl-lift-backdrop-z: 19;
+    --fl-lift-bg: #1a2332;
+    --fl-lift-border: #334155;
+    --fl-lift-shadow: 0 18px 50px rgb(0 0 0 / 55%);
     --fl-fg: #e2e8f0;
     --fl-fg-muted: #94a3b8;
     --fl-minimap-bg: rgb(16 19 26 / 88%);
@@ -147,6 +161,11 @@
   --fl-panel-bg: #1a2332;
   --fl-panel-border: #334155;
   --fl-panel-shadow: 0 4px 12px rgb(0 0 0 / 40%);
+  --fl-lift-z: 20;
+  --fl-lift-backdrop-z: 19;
+  --fl-lift-bg: #1a2332;
+  --fl-lift-border: #334155;
+  --fl-lift-shadow: 0 18px 50px rgb(0 0 0 / 55%);
   --fl-fg: #e2e8f0;
   --fl-fg-muted: #94a3b8;
   --fl-minimap-bg: rgb(16 19 26 / 88%);

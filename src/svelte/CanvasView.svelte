@@ -29,6 +29,8 @@
   import { createTitleEdit } from './title-edit.svelte';
   import { createCullView } from './cull.svelte';
   import { createLodView } from './lod-view.svelte';
+  import { createLiftView } from './lift-view.svelte';
+  import LiftOverlay from './LiftOverlay.svelte';
   import { createCanvasPointer } from './canvas-pointer';
   import { createCanvasViewState } from './canvas-state.svelte';
   import { canvasClassOf, groupSelectedOf, worldTransformOf } from './canvas-surface';
@@ -52,6 +54,7 @@
     animation,
     cull,
     lod,
+    lift,
   }: CanvasViewProps = $props();
   let root: HTMLDivElement | undefined = $state();
   /** 节点 DOM id 前缀（票 50 aria-activedescendant 引用面）：实例随机前缀保多画布文档级唯一。 */
@@ -95,6 +98,15 @@
     selected: () => selection.selected,
     titleEditNodeId: () => titleEdit.open?.nodeId,
   });
+  // 抬升查看（票 22）：侧车+卡几何+内建触发——lift-view.svelte.ts
+  const liftView = createLiftView({
+    controller,
+    lift: () => lift,
+    nodeComponents: () => nodeComponents,
+    animation: () => animation,
+    root: () => root,
+    idPrefix,
+  });
   // svelte-ignore state_referenced_locally
   const pointer = createCanvasPointer(controller, () => root);
   // 悬停 tooltip 接线（票 15 跟随件）：hover-tooltip 工具模块（title-edit 先例同款）
@@ -116,6 +128,7 @@
     machine: () => machine,
     root: () => root,
     selection: () => selection.selected,
+    liftContent: (node) => liftView.activate(node),
     editTitle: (node) => {
       const topLeft = graphToScreen(viewport, { x: node.x, y: node.y });
       const width = nodeSize(
@@ -173,9 +186,8 @@
 
   // 动画驱动挂载（票 12）：写 controller.animationDriver；卸载时 abort('disposed') 后清槽。
   // props 走 getter（run 起点读——改配置只影响下一次）。svelte-ignore state_referenced_locally
-  $effect(() =>
-    attachAnimationView(controller, () => root, () => animation, () => ({ edgeShape, edgeJump })),
-  );
+  const animationLook = () => ({ edgeShape, edgeJump, lift });
+  $effect(() => attachAnimationView(controller, () => root, () => animation, animationLook));
 
   // 右键菜单 DOM 接线（票 31）：opt-out/隔离让位/压系统菜单/归一化——context-menu.ts
   // svelte-ignore state_referenced_locally
@@ -223,6 +235,7 @@
   data-fl-mounted-node-count={culler.nodes?.length ?? graph.nodes.length}
   data-fl-focus-active={focusActive(focus)}
   data-fl-read-only={readOnlyView.active ? 'true' : undefined}
+  data-fl-lift-active={liftView.active ? 'true' : undefined}
   onpointerdown={pointer.onPointerDown}
   onpointermove={pointer.onPointerMove}
   onpointerup={pointer.onPointerUp}
@@ -299,6 +312,7 @@
       ></div>
     {/if}
   </div>
+  <LiftOverlay {liftView} {idPrefix} />
   {#if place.search !== undefined}
     <NodeSearchBox
       controller={controller}

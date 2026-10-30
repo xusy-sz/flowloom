@@ -159,7 +159,7 @@ describe('关档与减动（run 开始时惰性探针）', () => {
 });
 
 describe('频道 run 句柄', () => {
-  it('同频道顶替 superseded；abort 收尾 aborted；lift 占位 noop（22 替换）', async () => {
+  it('同频道顶替 superseded；abort 收尾 aborted；lift 频道独立开/顶替', async () => {
     const { driver } = setup();
     const first = driver.entry(targets(['a']), {});
     const second = driver.entry(targets(['a']), {});
@@ -180,6 +180,8 @@ describe('频道 run 句柄', () => {
         fromScale: 0.94,
       },
     });
-    await expect(lift.finished).resolves.toEqual({ completed: false, reason: 'noop' });
+    expect(driver.runOf('lift')).toBe(lift);
+    lift.abort('aborted');
+    await expect(lift.finished).resolves.toEqual({ completed: false, reason: 'aborted' });
   });
 });

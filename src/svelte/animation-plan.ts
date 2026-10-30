@@ -26,6 +26,7 @@ import type { EntryRunOptions, EntryTargets, FlyPlan, FlyTarget } from './animat
 import type { CanvasController } from './controller';
 import type { CameraTrack, CameraTrackSpec } from './animation-camera';
 import type { NodeTransitionParams } from './animation-props';
+import type { LiftProp } from './lift-props';
 import { NODE_TRANSITION_NONE } from './animation-props';
 
 /** 驱动宿主（CanvasView 装配）：root 用于查边元素，props 全走 getter（run 起点读，
@@ -36,6 +37,8 @@ export interface AnimationDriverHost {
   config(): AnimationConfig | undefined;
   edgeShape(): EdgeShape | undefined;
   edgeJump(): boolean;
+  /** 抬升 prop getter（票 22，openLift 起点读）：不传/缺省=关（instant）。 */
+  liftOptions?(): LiftProp | undefined;
 }
 
 /** 入场 run 的节点侧状态（transition 参数与 pin 名单的读面）。 */

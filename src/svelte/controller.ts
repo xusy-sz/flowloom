@@ -38,19 +38,19 @@ import { CommandActions } from './command-actions';
 import { wiringHostOf, wireCommands, wireController } from './controller-wiring';
 import { createViewSizeSlot } from './view-size';
 import { ReadOnlySlot } from './read-only-slot';
+import { LiftSlot } from './lift-slot';
 import { AnimationFacade } from './animation-gate';
 import { ExportActions, createExportEnvSlot, exportHostOf } from './export-actions';
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
 import { SubgraphNavigation, breadcrumbOf, type FitSize } from './subgraph-navigation';
+import { fitViewOf } from './viewport-actions';
 import {
   DEFAULT_VIEWPORT_LIMITS,
-  FIT_VIEW_MARGIN,
   addEdge,
   addNode,
   containerViewAt,
   createGraph,
   createSnapshotStore,
-  fitView as fitViewKernel,
   moveNode,
   nodeChrome,
   pruneSelection,
@@ -89,6 +89,13 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     () => this.loop,
     () => this.notify(),
   );
+  /** 抬升侧车（票 22）：liftedId+开场 run——旁挂纪律见 lift-slot.ts（零快照零序列化）。 */
+  protected readonly liftSlot = new LiftSlot({
+    view: () => this.graph,
+    source: () => this.sizeSource(),
+    driver: () => this.animationDriver,
+    notify: () => this.notify(),
+  });
   /** 三机派发环（视口机+连线机+选区机状态与 dispatchInput 织入——dispatch-loop.ts）。 */
   readonly loop: DispatchLoop;
   /** 票 05 粘贴状态对（票 21 起 Pasteboard 承载——clipboard.ts）。 */
@@ -276,19 +283,8 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     this.notify();
   }
 
-  fitView(width: number, height: number, margin: number = FIT_VIEW_MARGIN): boolean {
-    const next = fitViewKernel(
-      this.sizeSource(),
-      this.graph.nodes,
-      { width, height },
-      {
-        margin,
-        limits: this.limits,
-      },
-    );
-    if (next === undefined) return false;
-    this.setViewport(next);
-    return true;
+  fitView(width: number, height: number, margin?: number): boolean {
+    return fitViewOf(this, width, height, margin);
   }
 
   dispatchInput(event: KernelInputEvent): void {
@@ -382,6 +378,7 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   }
 
   notify(): void {
+    this.liftSlot.reconcile(); // 节点消亡/切容器：清侧车+abort（通知归本次）
     for (const listener of [...this.listeners]) listener();
   }
 }

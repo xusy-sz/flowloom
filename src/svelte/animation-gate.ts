@@ -22,6 +22,7 @@ import type {
   FlyPlan,
 } from './controller-types';
 import type { AnimationRun } from '../kernel/index';
+import type { LiftSlot } from './lift-slot';
 
 /** 入场目标差集（纯函数）：before/after=吸收后根态；矩形按派生尺寸并集。 */
 export function entryTargets(
@@ -128,6 +129,8 @@ export abstract class AnimationFacade {
   abstract readonly limits: ViewportLimits;
   abstract animationDriver: AnimationDriver | undefined;
   abstract sizeSource(): DefSource;
+  /** 抬升侧车（票 22；controller 构造）——lift 三方法的真源。 */
+  protected abstract readonly liftSlot: LiftSlot;
 
   /** 视口缩放上下限的只读公共面（票 12，05 §2：镜头目标夹取用）。 */
   get viewportLimits(): ViewportLimits {
@@ -182,5 +185,20 @@ export abstract class AnimationFacade {
 
   animate(plan: FlyPlan, opts?: { signal?: AbortSignal }): Promise<AnimationResult> {
     return startFly(this.animationDriver, plan, opts?.signal);
+  }
+
+  /** 抬升查看（票 22，21 §7）：状态+开场 run 全归侧车；语义见 lift-slot.ts。 */
+  lift(nodeId: string): Promise<AnimationResult> {
+    return this.liftSlot.lift(nodeId);
+  }
+
+  /** 收起细节卡（立即清状态；退场淡出归视图层，不 await）。 */
+  closeLift(): void {
+    this.liftSlot.close();
+  }
+
+  /** 当前抬升节点（关闭开始时立即 undefined；退场窗口内 DOM 仍在）。 */
+  getLiftedId(): string | undefined {
+    return this.liftSlot.liftedId;
   }
 }

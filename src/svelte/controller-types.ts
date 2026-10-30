@@ -158,6 +158,24 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
    * 并集/图坐标点/矩形；scale 绝对（缺省保持当前=纯平移）、anchor 缺省
    * camera.anchor、duration 缺省 camera.focusDuration、easing 缺省 camera.easing。 */
   animate(plan: FlyPlan, opts?: { signal?: AbortSignal }): Promise<AnimationResult>;
+  /** 抬升查看（票 22，21 §7 加性面）：把当前容器内的 content 档节点抬成细节卡。
+   * **旁挂侧车**（lift-slot.ts 先例 read-only-slot）：liftedId 不进图数据/undo/
+   * 序列化/semanticHash/getState/toUiFormat/剪贴板、恒不落快照、不被 applyExternal
+   * 整包替换冲掉（节点不存在/切容器才清）。有效 lift=节点存在+非保留型+
+   * chrome:'content'；无效 → `{completed:false, reason:'noop'}` 零状态变化零通知。
+   * 动效只在**关→开**跑，返回开场 run 的 `finished`（永不 reject：完成
+   * `completed:true`；`closeLift()` 中途 → `aborted`；切换节点顶替 → `superseded`；
+   * 视图卸载 → `disposed`；关档/减动/无驱动/无 lift 视图面 → `instant`）。开着时
+   * `lift(id2)` 瞬时换内容不再 FLIP；重激活同一节点 no-op（在途返回其 finished）。
+   * `getLiftedId()` 在关闭开始时立即 undefined（退场窗口内 DOM 仍在）；通知经
+   * subscribe 开/关/切换/失效各恰一次，同值不通知。不改选区——内建手势只在
+   * CanvasView `lift` 开启且只读姿态下由双击/Enter 触发（编辑态只走本方法）。 */
+  lift(nodeId: string): Promise<AnimationResult>;
+  /** 收起细节卡（票 22）：立即清侧车、`aborted` 在途开场 run、焦点由渲染层立即
+   * 归还画布根；退场淡出不 await（160ms 归视图层）。未开 no-op 零通知。 */
+  closeLift(): void;
+  /** 当前抬升节点 id（未开 undefined；关闭一开始即 undefined）。 */
+  getLiftedId(): string | undefined;
   /** widget 编辑回写（票 07）：浅合并 patch 进节点 data（kernel updateNodeData），
    * 恰一张快照可撤销。提交粒度=命令式（票 07 票内定）：控件「值已定」的提交
    * （change 语义）一次一张快照，控件本地键入态不进 undo；未知节点/空 patch
