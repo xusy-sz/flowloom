@@ -5,7 +5,7 @@
    * barrel 不对外。 */
   import type { NodeContentProps } from '../src/svelte/node-components';
 
-  let { id, typeId, data, selected, width, height, readOnly }: NodeContentProps = $props();
+  let { id, typeId, data, selected, width, height, readOnly, lod }: NodeContentProps = $props();
 </script>
 
 <div
@@ -16,6 +16,7 @@
   data-fl-content-width={String(width)}
   data-fl-content-height={String(height)}
   data-fl-content-readonly={String(readOnly)}
+  data-fl-content-lod={lod}
   data-fl-content-data={JSON.stringify(data)}
 >
   <button type="button" data-fl-content-probe>内容</button>

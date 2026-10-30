@@ -19,6 +19,7 @@ Documentation map: the pitch and feature overview live in the [README](../README
 - [Rich content nodes](#rich-content-nodes)
 - [Animation (entry and camera)](#animation-entry-and-camera)
 - [Viewport culling](#viewport-culling)
+- [Zoom tiers (LOD)](#zoom-tiers-lod)
 - [Satellite components](#satellite-components)
 - [External data sources and AI agent integration](#external-data-sources-and-ai-agent-integration)
 - [Persistence](#persistence)
@@ -681,7 +682,56 @@ The DOM-pressure face for long graphs / long live streams: the `cull` prop on `C
 - **Mount readouts**: `data-fl-mounted-node-count` on the `.fl-canvas` root (currently mounted nodes), `data-fl-mounted-edge-count` on the `.fl-edges` svg (currently mounted edges); `data-fl-node-count` / `data-fl-edge-count` still report **graph totals** (semantics unchanged).
 - **Animation seam**: cull-driven unmount/remount is always 0ms (no outro/intro, even with `node.exitDuration` configured); deleting a visible node from the graph still plays exactly one outro, deleting an already-culled node plays none; animation-run ids stay pinned for the whole run.
 - **Fail-open**: `viewSize` unpublished or 0x0 (jsdom / first paint / late-layout embeds) mounts everything; it narrows once the size is published. First-paint full-mount cost for huge graphs is host-controlled (publish a size first or start small).
-- **Boundaries**: no built-in CSS/token surface (existing selectors and variables are unaffected; the only observable difference is nodes/groups/edges unmounting and remounting); nodes/groups/edges really unmount and remount - component-local DOM state (image loading, scroll position, textarea caret) resets with them; use `pinnedIds` for anything that must keep running off-screen (the tldraw `canCull=false` equivalent); at low zoom (e.g. scale 0.1) almost everything is visible and culling's benefit naturally drops (low-fidelity zoom tiers are a later capability); export builds SVG from the graph model and is unaffected; culling is orthogonal to read-only / focus / locks / `edgeJump` (cross-over bridges only run over visible edges).
+- **Boundaries**: no built-in CSS/token surface (existing selectors and variables are unaffected; the only observable difference is nodes/groups/edges unmounting and remounting); nodes/groups/edges really unmount and remount - component-local DOM state (image loading, scroll position, textarea caret) resets with them; use `pinnedIds` for anything that must keep running off-screen (the tldraw `canCull=false` equivalent); at low zoom (e.g. scale 0.1) almost everything is visible and culling's benefit naturally drops - use [`lod` zoom tiers](#zoom-tiers-lod) to compress fidelity there; export builds SVG from the graph model and is unaffected; culling is orthogonal to read-only / focus / locks / `edgeJump` (cross-over bridges only run over visible edges).
+
+## Zoom tiers (LOD)
+
+The gap culling leaves: at overview zoom (fit-the-whole-graph) thousands of nodes sit inside the viewport, so culling filters nothing and every full node (title bar + port rows + widget rows + content component/image) still mounts. The `lod` prop makes node fidelity follow `viewport.scale`: the low tier keeps only the node placeholder rect, while a few selected / title-edit / host-named nodes return to full. **Opt-in** - without `lod` the DOM is byte-for-byte today's and no `data-fl-lod` appears.
+
+```svelte
+<CanvasView {controller} lod />                                <!-- three tiers, defaults -->
+<CanvasView {controller} lod={{ lowBelowScale: 0.25, midBelowScale: false }} />
+<CanvasView {controller} lod={{ fullIds: ['overview'], selectionFull: false }} />
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `lod` | omitted / `false` | Off: DOM byte-identical to today (no `data-fl-lod`); `true` = three-tier defaults |
+| `lowBelowScale` | `0.3` | `scale <= this` -> low tier (closed interval; no upper bound - above the viewport max means permanently low) |
+| `midBelowScale` | `0.6` | `scale <= this` -> mid tier; `false` = two tiers; normalized `mid <= low` disables the mid tier |
+| `fullIds` | `[]` | Host-named **always-full** node ids; fidelity only, **never forces mounting** (culling still decides membership) |
+| `selectionFull` | `true` | Selected nodes return to full; `false` keeps only the selection visual (for the 21/22 lift-peek: the base stays at its current tier) |
+
+- **Automatic tiers**: the tier is a pure function of `viewport.scale` (kernel `resolveLodTier`), closed intervals, no hysteresis (wobbling around a threshold switches tiers - keep thresholds away from common resting zooms if that matters). Non-finite / `<= 0` scale -> full (fail-open); non-finite/negative thresholds fall back to defaults; `mid <= low` disables mid. **Thresholds are the control surface** - no mode enum, **no controller face** (`setLod`/`getLod` do not exist); LOD never enters graph data / undo / serialization / `semanticHash`; each canvas resolves its own prop with no shared module state.
+
+| Part | Full | Mid | Low |
+|---|---|---|---|
+| Root block (border/background/radius) | yes | yes | yes (library removes the shadow only) |
+| Title bar (title + category band) | yes | yes | no |
+| Status badge | yes | yes | no |
+| Port label rows | yes | no | no |
+| Widget rows | yes | no | no |
+| Collapse chevron | yes (when widgets) | no | no |
+| Content component | yes | yes | no |
+| Progress overlay | yes | yes | no |
+| State / focus / dim / read-only root attributes | yes | yes | yes (on the root) |
+
+- **Overrides** (per node, computed once as a set): selected (`selectionFull !== false`), title-edit target, and host `fullIds` return to full; **07 focus/dim, 09 pins, link/reroute gestures, 05 animation runs, 08 read-only, and `nodeLocks` never do**. No hover restore. `Ctrl+A` selects everything -> everything full (the low-tier benefit goes to zero; recorded as-is, no magic selection cap).
+- **Low form**: the node root keeps `.fl-node`, `data-fl-node`/`data-fl-type`, its DOM id, `role="group"`, `aria-label`, `--fl-node-cat`, the selected class and state/focus/dim attributes - but has **zero child elements** (`childElementCount === 0`). The library's only visual action is removing `box-shadow` (thousands of blurred shadows are paint cost); the block look belongs to host CSS:
+
+```css
+/* Host stylesheet: low block = category-tinted background + border (no LOD colors in the library) */
+.fl-node[data-fl-lod='low'] {
+  background: color-mix(in srgb, var(--fl-node-cat, #64748b) 14%, white);
+  border-color: color-mix(in srgb, var(--fl-node-cat, #64748b) 55%, transparent);
+}
+```
+
+- **Data attributes**: with `lod` on, every node root carries `data-fl-lod="full|mid|low"` = the **actual tier** (including per-node overrides); the `.fl-edges` svg root carries the **base tier** (unaffected by overrides, so hosts can tune stroke width/opacity). `data-fl-mounted-node-count` / `data-fl-mounted-edge-count` always equal the cull result and never change with the tier.
+- **Edges and accessories**: only the low tier degrades - every edge keeps one `<path>` (shape / `data-fl-edge` / highlight class unchanged; without bridges `d` is identical to full); **no arrows, no reroute dots, no cross-over bridges, and `detectEdgeJumps` is not executed**; port dots only come from full-tier nodes (dragging a link off a low block takes one click to select it first). Mid is byte-identical to full. Stroke width is unchanged (screen-constant 3px).
+- **Content components**: `NodeContentProps` gains `lod?: 'full' | 'mid'` - mid mounts the component with `'mid'` (it may switch to a low-res image or placeholder), a low-tier node overridden back to full gets `'full'`; low never mounts the component (image decode memory is released; re-mounting/caching belongs to the host).
+- **Animation seam**: a tier change is **not** an entry/exit - node roots stay keyed by id and are never remounted, only their subtree grows/shrinks; crossing a threshold mid-run switches immediately without starting a new run (bridge presence may jump the `d` by one frame, recorded as a boundary); the low-tier entry batch fades in blocks and grows skeleton edges, and there is no arrow fade because no arrow is mounted.
+- **Boundaries**: low compresses DOM only - graph model / `nodeStates` bag / hit testing / selection / undo / serialization do not shrink; export builds SVG from the graph model and is always full; low blocks remain selectable/box-draggable/movable/pannable/zoomable (dragging selects first and returns to full, same geometry); in-place title editing requires selecting first; not provided: per-tier layer recipes, hover restore, accessory config switches, node-count triggers (scale only); orthogonal to culling (culling decides membership, LOD decides fidelity). Real-browser stress page: [`playground/lod.html`](../playground/lod.html).
 
 ## Satellite components
 
@@ -941,6 +991,7 @@ The full public surface of controller and CanvasView props (verified against the
 | `readOnly` | read-only posture (undefined = don't touch the slot; true/false = declarative binding, reset false on unmount) |
 | `animation` | animation config (plain data / serializable / versioned; omitted = the full 06 defaults; turn off with `mode:'none'`) |
 | `cull` | viewport culling (omitted = off; `true` = defaults; object form: `overscanPx` keep-ring in screen px + `pinnedIds` host-resident ids) |
+| `lod` | zoom-tier LOD (omitted / `false` = off; `true` = three-tier defaults; object form: `lowBelowScale` / `midBelowScale` (`false` = two tiers) / `fullIds` / `selectionFull`) |
 
 ### Consumption guides
 
@@ -1008,6 +1059,7 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 | `edge-shapes.html` | the four edge shapes compared + registry per-type override |
 | `edge-jump.html` | cross-over bridges: crossing arcs + switch comparison |
 | `cull.html` | viewport-culling pressure page: 5000 nodes + cull switch + keep-ring slider + zoom + mounted/frame-time readouts |
+| `lod.html` | zoom-tier LOD pressure page: 5000 nodes + two presets + cull/LOD switches + threshold sliders + per-tier/accessory/DOM/frame-p95/reduction/round-trip readouts |
 | `connection-rules.html` | connection validation: matrix example + predicate example + readouts |
 | `export.html` | PNG·SVG export: both themes + transparent background + pixelRatio |
 | `dist.html` | the dist distribution face: a whole page importing via the dist entry |

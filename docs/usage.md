@@ -19,6 +19,7 @@
 - [富内容节点](#富内容节点)
 - [动画（入场与镜头）](#动画入场与镜头)
 - [视口剔除](#视口剔除)
+- [缩放档低配](#缩放档低配)
 - [卫星组件](#卫星组件)
 - [外部数据源与 AI agent 接入](#外部数据源与-ai-agent-接入)
 - [持久化](#持久化)
@@ -671,7 +672,56 @@ camEnd    = camStart + camera.duration                  1320
 - **挂载读数**：`.fl-canvas` 根 `data-fl-mounted-node-count`（当前挂载节点数）、`.fl-edges` svg `data-fl-mounted-edge-count`（当前挂载边数）；`data-fl-node-count` / `data-fl-edge-count` 仍是**图总数**（语义不变）。
 - **动画接缝**：剔除导致的卸载/重挂恒 0ms（不播退场/入场，配了 `node.exitDuration` 也一样）；图删除且可见的节点照常播一次退场、删除已剔除的节点零退场；动画 run 的 id 全程钉住。
 - **fail-open**：`viewSize` 未发布或 0×0（jsdom / 首帧 / 晚布局的嵌入环境）→ 全量挂载，尺寸发布后收窄。超大图首帧全量成本由宿主控制（先给尺寸或先小图）。
-- **边界**：零内建 CSS/token 面（既有选择器与变量不受影响；唯一可观察差异=节点/组/边的卸载与重挂）；节点/组/边随剔除真正卸载重挂——内容组件局部 DOM 状态（图片加载、滚动位置、textarea 光标）随之重置，需要离屏继续的动画请用 `pinnedIds`（tldraw `canCull=false` 同义）；低缩放档（如 scale=0.1）几乎全图可见、剔除收益自然下降，低配渲染档归后续能力；导出从图模型拼 SVG，不受剔除影响；与只读/focus/locks/`edgeJump` 正交（`edgeJump` 的跨线桥只对可见边两两检测）。
+- **边界**：零内建 CSS/token 面（既有选择器与变量不受影响；唯一可观察差异=节点/组/边的卸载与重挂）；节点/组/边随剔除真正卸载重挂——内容组件局部 DOM 状态（图片加载、滚动位置、textarea 光标）随之重置，需要离屏继续的动画请用 `pinnedIds`（tldraw `canCull=false` 同义）；低缩放档（如 scale=0.1）几乎全图可见、剔除收益自然下降，此时用 [`lod` 缩放档低配](#缩放档低配) 压保真度；导出从图模型拼 SVG，不受剔除影响；与只读/focus/locks/`edgeJump` 正交（`edgeJump` 的跨线桥只对可见边两两检测）。
+
+## 缩放档低配
+
+剔除之后的口子：全貌档（缩到全图）视口内节点就有数千，剔除一个也筛不掉，全量节点（标题条+端口行+widget 行+内容组件/图片）照样挂载。`lod` prop 让节点渲染保真度跟随 `viewport.scale`：低配档只留节点占位矩形，选中/编辑目标/宿主点名的少数节点回全量。**opt-in**——不传 `lod` 时 DOM 与今天逐字相同、无 `data-fl-lod`。
+
+```svelte
+<CanvasView {controller} lod />                                <!-- 三档缺省 -->
+<CanvasView {controller} lod={{ lowBelowScale: 0.25, midBelowScale: false }} />
+<CanvasView {controller} lod={{ fullIds: ['overview'], selectionFull: false }} />
+```
+
+| 选项 | 缺省 | 语义 |
+|---|---|---|
+| `lod` | 不传/`false` | 关：DOM 逐字同今天（无 `data-fl-lod`）；`true`=三档缺省 |
+| `lowBelowScale` | `0.3` | `scale <= 此值` → 低配档（闭区间；无上限，设到视口上限之上=常驻低配） |
+| `midBelowScale` | `0.6` | `scale <= 此值` → 中间档；`false`=两档；`mid <= low` 归一为关闭中间档 |
+| `fullIds` | `[]` | 宿主点名**恒全量**的节点 id；只影响保真度，**不强制挂载**（剔除仍决定成员） |
+| `selectionFull` | `true` | 选中回全量；`false`=选中只保留选中视觉（21/22 抬升查看用，底层保持当前档） |
+
+- **自动切档**：档位是 `viewport.scale` 的纯函数（kernel `resolveLodTier`），闭区间、无回差（阈值附近来回拨会换档——宿主在意可把阈值调离常用停留缩放）。`scale` 非有限/≤0 → 全量（fail-open）；阈值非有限/负值回落缺省；`mid <= low` 关闭中间档。**阈值即控制口**，不设 mode 枚举；**无 controller 面**（没有 `setLod`/`getLod`），不进图数据/undo/序列化/`semanticHash`；多画布各自解析、无共享模块态。
+
+| 部件 | 全量档 | 中间档 | 低配档 |
+|---|---|---|---|
+| 根块（边框/底色/圆角） | ✓ | ✓ | ✓（库侧去阴影） |
+| 标题条（标题 + 类别带） | ✓ | ✓ | ✗ |
+| 状态徽章 | ✓ | ✓ | ✗ |
+| 端口标签行 | ✓ | ✗ | ✗ |
+| widget 行 | ✓ | ✗ | ✗ |
+| 折叠 chevron | ✓（有 widgets） | ✗ | ✗ |
+| 内容组件 | ✓ | ✓ | ✗ |
+| 进度条 overlay | ✓ | ✓ | ✗ |
+| 状态 / focus / dim / 只读根属性 | ✓ | ✓ | ✓（落根） |
+
+- **覆盖规则**（逐节点，渲染层一次算成集合）：选中（`selectionFull !== false`）、标题编辑目标、宿主 `fullIds` 回全量；**07 focus/dim、09 钉住、连线/reroute 手势、05 动画 run、08 只读、`nodeLocks` 都不回**。没有 hover 回全量。`Ctrl+A` 全选 → 全部回全量（低配收益归零，照实记录、不加选中数上限魔法）。
+- **低配形态**：节点根仍带 `.fl-node`、`data-fl-node`/`data-fl-type`、DOM id、`role="group"`、`aria-label`、`--fl-node-cat`、选中类与状态/focus/dim 属性，但**零子元素**（`childElementCount === 0`）。库侧唯一的视觉动作是去 `box-shadow`（3000 个模糊阴影是绘制成本）；块的样子全归宿主 CSS：
+
+```css
+/* 宿主样式表：低配块=类别色淡底+描边（库不写 LOD 颜色规则） */
+.fl-node[data-fl-lod='low'] {
+  background: color-mix(in srgb, var(--fl-node-cat, #64748b) 14%, white);
+  border-color: color-mix(in srgb, var(--fl-node-cat, #64748b) 55%, transparent);
+}
+```
+
+- **数据属性**：开 `lod` 后每个节点根带 `data-fl-lod="full|mid|low"`=**实际档位**（含逐节点覆盖）；`.fl-edges` svg 根的 `data-fl-lod`=**基准档**（不受逐节点覆盖影响，宿主可据此调线宽/透明度）。`data-fl-mounted-node-count` / `data-fl-mounted-edge-count` 永远等于剔除结果，不随档位变。
+- **边与配件**：只有低配档退化——每条边仍保留一根 `<path>`（形状/`data-fl-edge`/高亮类不变，无桥时 `d` 与全量档相同）；**不挂箭头、中继点、跨线桥，`detectEdgeJumps` 不执行**；端口点只给回全量的节点（从低配块拉线需先点选——一次点击回全量）。中间档与全量档逐字相同。线宽不改（仍是屏幕恒定 3px）。
+- **内容组件**：`NodeContentProps` 增 `lod?: 'full' | 'mid'`——中间档挂组件传 `'mid'`（可切低清图/占位），低配档回全量时传 `'full'`；低配档不挂组件（图片解码内存释放，重挂/缓存归宿主）。
+- **动画接缝**：换档**不算**入场/退场——节点根按 id 键控不重挂，只增减子树；run 跑到一半跨阈值=档位当场切、不新开 run（桥弧有无使 `d` 跳一帧，记为边界）；低配档入场批按块淡入、边走骨架端点生长，箭头不挂故无箭头淡入。
+- **边界**：低配只压 DOM——图模型/`nodeStates` 袋/命中/选区/undo/序列化不降；导出从图模型拼 SVG，恒全量；低配块仍可点选/框选/拖动/平移/缩放（拖动先点选→回全量，几何不变）；原位改名需先点选回全量；不做逐档层配方配置、hover 回全量、边配件配置开关、按节点数触发（只按 scale）；与剔除正交（剔除定成员、LOD 定保真度）。真浏览器压力见 [`playground/lod.html`](../playground/lod.html)。
 
 ## 卫星组件
 
@@ -927,6 +977,7 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | `readOnly` | 只读姿态（undefined=不碰槽；true/false=声明式绑定槽，卸载复位 false） |
 | `animation` | 动画配置（纯数据/可序列化/带版本；不传=06 全套缺省；关档用 `mode:'none'`） |
 | `cull` | 视口剔除（不传=关；`true`=缺省；对象档 `overscanPx` 屏幕 px 保留圈 + `pinnedIds` 宿主常驻项） |
+| `lod` | 缩放档低配（不传/`false`=关；`true`=三档缺省；对象档 `lowBelowScale`/`midBelowScale`（`false`=两档）/`fullIds`/`selectionFull`） |
 
 ### 消费指引
 
@@ -993,6 +1044,7 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 | `edge-shapes.html` | 边形状四型对照+词表 per-type 覆盖 |
 | `edge-jump.html` | 跨线桥：交叉弧+开关对照 |
 | `cull.html` | 视口剔除压力页：5000 节点+剔除开关+保留圈滑杆+缩放+挂载/帧耗时读数 |
+| `lod.html` | 缩放档低配压力页：5000 节点+两套图型+剔除/缩放档开关+阈值滑杆+逐档/配件/DOM/帧 p95/门槛/往返读数 |
 | `connection-rules.html` | 连接校验：矩阵例+谓词例+读数面 |
 | `export.html` | PNG·SVG 导出：浅深两档+透明背景+pixelRatio |
 | `dist.html` | dist 分发面：整页 import 走 dist 入口 |

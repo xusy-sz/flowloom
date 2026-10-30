@@ -6,6 +6,7 @@ import type { CanvasController } from './controller';
 import type { ContextMenuItemsSource } from './context-menu';
 import type { FocusSet } from './focus-props';
 import type { CanvasLabels } from './labels';
+import type { LodProp } from './lod-props';
 import type { NodeComponent } from './node-components';
 import type { NodeState } from './node-states';
 import type { WidgetComponent } from './widgets';
@@ -54,6 +55,12 @@ export interface CanvasViewProps {
    * 缺省；对象档改保留圈与宿主常驻项。只压 DOM 挂载——图模型/nodeStates 袋/导出/
    * 命中/选区/undo/序列化零影响。 */
   cull?: boolean | CullOptions;
+  /** 缩放档低配渲染（票 20，19 §1）：不传/`false`=关（DOM 逐字同今天，无
+   * `data-fl-lod`）；`true`=三档缺省（low≤0.3 / mid≤0.6）；对象档改阈值、宿主
+   * 点名恒全量 id 与 `selectionFull`（缺省 true）。按 `viewport.scale` 自动切档，
+   * 阈值即控制口（无 mode 枚举；无 controller 面）。纯呈现旁挂：不进图数据/
+   * undo/序列化/semanticHash；与剔除正交（剔除定成员，LOD 定保真度）。 */
+  lod?: LodProp;
 }
 
 /** 视口剔除选项（票 15，09 §1）。 */

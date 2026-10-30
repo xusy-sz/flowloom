@@ -19,6 +19,10 @@ export interface NodeContentProps<TData = Record<string, unknown>> {
   height: number;
   /** 只读姿态（票 14 加性 prop；缺省 false）。 */
   readOnly?: boolean;
+  /** 当前缩放档（票 20，19 §3/§7）：中间档挂组件传 `'mid'`（缩略/降载由宿主
+   * 自决），其余传 `'full'`——低配档不挂组件，故无 `'low'`。宿主可用它切
+   * 低清图/占位；缺省 `'full'`（存量组件零变化）。 */
+  lod?: 'full' | 'mid';
 }
 
 /** 富内容节点组件型：typeId 级一型一档（同图可混用 default/content 型）。 */

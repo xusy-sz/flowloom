@@ -5,7 +5,8 @@
    * 存、量测/系统桥执行体在此覆写）；21 widget；31 右键菜单；33 nodeStates；36 锁单；
    * 13 focus/dim；50 a11y；51 校验单；52 边形状；53 跨线桥；56 导出环境发布；14 只读
    * 姿态（readOnly prop→controller 旁挂槽，画布根 data-fl-read-only；皆 props 贯入）；
-   * 15 视口剔除（cull prop→cull.svelte.ts 派生面；挂载计数属性）。 */
+   * 15 视口剔除（cull prop→cull.svelte.ts 派生面；挂载计数属性）；20 缩放档（lod prop→
+   * lod-view.svelte.ts 派生面；基准档+逐节点回全量集贯入节点/边渲染）。 */
   import type { CanvasViewProps } from './canvas-props';
   import { focusActive } from './focus-props';
   import BreadcrumbBar from './BreadcrumbBar.svelte';
@@ -27,6 +28,7 @@
   import { createHoverTooltip } from './hover-tooltip.svelte';
   import { createTitleEdit } from './title-edit.svelte';
   import { createCullView } from './cull.svelte';
+  import { createLodView } from './lod-view.svelte';
   import { createCanvasPointer } from './canvas-pointer';
   import { createCanvasViewState } from './canvas-state.svelte';
   import { canvasClassOf, groupSelectedOf, worldTransformOf } from './canvas-surface';
@@ -49,6 +51,7 @@
     readOnly,
     animation,
     cull,
+    lod,
   }: CanvasViewProps = $props();
   let root: HTMLDivElement | undefined = $state();
   /** 节点 DOM id 前缀（票 50 aria-activedescendant 引用面）：实例随机前缀保多画布文档级唯一。 */
@@ -81,6 +84,16 @@
     titleEditNodeId: () => titleEdit.open?.nodeId,
     linkOriginNodeId: () => (link.gesture.kind === 'drag' ? link.gesture.origin.nodeId : undefined),
     rerouteEdgeId: () => (reroute.gesture.kind === 'drag' ? reroute.gesture.edgeId : undefined),
+  });
+  // 缩放档派生面（票 20，19 §2/§4）：基准档由 viewport.scale 解析；覆盖集一次算成
+  // 集合（选中/标题编辑/宿主 fullIds，抬升节点豁免选中路——22 侧车缝）。
+  // svelte-ignore state_referenced_locally
+  const lodView = createLodView({
+    controller,
+    lod: () => lod,
+    scale: () => viewport.scale,
+    selected: () => selection.selected,
+    titleEditNodeId: () => titleEdit.open?.nodeId,
   });
   // svelte-ignore state_referenced_locally
   const pointer = createCanvasPointer(controller, () => root);
@@ -122,7 +135,12 @@
   const activeDescendant = $derived(
     activeDescendantId(graph.nodes, selection.selected, idPrefix),
   );
-  $effect(() => view.subscribe(() => readOnlyView.onNotify()));
+  $effect(() =>
+    view.subscribe(() => {
+      readOnlyView.onNotify();
+      lodView.onNotify();
+    }),
+  );
   // 只读 prop 声明式绑定（票 14）：undefined 不碰槽；true/false 写槽；卸载复位。
   $effect(() => readOnlyView.bindProp(readOnly));
   // 拖线空白落点钩子接线（票 03）：连线机空白终局→同款搜索面板（携起拖端口）
@@ -248,6 +266,7 @@
       {edgeJump}
       {focus}
       cull={culler.edgeCull}
+      lod={lodView}
     />
     <!-- 节点渲染（票 21 起抽内部件 CanvasNodes：退化形/三段形两态+widget 供件+
          事件隔离——盒契约 DOM 盒=kernel 派生矩形；平移态（空格按住/平移中）
@@ -266,6 +285,7 @@
       expandLabel={ariaLabels.expandNode}
       {focus}
       readOnly={readOnlyView.active}
+      lod={lodView}
     />
     {#if selection.gesture.kind === 'box'}
       {@const rect = boxRect(selection.gesture)}

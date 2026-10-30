@@ -2,6 +2,19 @@
 
 semver；每里程碑发版。
 
+## 未发布 — 票 20：缩放档低配渲染（LOD）（2026-10-30）
+
+按 `viewport.scale` 自动切全量/中间/低配三档的节点渲染保真度（semver minor——新公共面：`CanvasView` prop `lod?: boolean | LodOptions`、`LodOptions { lowBelowScale?, midBelowScale?: number | false, fullIds?, selectionFull? }`、kernel 新模块 `lod.ts`（`LodTier` / `resolveLodThresholds` / `resolveLodTier` / `LOD_DEFAULT_LOW_BELOW_SCALE` / `LOD_DEFAULT_MID_BELOW_SCALE`）、节点根与 `.fl-edges` 的 `data-fl-lod`、`NodeContentProps.lod?: 'full' | 'mid'`、`flowloom/svelte` 导出 `LodOptions` / `LodProp`）。
+
+- **默认关**：不传/`false` = DOM 逐字同今天（无 `data-fl-lod`）；`true` = 三档缺省（`lowBelowScale:0.3`、`midBelowScale:0.6`）；对象档可改阈值、`midBelowScale:false` 两档、`fullIds` 宿主点名恒全量、`selectionFull:false` 选中只留选中视觉（21/22 抬升用）。按 `viewport.scale` 纯函数切档（闭区间、无回差）；`scale` 非有限/≤0 → 全量（fail-open）；阈值非有限/负值回落缺省、`mid<=low` 关中间档；阈值高于视口上限=常驻低配。**无 controller 面**（不加 `setLod`/`getLod`），不进图数据/undo/序列化/`semanticHash`；多画布各自解析。
+- **档位形状**：全量档逐字如旧；中间档=标题条（含徽章）+内容组件+进度条，无端口行/widget 行/chevron；低配档根**零子元素**（`childElementCount===0`），根契约照旧（`.fl-node`/`data-fl-node`/`data-fl-type`/DOM id/`role="group"`/`aria-label`/`--fl-node-cat`/选中类/状态与 focus-dim 根属性），库侧唯一视觉动作=去 `box-shadow`（低配类 `fl-node-lod-low`），块视觉全宿主 CSS（`[data-fl-lod='low']`+`--fl-node-cat`）。
+- **覆盖规则**（逐节点一次算成集合）：选中（`selectionFull !== false` 且非抬升节点）、标题编辑目标、宿主 `fullIds` 回全量；focus/dim、剔除钉住、连线/reroute 手势、动画 run、只读、`nodeLocks` **不回**；无 hover 回全量；`Ctrl+A` 全选→全回全量（记为边界）。抬升节点豁免读 `controller.getLiftedId?.()` 可选缝（22 接线，本票不新增方法；侧车变化经 controller 通知刷新镜像）。`fullIds` 不强制挂载：剔除仍决定成员。
+- **边与配件**：仅低配档退化——每边保留一根骨架 `<path>`（形状/`data-fl-edge`/高亮类保留，无桥时 `d` 与全量档逐字相同）；无箭头、无中继点、无跨线桥且 `detectEdgeJumps` 不执行；端口点只给逐节点回全量集（link-render 新 `lod`/`lodFullNodeIds` extras；`LinkEdgeView.arrow` 变可选）。中间档与全量档逐字相同；线宽不变。`.fl-edges` svg 根 `data-fl-lod`=基准档，节点根=实际档位。
+- **接缝**：内容组件中间档收 `lod:'mid'`、回全量收 `'full'`；换档不算入场/退场（根 keyed 不重挂、不新开 run；桥弧有无使 `d` 跳一帧记档）；剔除只定成员、LOD 只定保真度（`data-fl-mounted-*` 不随档变）；导出从图模型恒全量。
+- **实装拆分**：`CanvasNodes` 增档位分支并抽出 `NodePortRows.svelte` / `NodeWidgetRows.svelte` 守 400 行红线；新 `lod-props.ts`（值型）+ `lod-view.svelte.ts`（`$derived` 基准档与覆盖集）；`CanvasView` 接线并贯入 `CanvasLinks`/`CanvasNodes`；`export-image` 对可选箭头的全量守卫。
+- **文档与演示**：`docs/usage.md` + `usage.en.md` 新「缩放档低配 / Zoom tiers (LOD)」节（选项表/档位表/阈值归一/覆盖/低配形态与宿主 CSS/数据属性/边配件/内容组件 lod/动画接缝/边界）+ API 参考 props 行 + 演示页清单一 + 剔除节边界句更新；`GLOSSARY.md` 术语已备（缩放档/全量档/中间档/低配档/档位覆盖），零增补；新 `playground/lod.html` + `lod-demo.js`/`lod-demo-app.svelte`/`lod-demo-content.svelte`/`lod-demo-state.svelte.js`（5000 节点+约 8400 边、内容型/控件型两预设、剔除/缩放档开关、低配/中间阈值滑杆、缩放控制、逐档/配件/DOM/帧 p95/换档耗时/降幅门槛/往返回基线读数），挂 `hub.html` 索引。
+- **测试面**：新测 24 面 **1105/1105**（kernel 7：三档闭区间边界/两档/阈值可配与强制低配/异常归一/scale fail-open；link-render 4：低配骨架与无桥 d/端口点保留集/`detectEdgeJumps` spy 零调用/中间档逐字同全量；jsdom 13：3000 节点低配逐节点档位与零子树/状态与 focus-dim 与只读根契约、边骨架与挂载数等于剔除结果、不传 lod 零变化、选中/标题编辑/fullIds/`selectionFull`/抬升豁免、mid 形状、0.2↔0.8 往返十次回基线且根不重挂/内容组件挂卸 1:1/DOM id 唯一/无新动画 run、开关与阈值配置）。dist 本票不重建（发版票统一）。
+
 ## 未发布 — 票 15：视口剔除（cull）（2026-10-30）
 
 长图/长直播流只挂当前画面及保留圈内的节点/边/组（semver minor——新公共面：`CanvasView` prop `cull?: boolean | CullOptions`、`CullOptions { overscanPx?, pinnedIds? }`、画布根 `data-fl-mounted-node-count` 与 `.fl-edges` svg `data-fl-mounted-edge-count`、kernel 新模块 `cull.ts`（`visibleGraphRect` / `rectsIntersect` / `visibleNodes` / `visibleGroups` / `visibleEdges` / `EDGE_CULL_PAD_PX`）、`PortWorld.nodeIndex?`、渲染层驱动读取面 `pinnedEdgeIds()`）。
