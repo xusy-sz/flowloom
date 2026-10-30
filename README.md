@@ -49,12 +49,15 @@ const controller = createCanvasController({ registry, initialGraph: createGraph(
 | Selection & editing | Box select / Ctrl-click / drag / Delete; copy-paste (versioned contract, cross-tab, offset on repeat); snapshot undo/redo (gesture-level granularity); inline rename; two-state node collapse; floating selection toolbox; context menu (items fully host-injected) |
 | Structure | Groups (group/ungroup/fit-to-contents); nested subgraphs (boundary port proxies + breadcrumbs + per-container viewport memory); six-axis align + distribute + layered auto layout (L→R default) |
 | Presentation & theming | Light/dark token sheet (`data-fl-theme` / follows system); category and port type colors (registry-declared, open token set); on-node widgets (five built-in kinds + custom component slot); properties panel; minimap (zero-wiring self-measuring); node state display (live status/progress, zero undo pollution); PNG·SVG export (self-contained, WYSIWYG) |
+| Rich content nodes | Per-type content components (`chrome:'content'` + `nodeComponents`) with explicit sizes: the title bar stays, the whole area below it belongs to the host (images / grids / custom UI); rich and default nodes mix freely on one graph |
+| Observation & live streams | Focus/dim sets (`focus` prop, host-computed lineage, `data-fl-focus*`/`data-fl-dim` hooks); read-only posture (`readOnly` / `controller.setReadOnly`, viewing and navigation kept, every user-initiated write blocked); lift peek (read-only double-click raises a detail card; `controller.lift`/`closeLift`/`getLiftedId`); incremental layout (`ExternalNodeChange.below` + `controller.stackNodes` — streamed appends without re-layout) |
+| Performance at scale | Opt-in viewport culling (`cull` prop, DOM-only, zero graph cost, mount-count readouts); zoom-tier LOD (`lod` prop, full/mid/low by scale, selection and host `fullIds` restore full); entry-animation hooks (`animation` config + `{ animate }` on the external gates + `controller.animate` camera flights; default off) |
 | Integration | Silent external ingestion (changeset + whole-graph gates, snapshot-stack re-anchoring); structural locks (predicate + id-set); command-registry keybindings (commands/bindings split, rebindable, canvas-focus scoped); a11y keyboard + aria minimal set; TS generic narrowing (discriminated unions); multi-instance isolation; headless kernel; UI-format persistence (semantic/layout/viewport in separate keys) |
 
 ## Documentation
 
 - [Usage manual (English)](docs/usage.en.md) / [使用手册（中文）](docs/usage.md) — from assembly baseline to every capability, including the full API reference
-- Live demo: pending deployment (run `npm run play` locally for 21 demo pages; `playground/hub.html` is the tour hub)
+- Live demo: pending deployment (run `npm run play` locally for 25 demo pages; `playground/hub.html` is the tour hub, `playground/observation.html` is the observation-window acceptance page)
 - [CHANGELOG](CHANGELOG.md) — release history (Chinese)
 
 ## Design principles
