@@ -437,6 +437,57 @@ mount(CanvasView, { target: el, props: { controller, edgeJump: true } });
 
 The jumping edge is the one with the greater id in lexicographic order (a stable ruling — arcs appear and disappear as crossings change while dragging, but the jumping side never flips or flickers); near-anchor crossings of same-port fan-out edges draw no arc; the arc radius is screen-constant 7px. Orthogonal to obstacle avoidance: this device handles only edge-edge crossings (no rerouting); edge-node avoidance routing is out of the library; minimap is unaffected.
 
+**Focus and dimming** (`focus`): the presentation channel for "light one lineage, dim the rest" in observation/replay views — the host passes a computed member list through the canvas-level `focus` prop and the library turns it into per-element attributes: zero built-in visuals, zero `--fl-*` variables, zero controller entry points, zero snapshots/undo/`semanticHash` pollution (the same discipline as `nodeStates`). Lineage/sibling-columns/which ids to light are host-owned (G1 extension: the library never interprets tree semantics). The `FocusSet` type is exported type-only from `flowloom/svelte`:
+
+| Surface | Type | Meaning |
+|---|---|---|
+| `focus` | `FocusSet \| null` | CanvasView prop; absent/`null` = off (no flag, no member attributes); empty set = flag lit, zero marks |
+| `FocusSet.nodes` | `readonly string[]` | focused node ids. A set, not a single point — a lineage lighting several nodes together is the intent |
+| `FocusSet.edges` | `readonly string[]?` | focused edge ids (arrows follow their edge) |
+| `FocusSet.dim` | `{ nodes?; edges? }?` | named dim bag: independent of focus membership; absent = no `data-fl-dim` |
+
+Presentation contract (attribute names are public API that host CSS depends on — renaming is a breaking change):
+
+| Landing spot | Attribute | Present when |
+|---|---|---|
+| Node root | `data-fl-focus` | id ∈ `nodes` |
+| Edge track path + arrow path | `data-fl-focus` | id ∈ `edges` |
+| Node root / both edge paths | `data-fl-dim` | id ∈ `dim.nodes` / `dim.edges` |
+| Canvas root | `data-fl-focus-active` | prop ≠ null/undefined (lit even for an empty set) |
+
+```js
+const focus = { nodes: ['n3', 'n4'], edges: ['e2'], dim: { nodes: ['n1'] } };
+// mount(CanvasView, { target: el, props: { controller, focus } })
+// live updates replace the object reference (fresh arrays); in-place array mutation does not trigger
+```
+
+Host CSS is the single visual source (the "dim everything else" complement is one selector; the named bag uses `data-fl-dim`):
+
+```css
+/* complement form: while focus is active, dim every unmarked member (nodes and edges/arrows) */
+[data-fl-focus-active] .fl-node:not([data-fl-focus]) { opacity: 0.25; }
+[data-fl-focus-active] path:not([data-fl-focus]) { opacity: 0.15; }
+/* named form: the host decides exactly what is dim (stackable with focus; the library never arbitrates) */
+.fl-node[data-fl-dim] { opacity: 0.2; }
+.fl-node[data-fl-focus] { outline: 2px solid var(--fl-selection, #2563eb); }
+```
+
+Three natural consequences of per-element self-lookup: ids not on the graph are silently ignored; a set that arrives before its nodes (added via `applyExternal`) marks them as soon as they mount; deleting a focused node removes the element and its marks together. An empty set `{nodes: []}` = flag lit, zero marks — combined with the complement CSS that is "dim everything", and whether to use it is the host's data decision.
+
+**Camera composition (target pattern; `controller.animate` is delivered by ticket 12 and is not available in this version yet)**: focus and flight are two independent actions — the library never flies automatically and offers no `focusNode` sugar or follow mode; compose them at the host level:
+
+```js
+const chain = lineageOf(clickedId);               // host util, reads the sidecar source of truth
+view.focus = { nodes: chain, edges: chainEdges }; // ① visual: light the lineage, dim the rest
+// ② frame that one node up close (available once ticket 12 lands):
+await controller.animate({ to: { kind: 'ids', ids: [clickedId] } });
+// …or ids: chain — frame the whole lineage. Either product semantic is the host's call
+```
+
+Flight is a one-shot action; a wheel/drag takes the camera over (flight stops, the viewport keeps the user's value), and "follow the stream" is the host deciding whether to call `animate` again on each event.
+
+Boundaries: no `controller.setFocus`/dual entry (presentation state injected from outside goes through props); no auto-fly, `focusNode` sugar, or follow mode; no traversal helper (lineage derivation lives in the host sidecar; the future shape is a single-hop adjacency primitive); groups, port dots, and the minimap do not participate; viewport culling (a later ticket) never pins focused ids; selection and focus are independent channels and coexist (one node can be both selected and focused); read-only canvases keep working (pure presentation, zero write paths); exports do not understand focus/dim and take the neutral state (for a dimmed export use the `nodeStates` status vocabulary or capture the live DOM).
+
 ## Satellite components
 
 **Properties panel `PropertiesPanel`**: a shell-free satellite (bring your own panel container). With exactly one node selected it renders parameter controls from the registry's widget declarations; edits write data with exactly one snapshot; unregistered types / widget-less nodes fall back to read-only JSON display.
@@ -676,6 +727,7 @@ The full public surface of controller and CanvasView props (verified against the
 | `edgeShape` | edge-shape global default |
 | `edgeJump` | cross-over bridge switch |
 | `labels` | library-produced aria-label overrides |
+| `focus` | focus/dim set (`FocusSet` attribute hooks, pure presentation; absent = off) |
 
 ### Consumption guides
 

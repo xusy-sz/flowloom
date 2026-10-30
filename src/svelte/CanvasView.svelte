@@ -3,8 +3,9 @@
    * （票 01 起）；视口经 world 层 CSS 变换随动；选区高亮/框选矩形随选区机态渲染（票 04）。
    * 增量面：02/03 两路落位+连线；09/10 组框/子图；11 reroute；14 命令键（绑定表可查改
    * 存、量测/系统桥执行体在此覆写）；21 widget；31 右键菜单；33 nodeStates；36 锁单；
-   * 50 a11y；51 校验单；52 边形状；53 跨线桥；56 导出环境发布（皆 props 贯入）。 */
+   * 13 focus/dim；50 a11y；51 校验单；52 边形状；53 跨线桥；56 导出环境发布（皆 props 贯入）。 */
   import type { CanvasController } from './controller';
+  import { focusActive, type FocusSet } from './focus-props';
   import type { NodeState } from './node-states';
   import type { ConnectionRules, EdgeShape, NodeLockInput } from '../kernel/index';
   import BreadcrumbBar from './BreadcrumbBar.svelte';
@@ -38,6 +39,7 @@
     edgeShape,
     edgeJump,
     labels,
+    focus,
   }: {
     controller: CanvasController;
     /** 自定义 widget 注册位（kind→组件，词表项 kind 指名）——节点体控件覆盖
@@ -58,12 +60,12 @@
     edgeJump?: boolean;
     /** 库产 aria-label 词表覆写（票 50）：画布根/折叠钮两态——缺省中文零行为变化。 */
     labels?: CanvasLabels;
+    /** 聚焦/调暗集（票 13）：纯呈现旁挂；不传/null=关闭，空集=旗标亮零标记。 */
+    focus?: FocusSet | null;
   } = $props();
-
   let root: HTMLDivElement | undefined = $state();
   /** 节点 DOM id 前缀（票 50 aria-activedescendant 引用面）：实例随机前缀保多画布文档级唯一。 */
   const idPrefix = `fl-${Math.random().toString(36).slice(2, 8)}`;
-
   // 初值捕获是有意的：controller 是外部可变状态，后续更新全靠订阅回调直写
   // svelte-ignore state_referenced_locally
   let graph = $state(controller.getState());
@@ -79,7 +81,6 @@
   let reroute = $state(controller.getRerouteState());
   // svelte-ignore state_referenced_locally
   let breadcrumb = $state(controller.getBreadcrumb());
-
   // 落位两路接线（票 02）+票 15 双击面收口（普通节点分派标题编辑）——工具模块持态
   // svelte-ignore state_referenced_locally
   const titleEdit = createTitleEdit(controller, () => graph);
@@ -118,7 +119,6 @@
   const activeDescendant = $derived(
     activeDescendantId(graph.nodes, selection.selected, idPrefix),
   );
-
   $effect(() => {
     const off = controller.subscribe(() => {
       graph = controller.getState();
@@ -131,7 +131,6 @@
     });
     return off;
   });
-
   // 拖线空白落点钩子接线（票 03）：连线机空白终局→同款搜索面板（携起拖端口）
   $effect(() => {
     controller.onLinkEmptyDrop = place.openLinkSearch;
@@ -141,12 +140,10 @@
       }
     };
   });
-
   // 旁边声明贯入（票 36/51/52——sidecar-props.ts）+导出环境发布（票 56：nodeStates
   // 袋+主题镜像 tokens.css 级联——export-actions.ts）。
   $effect(() => attachSidecarDecls(controller, { nodeLocks, connectionRules, edgeShape }));
   $effect(() => attachExportEnvPublish(controller, nodeStates));
-
   // 命令执行体的渲染层覆写（票 14）：量测/系统桥类闭包画布根与系统剪贴板——无头
   // 占位在此替换；键位与工具条按钮同走 controller.commands（票 50 增 activate-selection）。
   $effect(() => {
@@ -245,6 +242,7 @@
   aria-activedescendant={activeDescendant}
   data-fl-node-count={graph.nodes.length}
   data-fl-edge-count={graph.edges.length}
+  data-fl-focus-active={focusActive(focus)}
   onpointerdown={onPointerDown}
   onpointermove={dispatchPointer}
   onpointerup={dispatchPointer}
@@ -286,6 +284,7 @@
       scale={viewport.scale}
       {edgeShape}
       {edgeJump}
+      {focus}
     />
     <!-- 节点渲染（票 21 起抽内部件 CanvasNodes：退化形/三段形两态+widget 供件+
          事件隔离——盒契约 DOM 盒=kernel 派生矩形；平移态（空格按住/平移中）
@@ -300,6 +299,7 @@
       {idPrefix}
       collapseLabel={ariaLabels.collapseNode}
       expandLabel={ariaLabels.expandNode}
+      {focus}
     />
     {#if selection.gesture.kind === 'box'}
       {@const rect = boxRect(selection.gesture)}

@@ -22,7 +22,9 @@
    * 形状守卫）+结构位两件（徽章恒渲染纯结构钩/进度条 vars.progress 键在场才渲
    * 染）——几何不变：两位皆既有盒内 overlay 零高度，nodeSize 不知情。票 50 增
    * aria 面：节点根 role="group"+aria-label=displayNodeTitle 单源+DOM id
-   * （aria-activedescendant 引用面）；折叠钮两态文案经 labels 覆写贯入。 */
+   * （aria-activedescendant 引用面）；折叠钮两态文案经 labels 覆写贯入。票 13 增
+   * 聚焦/调暗属性钩：focus prop 逐元素自查落节点根 data-fl-focus/data-fl-dim（纯
+   * 呈现零内建视觉）。 */
   import type { CanvasController } from './controller';
   import type { CanvasGraphState, WidgetDef } from '../kernel/index';
   import {
@@ -37,6 +39,7 @@
     widgetRowHeight,
   } from '../kernel/index';
   import { hasProgressVar, nodeStateTransport, type NodeState } from './node-states';
+  import { focusMark, type FocusSet } from './focus-props';
   import { satelliteIsolation } from './satellite';
   import WidgetControl from './WidgetControl.svelte';
   import type { WidgetComponent } from './widgets';
@@ -51,6 +54,7 @@
     idPrefix = 'fl-node',
     collapseLabel = '折叠节点',
     expandLabel = '放开节点',
+    focus,
   }: {
     controller: CanvasController;
     graph: CanvasGraphState;
@@ -66,6 +70,8 @@
     /** 折叠钮两态 aria-label（票 50 labels 覆写贯入；缺省=票 26 既有中文文案）。 */
     collapseLabel?: string;
     expandLabel?: string;
+    /** 聚焦/调暗集（票 13）：逐元素自查落属性；缺省=关闭（无标记）。 */
+    focus?: FocusSet | null;
   } = $props();
 
   /** 派生尺寸查询源（registry+记录集——与端口合成同源）。 */
@@ -99,6 +105,8 @@
     class:fl-selected={selected.has(node.id)}
     data-fl-node={node.id}
     data-fl-type={node.typeId}
+    data-fl-focus={focusMark(focus?.nodes, node.id)}
+    data-fl-dim={focusMark(focus?.dim?.nodes, node.id)}
     id={`${idPrefix}-${node.id}`}
     role="group"
     aria-label={nodeLabel(node)}

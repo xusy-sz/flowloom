@@ -34,5 +34,6 @@ export type { CommandActions, CommandHost } from './command-actions';
 export { BUILTIN_COMMANDS, KEYBOARD_ZOOM_FACTOR } from './command-actions';
 export type { WidgetComponent, WidgetComponentProps } from './widgets';
 export type { NodeState } from './node-states';
+export type { FocusSet } from './focus-props';
 export type { CanvasLabels } from './labels';
 export type { ExportImageOptions, ExportPngOptions, ExportTheme } from './export-image';

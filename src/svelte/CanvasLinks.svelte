@@ -5,7 +5,8 @@
    * 实时预览，模型单源 link-render（端口源含根记录集——占位/代理口合成，票 10；
    * reroute 机态供拖点高亮，票 11）。票 22 增类型色消费点：端口点/连线按词表
    * typeId 取 --fl-port-{typeId}/--fl-link-{typeId}（宿主 CSS 供值的开放集；未声明
-   * 走中性缺省）。不出 barrel——CanvasView 私有。 */
+   * 走中性缺省）。票 13 增聚焦/调暗标记：focus prop 自查 id 落边轨道 path+箭头
+   * path 的 data-fl-focus/data-fl-dim（箭头随边；零内建视觉）。不出 barrel——CanvasView 私有。 */
   import type {
     CanvasGraphState,
     CanvasSubgraph,
@@ -15,6 +16,7 @@
     RerouteGesture,
   } from '../kernel/index';
   import RerouteDots from './RerouteDots.svelte';
+  import { focusMark, type FocusSet } from './focus-props';
   import { linkRenderModel } from './link-render';
 
   let {
@@ -27,6 +29,7 @@
     scale = 1,
     edgeShape,
     edgeJump = false,
+    focus,
   }: {
     registry: NodeRegistry;
     subgraphs: readonly CanvasSubgraph[];
@@ -40,6 +43,8 @@
     edgeShape?: EdgeShape;
     /** 跨线桥开关（票 53）：边-边交叉处半圆弧跳过；缺省 false 零行为变化。 */
     edgeJump?: boolean;
+    /** 聚焦/调暗集（票 13）：逐元素自查落属性；缺省=关闭（无标记）。 */
+    focus?: FocusSet | null;
   } = $props();
 
   const links = $derived(
@@ -66,6 +71,8 @@
     <path
       d={view.d}
       data-fl-edge={view.id}
+      data-fl-focus={focusMark(focus?.edges, view.id)}
+      data-fl-dim={focusMark(focus?.dim?.edges, view.id)}
       class:fl-edge-highlighted={view.highlighted}
       style:--fl-link-own={typeColorVar('link', view.typeId)}
       vector-effect="non-scaling-stroke"
@@ -76,6 +83,8 @@
     <path
       class="fl-arrow"
       data-fl-arrow={view.id}
+      data-fl-focus={focusMark(focus?.edges, view.id)}
+      data-fl-dim={focusMark(focus?.dim?.edges, view.id)}
       class:fl-edge-highlighted={view.highlighted}
       d={view.arrow}
       style:--fl-link-own={typeColorVar('link', view.typeId)}
