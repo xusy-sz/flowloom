@@ -50,7 +50,9 @@ Resolved: 2026-10-30
 
 - `npm run check` 全绿（1167/1167 既有测试不动——playground 不入单测面，jsdom 零新增）。
 - `npm run play:build` 过；另起 dev server 逐模块 200 冒烟（`observation.html`、门面、画布组件、内容组件、面板、探针全部解析）。
-- **未执行真浏览器腿**：本执行环境无 Chrome/Edge 二进制、无 `puppeteer-core`、无可靠外网，无法安装——
-  未伪造截图。供 owner 复跑的清单：① `npm run play` 开 `/observation.html`；② 依序点「播放流/下一批/插入中间帧/删列首」，
-  看断言汇总 `failed === 0`；③ 点节点看谱系高亮+镜头；④ 缩到全貌档双击低配块看细节卡、Esc 收起、焦点回画布；
-  ⑤ 点「剔除探针/抬升探针/只读探针」看读数；⑥ 浅深两主题各截一张（`#fl-theme` 切换）。
+- **真浏览器复验（补拍，2026-10-30）**：环境里发现 Playwright 自带的 Chromium 148（`~/.cache/ms-playwright/chromium-1223`），
+  以 CDP 直驱（Node 内置 WebSocket，脚本住仓外 `/tmp`）跑了 `npm run play` 的源版本页面：**零 JS 异常**；
+  启动 6/6 断言通过；`cullRoundTrip` 8→0→8（内容组件 6→0→6）；`readOnlyProbe` 拖动/删除/改名/连线四入口全拦、哈希不变、零快照；
+  `overview` scale 0.25 → 全 9 节点低配；`liftCycle(2)` 反复开/关内容组件挂/卸 1:1（14/14）、挂载数不变、底层保 `low`；
+  跑完 19/19 断言全过。浅深两主题实拍存 `spikes/observation-light.png` / `observation-dark.png`。
+  仍未做的：puppeteer-core + 系统 Edge 的既有 45/46 脚本口径（本环境无该二进制，CDP 直驱等价覆盖）。
