@@ -1,0 +1,22 @@
+/** 富内容节点组件契约（票 04）：渲染层注册位 `CanvasView.nodeComponents` 的
+ * typeId→组件映射值型（`widgetComponents` 同构先例）。组件引用只住渲染层——内核
+ * 只吃词表 `chrome:'content'`/`defaultSize` 纯数据；节点尺寸/端口锚点由内核
+ * `nodeSize`/`portPositions` 单源算好，组件拿到的是**内容区**标称尺寸（标题条已
+ * 扣，1px 边框含在节点盒内——组件根用 100% 填满）。 */
+import type { Component } from 'svelte';
+
+/** 内容组件 props：节点身份+语义载荷+选区+内容区尺寸。不传 controller/nodeStates
+ * ——写入口与状态袋由宿主闭包/上下文自取（只读姿态与写权限归宿主；v1 不加）。 */
+export interface NodeContentProps<TData = Record<string, unknown>> {
+  id: string;
+  typeId: string;
+  data: TData;
+  selected: boolean;
+  /** 内容区宽（图坐标）= nodeSize.width。 */
+  width: number;
+  /** 内容区高（图坐标）= max(0, nodeSize.height - NODE_HEADER_HEIGHT)。 */
+  height: number;
+}
+
+/** 富内容节点组件型：typeId 级一型一档（同图可混用 default/content 型）。 */
+export type NodeComponent = Component<NodeContentProps>;

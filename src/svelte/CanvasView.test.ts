@@ -54,11 +54,13 @@ describe('CanvasView（根渲染组件）', () => {
     try {
       // 节点文本面=标题字面（票 22 chrome 住标题条；票 26 起标题条复合体=chevron+标题，
       // 文本锚点迁 .fl-node-title——随迁先例 1.11.0）
-      expect(f.target.querySelector('[data-fl-node="a"] .fl-node-title')?.textContent).toBe('步骤');
+      expect(f.target.querySelector('.fl-node[data-fl-node="a"] .fl-node-title')?.textContent).toBe(
+        '步骤',
+      );
       expect(f.target.querySelector('[data-fl-edge="e1"]')).not.toBeNull();
       f.controller.addNode({ id: 'x', typeId: 'unknown-type', x: 0, y: 0, data: {} });
       flushSync();
-      expect(f.target.querySelector('[data-fl-node="x"] .fl-node-title')?.textContent).toBe(
+      expect(f.target.querySelector('.fl-node[data-fl-node="x"] .fl-node-title')?.textContent).toBe(
         'unknown-type',
       );
     } finally {
@@ -72,11 +74,11 @@ describe('CanvasView（根渲染组件）', () => {
       expect(f.target.querySelector('.fl-canvas')?.getAttribute('data-fl-node-count')).toBe('2');
       f.controller.addNode({ id: 'c', typeId: 'step', x: 50, y: 50, data: {} });
       flushSync();
-      expect(f.target.querySelector('[data-fl-node="c"]')).not.toBeNull();
+      expect(f.target.querySelector('.fl-node[data-fl-node="c"]')).not.toBeNull();
       expect(f.target.querySelector('.fl-canvas')?.getAttribute('data-fl-node-count')).toBe('3');
       f.controller.removeNode('c');
       flushSync();
-      expect(f.target.querySelector('[data-fl-node="c"]')).toBeNull();
+      expect(f.target.querySelector('.fl-node[data-fl-node="c"]')).toBeNull();
     } finally {
       f.teardown();
     }
@@ -87,10 +89,10 @@ describe('CanvasView（根渲染组件）', () => {
     try {
       f.controller.addNode({ id: 'c', typeId: 'step', x: 0, y: 0, data: {} });
       flushSync();
-      expect(f.target.querySelector('[data-fl-node="c"]')).not.toBeNull();
+      expect(f.target.querySelector('.fl-node[data-fl-node="c"]')).not.toBeNull();
       f.controller.undo();
       flushSync();
-      expect(f.target.querySelector('[data-fl-node="c"]')).toBeNull();
+      expect(f.target.querySelector('.fl-node[data-fl-node="c"]')).toBeNull();
     } finally {
       f.teardown();
     }
@@ -251,7 +253,6 @@ describe('CanvasView 输入管线与视口渲染（DOM→归一化→内核派�
 /** 节点 a(10,10)/b(200,10)（默认 160×48）——中心屏幕坐标 (90,34)/(280,34)，jsdom rect 全零。 */
 const A_CENTER = { clientX: 90, clientY: 34 };
 const B_CENTER = { clientX: 280, clientY: 34 };
-
 describe('CanvasView 选区交互渲染（点选/框选/拖动/Delete——票 04）', () => {
   it('点选高亮随选区：点 a 亮 a；Ctrl 点 b 增亮；再 Ctrl 点 b 减回', () => {
     const f = mountCanvas();
@@ -259,21 +260,21 @@ describe('CanvasView 选区交互渲染（点选/框选/拖动/Delete——票 0
       firePointer(f.canvas, 'pointerdown', { button: 0, ...A_CENTER });
       firePointer(f.canvas, 'pointerup', { ...A_CENTER });
       flushSync();
-      expect(f.target.querySelector('[data-fl-node="a"]')?.classList.contains('fl-selected')).toBe(
-        true,
-      );
+      expect(
+        f.target.querySelector('.fl-node[data-fl-node="a"]')?.classList.contains('fl-selected'),
+      ).toBe(true);
       firePointer(f.canvas, 'pointerdown', { button: 0, ctrlKey: true, ...B_CENTER });
       firePointer(f.canvas, 'pointerup', { ctrlKey: true, ...B_CENTER });
       flushSync();
-      expect(f.target.querySelector('[data-fl-node="b"]')?.classList.contains('fl-selected')).toBe(
-        true,
-      );
+      expect(
+        f.target.querySelector('.fl-node[data-fl-node="b"]')?.classList.contains('fl-selected'),
+      ).toBe(true);
       firePointer(f.canvas, 'pointerdown', { button: 0, ctrlKey: true, ...B_CENTER });
       firePointer(f.canvas, 'pointerup', { ctrlKey: true, ...B_CENTER });
       flushSync();
-      expect(f.target.querySelector('[data-fl-node="b"]')?.classList.contains('fl-selected')).toBe(
-        false,
-      );
+      expect(
+        f.target.querySelector('.fl-node[data-fl-node="b"]')?.classList.contains('fl-selected'),
+      ).toBe(false);
     } finally {
       f.teardown();
     }
@@ -285,7 +286,7 @@ describe('CanvasView 选区交互渲染（点选/框选/拖动/Delete——票 0
       firePointer(f.canvas, 'pointerdown', { button: 0, ...A_CENTER });
       firePointer(f.canvas, 'pointermove', { clientX: 120, clientY: 44 });
       flushSync();
-      const node = f.target.querySelector('[data-fl-node="a"]') as HTMLElement;
+      const node = f.target.querySelector('.fl-node[data-fl-node="a"]') as HTMLElement;
       expect(node.style.left).toBe('40px');
       expect(node.style.top).toBe('20px');
       firePointer(f.canvas, 'pointerup', { clientX: 120, clientY: 44 });
@@ -311,12 +312,12 @@ describe('CanvasView 选区交互渲染（点选/框选/拖动/Delete——票 0
       firePointer(f.canvas, 'pointerup', { clientX: 400, clientY: 60 });
       flushSync();
       expect(f.target.querySelector('[data-fl-selection-box]')).toBeNull();
-      expect(f.target.querySelector('[data-fl-node="b"]')?.classList.contains('fl-selected')).toBe(
-        true,
-      );
-      expect(f.target.querySelector('[data-fl-node="a"]')?.classList.contains('fl-selected')).toBe(
-        false,
-      );
+      expect(
+        f.target.querySelector('.fl-node[data-fl-node="b"]')?.classList.contains('fl-selected'),
+      ).toBe(true);
+      expect(
+        f.target.querySelector('.fl-node[data-fl-node="a"]')?.classList.contains('fl-selected'),
+      ).toBe(false);
     } finally {
       f.teardown();
     }
@@ -330,9 +331,9 @@ describe('CanvasView 选区交互渲染（点选/框选/拖动/Delete——票 0
       flushSync();
       f.canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       flushSync();
-      expect(f.target.querySelector('[data-fl-node="a"]')?.classList.contains('fl-selected')).toBe(
-        false,
-      );
+      expect(
+        f.target.querySelector('.fl-node[data-fl-node="a"]')?.classList.contains('fl-selected'),
+      ).toBe(false);
       firePointer(f.canvas, 'pointerdown', { button: 0, ...A_CENTER });
       firePointer(f.canvas, 'pointerup', { ...A_CENTER });
       flushSync();
@@ -353,12 +354,12 @@ describe('CanvasView 选区交互渲染（点选/框选/拖动/Delete——票 0
       flushSync();
       f.canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
       flushSync();
-      expect(f.target.querySelector('[data-fl-node="a"]')).toBeNull();
+      expect(f.target.querySelector('.fl-node[data-fl-node="a"]')).toBeNull();
       expect(f.target.querySelector('[data-fl-edge="e1"]')).toBeNull();
       expect(f.canvas.getAttribute('data-fl-node-count')).toBe('1');
       expect(f.controller.undo()).toBe(true);
       flushSync();
-      expect(f.target.querySelector('[data-fl-node="a"]')).not.toBeNull();
+      expect(f.target.querySelector('.fl-node[data-fl-node="a"]')).not.toBeNull();
       expect(f.target.querySelector('[data-fl-edge="e1"]')).not.toBeNull();
     } finally {
       f.teardown();

@@ -48,6 +48,7 @@ import {
   createSnapshotStore,
   fitView as fitViewKernel,
   moveNode,
+  nodeChrome,
   pruneSelection,
   pruneSubgraphCascades,
   removeNode,
@@ -192,6 +193,9 @@ class CanvasControllerImpl implements CanvasController {
   }
 
   toggleNodeCollapsed(nodeId: string): boolean {
+    // content 档无折叠档（票 04）：no-op 零快照——存储 collapsed 也由几何忽略。
+    const node = this.graph.nodes.find((n) => n.id === nodeId);
+    if (node !== undefined && nodeChrome(this.sizeSource(), node) === 'content') return false;
     const next = toggleNodeCollapse(this.graph, nodeId);
     if (next === this.graph) return false;
     this.mutate(next);

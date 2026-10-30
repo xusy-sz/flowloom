@@ -174,9 +174,12 @@ export interface LinkPreviewView {
 }
 
 /** 端口点视图（注册表驱动逐节点展开；key=节点:侧:端口 供 each 键控；typeId=词表
- * 可选透传——渲染层类型色消费，票 22）。 */
+ * 可选透传——渲染层类型色消费，票 22；nodeId/nodeTypeId=票 04 宿主样式钩——按型
+ * 隐藏不可见端口点，DOM 面不收窄几何/命中）。 */
 export interface PortDotView {
   key: string;
+  nodeId: string;
+  nodeTypeId: string;
   x: number;
   y: number;
   side: PortSide;
@@ -347,13 +350,16 @@ function previewView(
   return { d: edgePathD([a, gesture.current], shape, radius), valid: gesture.valid };
 }
 
-/** 端口点（注册表驱动，逐节点展开——typeId 词表可选透传随行）。 */
+/** 端口点（注册表驱动，逐节点展开——typeId 词表可选透传随行；nodeId/nodeTypeId
+ * 为宿主样式钩随行）。 */
 function portDotViews(world: PortWorld, graph: CanvasGraphState): PortDotView[] {
   const ports: PortDotView[] = [];
   for (const node of graph.nodes) {
     for (const port of portPositions(world, node)) {
       ports.push({
         key: `${node.id}:${port.side}:${port.portId}`,
+        nodeId: node.id,
+        nodeTypeId: node.typeId,
         x: port.x,
         y: port.y,
         side: port.side,

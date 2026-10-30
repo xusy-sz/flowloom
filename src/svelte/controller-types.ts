@@ -141,7 +141,8 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
   /** 节点折叠/放开 toggle（票 26，标题条 chevron 的命令路）：恰一张快照可撤销
    * （折叠/放开各一张——连折多节点=多张快照，ComfyUI 同款）；折叠态=纯视图关注点
    * （序列化住布局半边、semanticHash 恒不含、剪贴板不携——粘贴默认展开）。
-   * 未知节点 no-op 零快照零订阅返回 false。 */
+   * content 档节点（票 04）不支持折叠：no-op 零快照返回 false（存储 collapsed 亦被
+   * 几何忽略）。未知节点 no-op 零快照零订阅返回 false。 */
   toggleNodeCollapsed(nodeId: string): boolean;
   /** 复制当前选区（票 05）：序列化为剪贴板格式文本并缓存为本页粘贴源；空选区返回
    * undefined（无操作）。保留型节点（子图占位/边界代理）不进载荷（票 10 票内裁定

@@ -6,6 +6,7 @@ import type { CanvasController } from './controller';
 import type { ContextMenuItemsSource } from './context-menu';
 import type { FocusSet } from './focus-props';
 import type { CanvasLabels } from './labels';
+import type { NodeComponent } from './node-components';
 import type { NodeState } from './node-states';
 import type { WidgetComponent } from './widgets';
 import type { ConnectionRules, EdgeShape, NodeLockInput } from '../kernel/index';
@@ -16,6 +17,9 @@ export interface CanvasViewProps {
   /** 自定义 widget 注册位（kind→组件，词表项 kind 指名）——节点体控件覆盖
    * （票 21；PropertiesPanel 同形贯入——两入口同一覆盖面）。 */
   widgetComponents?: Record<string, WidgetComponent>;
+  /** 富内容节点组件注册位（typeId→组件，票 04）：词表 `chrome:'content'` 型的
+   * 内容区由该组件填满（标题条仍由库渲染）；未注册=空内容区，不回退三段式。 */
+  nodeComponents?: Record<string, NodeComponent>;
   /** 右键菜单 items 注入源（票 31）：getItems 回调为主+静态数组糖，库零预置项；未注入=opt-out 原生菜单。 */
   contextMenuItems?: ContextMenuItemsSource;
   /** 节点状态袋（票 33）：nodeId→{data,vars} 双轨透传落节点根（零 kernel/undo 污染）。 */

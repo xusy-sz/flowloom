@@ -10,6 +10,7 @@ import {
   hitTestEdgePath,
   hitTestNode,
   graphToScreen,
+  nodeChrome,
   screenToGraph,
   selectionAnchor,
   SUBGRAPH_TYPE_ID,
@@ -141,10 +142,26 @@ function dblClickSpot(
 
 /** 命中节点的激活路（票 50 双击/Enter 双入口共用——「Enter=双击面完整等效」的
  * 单一实现）：子图占位=进入该子图（票 10）；普通节点=改道钩子优先、缺省回落
- * 原位改名（票 32/票 15）；保留代理=忽略。 */
+ * 原位改名（票 32/票 15）；保留代理=忽略。content 档（票 04）不进入原位改名——
+ * 内容区归宿主，双击/Enter 先问 onNodeDoubleClick（不吃则 no-op）。 */
 function activateNodeAt(deps: PlacementDeps, node: CanvasNode, local: Point): void {
-  if (node.typeId === SUBGRAPH_TYPE_ID) enterHitSubgraph(deps, node.id);
-  else if (!isReservedNode(node)) routeTitleEdit(deps, node, local);
+  if (node.typeId === SUBGRAPH_TYPE_ID) {
+    enterHitSubgraph(deps, node.id);
+    return;
+  }
+  if (isReservedNode(node)) return;
+  if (isContentNode(deps, node)) {
+    deps.controller.onNodeDoubleClick?.(node, local);
+    return;
+  }
+  routeTitleEdit(deps, node, local);
+}
+
+/** content 档判定（票 04）：与渲染层同一词表源（kernel nodeChrome），分派不另立口径。 */
+function isContentNode(deps: PlacementDeps, node: CanvasNode): boolean {
+  const view = deps.graph();
+  const source = { registry: deps.controller.registry, subgraphs: view.subgraphs };
+  return nodeChrome(source, node) === 'content';
 }
 
 /** 双击普通节点的改道收口（票 32）：onNodeDoubleClick 钩子在位且非显式拒接

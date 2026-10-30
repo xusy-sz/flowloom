@@ -68,7 +68,7 @@ function mountView(controller: CanvasController, initial?: FocusSet | null): Mou
     props,
     target,
     canvas: target.querySelector('.fl-canvas')!,
-    node: (id) => target.querySelector(`[data-fl-node="${id}"]`)!,
+    node: (id) => target.querySelector(`.fl-node[data-fl-node="${id}"]`)!,
     edge: (id) => target.querySelector(`[data-fl-edge="${id}"]`)!,
     arrow: (id) => target.querySelector(`[data-fl-arrow="${id}"]`)!,
     teardown: () => {

@@ -37,15 +37,28 @@ describe('错误可教性（票 58：公开门 throw 三要素——病因+合�
     );
   });
 
-  it('节点项呈现派生字段（width/height/collapsed）定向提示：尺寸由词表派生不由外摄', () => {
+  it('宽高类型裁决（票 04）：default 档携宽高抛教学错（病因+content/defaultSize 出路）', () => {
     const g = graphWith(node('a'));
     const fedWidth = { nodes: { upsert: [{ id: 'b', typeId: 'task', width: 300 }] } };
     expect(() => applyExternalChangeSet(source, g, fedWidth as ExternalChangeSet)).toThrow(
-      /词表派生的呈现字段/,
+      /宽高只对富内容节点开放.*chrome:'content'.*defaultSize/,
     );
+    const existing = graphWith(node('a'));
+    expect(() =>
+      applyExternalChangeSet(source, existing, {
+        nodes: { upsert: [{ id: 'a', height: 100 }] },
+      }),
+    ).toThrow(/宽高只对 content 档.*chrome:'content'.*defaultSize/);
+  });
+
+  it('collapsed 仍拒（折叠是词表派生的呈现字段；消息不再点名宽高）', () => {
+    const g = graphWith(node('a'));
     const fedCollapsed = { nodes: { upsert: [{ id: 'b', typeId: 'task', collapsed: true }] } };
     expect(() => applyExternalChangeSet(source, g, fedCollapsed as ExternalChangeSet)).toThrow(
-      /词表派生的呈现字段/,
+      /折叠是词表派生的呈现字段/,
+    );
+    expect(() => applyExternalChangeSet(source, g, fedCollapsed as ExternalChangeSet)).not.toThrow(
+      /宽高/,
     );
   });
 

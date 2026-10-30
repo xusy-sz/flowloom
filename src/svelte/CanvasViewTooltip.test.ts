@@ -42,7 +42,7 @@ function mountView(graph?: CanvasGraphState): Mounted {
     controller,
     target,
     canvas: target.querySelector('.fl-canvas')!,
-    nodeBox: (id) => target.querySelector(`[data-fl-node="${id}"]`),
+    nodeBox: (id) => target.querySelector(`.fl-node[data-fl-node="${id}"]`),
     tooltip: () => target.querySelector('[data-fl-tooltip]'),
     teardown: () => {
       unmount(instance);
