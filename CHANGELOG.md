@@ -2,6 +2,17 @@
 
 semver；每里程碑发版。
 
+## 未发布 — 票 14：只读姿态（`readOnly` + `setReadOnly`）（2026-10-30）
+
+画布只保留看与导航、拦住用户发起的一切图写入的运行时姿态（semver minor——新公共面四项：`controller.setReadOnly(readOnly)` / `controller.isReadOnly()` / `CanvasView` prop `readOnly?: boolean` / 画布根 `data-fl-read-only="true"`；供件加性 `readOnly` prop）。
+
+- **API 与真源**：旁挂槽住 controller（不进 node.data/undo/semanticHash/UI 格式/导出、恒不落快照、不被 `applyExternal` 整包替换冲掉、不持久化）；值语义通知=翻转恰一次、同值不通知（收场合并进同一通知），入参 `!!` 布尔化。`CanvasView` prop 是声明式绑定：undefined=不表态不碰槽、true/false=挂载/变更写槽、卸载或回 undefined 复位 false（不要与手调 `setReadOnly` 混用）。
+- **入口矩阵**：保留点选/Ctrl·Shift 增选/框选、滚轮与命令缩放、空格/中键平移、右键菜单（宿主 items 照开）、tooltip/边邻接高亮/aria/Tab/Enter/订阅、子图导航、复制、导出；锁死拖节点与组框、拖线建边/改连、点边插点/拖中继点（吞掉无动作、不清选区）、Delete（命令+机内双路）、双击/Enter 改名（`onNodeDoubleClick` 照触发）、双击空白搜索、拖放落位、折叠 chevron、内建编辑命令（undo/redo/paste/delete-selection/group-toggle/convert-subgraph/auto-layout/nudge×8 按 id 拦，`setRunner` 覆写亦拦）、SelectionToolbox（隐藏）、内建 widget 五型（disabled、值可见、节点高不变）。程序化写面恒放行（`applyExternal`/`applyGraph`/`addNode`/`setNodeData`/`undo`/`paste`/排布/导航…）——只保证库自己的 UI 不写图，宿主代码写 API 是宿主的手。
+- **翻转语义**：拖动/reroute 按松手收尾（已产生位移落恰一张快照、reroute 新插点保留）、连线中止（零写入零快照）、框选取消（选区不变）、右键菜单关闭；搜索面板/改名框（不提交）随通知关闭；选区跨翻转存活；切回 false 只恢复入口。
+- **渲染面**：画布根仅 `data-fl-read-only="true"`（零内建 CSS/`--fl-*` 变量、不加 `aria-readonly`）；折叠钮/标题条抽内部件 `NodeHeader.svelte`（CanvasNodes 守 400 行红线）；`WidgetControl` 五型 disabled+onCommit 兜底 no-op，`WidgetComponentProps`/`NodeContentProps` 加性 `readOnly`；PropertiesPanel/SelectionToolbox 自订阅 controller 跟随（宿主独立挂载）。
+- **边界**：与 `nodeLocks` 两套独立旁挂（无优先级、无耦合——不实现为锁单谓词恒真）；`setNodeLocks` 照常可写、`applyExternal` 照常不查锁。
+- **文档与测试面**：`docs/usage.md` + `usage.en.md` 新「只读姿态」节（API/入口矩阵/翻转/边界）+ API 参考表补四项；新测 44 面 966/966（门面 23：API/旁挂纪律/逐入口拦/翻转收场/命令面/程序化 18 + 命令面拆件 5；kernel 7：三机世界 readOnly 纯函数面；jsdom 14：画布根/供件/双击拖放 9 + 翻转与 prop 语义 5）。dist 本票不重建（发版票统一）。
+
 ## 未发布 — 票 11：富内容节点（内容档 + `nodeComponents` + 显式尺寸）（2026-10-30）
 
 节点体从「三段形派生」扩出第二档（semver minor——新公共 API `NodeChrome` / `NodeTypeDef.chrome` / `NodeTypeDef.defaultSize` / `NodeContentProps` / `NodeComponent` / `CanvasView.nodeComponents` / `ExternalNodeChange.width/height` / `ExternalGraphNode.width/height`）：`chrome:'content'` 型=标题条恒在、标题条以下整块内容区交宿主组件填满；同图可混用内容档与默认档，默认档 DOM 与几何零变化。

@@ -640,7 +640,20 @@ controller.setNodeLocks({ ids: ['t27', 't31'] });
 // Both forms supplied = union; remove with controller.setNodeLocks(undefined)
 ```
 
-What locks lock: locked nodes can't be deleted or wired/unwired; edges on them are frozen whole; Delete on a mixed selection filters (deleting only the editable part); copy is allowed, cut = host-composed copy + Delete; paste products always carry fresh ids (the id-set form never locks them; the predicate form derives naturally from cloned data); subgraph conversion containing a locked node is a whole-envelope no-op; the auto-connect of drag-to-empty respects the lockset. Dual to external ingestion: locks intercept user gestures and canvas commands on the canvas; the external gates don't check them (the source of truth freely mutates locked nodes), and the host's direct imperative APIs don't either. A fully read-only canvas is the degenerate always-true predicate (`predicate: () => true`).
+What locks lock: locked nodes can't be deleted or wired/unwired; edges on them are frozen whole; Delete on a mixed selection filters (deleting only the editable part); copy is allowed, cut = host-composed copy + Delete; paste products always carry fresh ids (the id-set form never locks them; the predicate form derives naturally from cloned data); subgraph conversion containing a locked node is a whole-envelope no-op; the auto-connect of drag-to-empty respects the lockset. Dual to external ingestion: locks intercept user gestures and canvas commands on the canvas; the external gates don't check them (the source of truth freely mutates locked nodes), and the host's direct imperative APIs don't either. A fully read-only canvas is **not** an always-true predicate — locks only freeze the structural half while still allowing move/rename/collapse/group/layout, so the coverage doesn't match; see the read-only posture section below (`setReadOnly`).
+
+**Read-only posture** (`readOnly` / `controller.setReadOnly()`): keep viewing and navigation, block every user-initiated graph write. The source of truth lives on the controller (a sidecar: never in graph data/undo/semanticHash/UI format/export, never snapshotted, never flushed by applyExternal, never persisted — a host preference stays host-owned). Two entries share the slot: the `CanvasView` `readOnly` prop is the declarative binding (undefined = take no position, don't touch the slot; true/false = bind it on mount/change, reset false on unmount or back to undefined); use `controller.setReadOnly(bool)` / `controller.isReadOnly()` for runtime control and self-checks — **do not mix the two**.
+
+```js
+mount(CanvasView, { target, props: { controller, readOnly: true } }); // declarative
+controller.setReadOnly(true); // runtime toggle (same value = no notify; a flip notifies exactly once)
+```
+
+- **Kept**: click / Ctrl·Shift additive select / box select, wheel and command zoom, space/middle-button pan, context menu (host items stay open; the library ships zero built-ins and doesn't filter), hover tooltip / adjacent-edge highlight / aria / Tab traversal / Enter activation / subscription notifications, double-click or Enter into a subgraph, copy, export, navigation.
+- **Locked**: node and group-frame drags, link create/reconnect drags, edge-click insertion / reroute-dot drags (swallowed with no action, selection untouched), Delete, double-click/Enter rename (the host `onNodeDoubleClick` hook still fires), double-click empty search, drag-drop placement, the collapse chevron (not rendered), built-in edit commands (undo/redo/paste/delete-selection/group-toggle/convert-subgraph/auto-layout/nudge×8 blocked by id and returning false — `setRunner` overrides are blocked too), SelectionToolbox (hidden whole), built-in five widget kinds (disabled, values visible, node height unchanged), custom widgets/content components receive the additive `readOnly` prop and own their read-only face.
+- **Programmatic writes always pass**: `applyExternal`/`applyExternalGraph`/`applyGraph`/`addNode`/`removeNode`/`addEdge`/`moveNode`/`setNodeData`/`toggleNodeCollapsed`/`placeNode(Connected)`/`paste`/`undo`/`redo`/layout/subgraph conversion/`setNodeLocks`/viewport/navigation all keep working — read-only only guarantees the library's own UI doesn't write; host code calling write APIs is the host's hand (same discipline as locks).
+- **A flip takes effect and settles immediately**: an in-flight drag or reroute settles as if released (the displacement already written lands exactly one snapshot; a newly inserted reroute point is kept), a link gesture aborts (zero writes, zero snapshots), a box-select cancels (selection unchanged), the context menu closes; the search panel / title editor (no commit) close with the notification in the rendering layer. The selection survives the flip; flipping back to false only re-enables entries.
+- **Visuals**: the canvas root only carries `data-fl-read-only="true"` (present only when true) — zero built-in CSS / `--fl-*` variables; dimming and cursor are the host's call; no `aria-readonly`. Read-only and `nodeLocks` are two independent sidecars (no priority, no coupling): read-only blocks the user's hand, locks block node existence + connections.
 
 **Host reactive wiring**: host UIs (sidebars/inspectors) following "the current selection" use the read-only store `createSelectionStore(controller)` (a `svelte/store` readable in a plain `.ts` module), consumed directly as `$selection`:
 
@@ -784,6 +797,7 @@ The full public surface of controller and CanvasView props (verified against the
 | Viewport (never in undo) | `setViewport(viewport)` / `fitView(width,height,margin?)` |
 | Input | `dispatchInput(event)` (normalized event, direct feed for headless) |
 | Side declarations (zero snapshots, zero notifications) | `setNodeLocks(locks?)` / `setConnectionRules(rules?)` / `setEdgeShape(shape?)` |
+| Read-only posture | `setReadOnly(bool)` / `isReadOnly()` (a flip notifies exactly once; same value no notify) |
 | History | `undo()` / `redo()` |
 | Context menu | `closeContextMenu()` |
 | Export | `exportSVG(options?) → string` / `exportPNG(options?) → Promise<Blob>` |
@@ -802,6 +816,7 @@ The full public surface of controller and CanvasView props (verified against the
 | `edgeJump` | cross-over bridge switch |
 | `labels` | library-produced aria-label overrides |
 | `focus` | focus/dim set (`FocusSet` attribute hooks, pure presentation; absent = off) |
+| `readOnly` | read-only posture (undefined = don't touch the slot; true/false = declarative binding, reset false on unmount) |
 
 ### Consumption guides
 

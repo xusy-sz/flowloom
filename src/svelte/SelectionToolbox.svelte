@@ -64,6 +64,8 @@
   let reroute = $state(controller.getRerouteState());
   // svelte-ignore state_referenced_locally
   let contextMenu = $state(controller.getContextMenuState());
+  // svelte-ignore state_referenced_locally
+  let readOnly = $state(controller.isReadOnly());
 
   $effect(() => {
     const off = controller.subscribe(() => {
@@ -73,19 +75,22 @@
       link = controller.getLinkState();
       reroute = controller.getRerouteState();
       contextMenu = controller.getContextMenuState();
+      readOnly = controller.isReadOnly(); // 票 14：只读下整条隐藏（全部操作都是写）
     });
     return off;
   });
 
   const selectedNodes = $derived(graph.nodes.filter((n) => selection.selected.has(n.id)));
 
-  /** 显隐面：非空选区 + 图手势全 idle（见模块头裁定）+ 右键菜单不在场（票 31 让位）。 */
+  /** 显隐面：非空选区 + 图手势全 idle（见模块头裁定）+ 右键菜单不在场（票 31
+   * 让位）+ 非只读（票 14：工具条全部操作都是写，只读下整条隐藏）。 */
   const visible = $derived(
     selectedNodes.length > 0 &&
       selection.gesture.kind === 'idle' &&
       link.gesture.kind === 'idle' &&
       reroute.gesture.kind === 'idle' &&
-      contextMenu === undefined,
+      contextMenu === undefined &&
+      !readOnly,
   );
 
   /** 锚：选中集包围盒上沿中点上方间隙（屏幕域——随镜头订阅重算；包围盒=派生尺寸）。 */

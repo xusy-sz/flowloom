@@ -3,7 +3,8 @@
    * （票 01 起）；视口经 world 层 CSS 变换随动；选区高亮/框选矩形随选区机态渲染（票 04）。
    * 增量面：02/03 两路落位+连线；09/10 组框/子图；11 reroute；14 命令键（绑定表可查改
    * 存、量测/系统桥执行体在此覆写）；21 widget；31 右键菜单；33 nodeStates；36 锁单；
-   * 13 focus/dim；50 a11y；51 校验单；52 边形状；53 跨线桥；56 导出环境发布（皆 props 贯入）。 */
+   * 13 focus/dim；50 a11y；51 校验单；52 边形状；53 跨线桥；56 导出环境发布；14 只读
+   * 姿态（readOnly prop→controller 旁挂槽，画布根 data-fl-read-only；皆 props 贯入）。 */
   import type { CanvasViewProps } from './canvas-props';
   import { focusActive } from './focus-props';
   import BreadcrumbBar from './BreadcrumbBar.svelte';
@@ -17,6 +18,7 @@
   import { activeDescendantId, resolveCanvasLabels } from './labels';
   import { attachSidecarDecls } from './sidecar-props';
   import { attachExportEnvPublish } from './export-actions';
+  import { createReadOnlyView } from './read-only-view.svelte';
   import NodeSearchBox from './NodeSearchBox.svelte';
   import TitleEditor from './TitleEditor.svelte';
   import Tooltip from './Tooltip.svelte';
@@ -38,6 +40,7 @@
     edgeJump,
     labels,
     focus,
+    readOnly,
   }: CanvasViewProps = $props();
   let root: HTMLDivElement | undefined = $state();
   /** 节点 DOM id 前缀（票 50 aria-activedescendant 引用面）：实例随机前缀保多画布文档级唯一。 */
@@ -88,6 +91,9 @@
       titleEdit.begin(node.id, topLeft, width * viewport.scale);
     },
   });
+  // 只读姿态观察面（票 14）：prop 声明式绑定+翻转收场（搜索/改名框）+反应式值。
+  // svelte-ignore state_referenced_locally
+  const readOnlyView = createReadOnlyView(controller, place, titleEdit);
   // 键盘桥（票 50）：隔离守卫→空格平移分流→命令键→机内派发的三道次序单点。
   const keys = createKeyboardBridge({ controller, machine: () => machine });
   // aria 面（票 50）：词表解析+activedescendant 跟随（图序末位锚点单源）。
@@ -104,9 +110,12 @@
       link = controller.getLinkState();
       reroute = controller.getRerouteState();
       breadcrumb = controller.getBreadcrumb();
+      readOnlyView.onNotify();
     });
     return off;
   });
+  // 只读 prop 声明式绑定（票 14）：undefined 不碰槽；true/false 写槽；卸载复位。
+  $effect(() => readOnlyView.bindProp(readOnly));
   // 拖线空白落点钩子接线（票 03）：连线机空白终局→同款搜索面板（携起拖端口）
   $effect(() => {
     controller.onLinkEmptyDrop = place.openLinkSearch;
@@ -219,6 +228,7 @@
   data-fl-node-count={graph.nodes.length}
   data-fl-edge-count={graph.edges.length}
   data-fl-focus-active={focusActive(focus)}
+  data-fl-read-only={readOnlyView.active ? 'true' : undefined}
   onpointerdown={onPointerDown}
   onpointermove={dispatchPointer}
   onpointerup={dispatchPointer}
@@ -277,6 +287,7 @@
       collapseLabel={ariaLabels.collapseNode}
       expandLabel={ariaLabels.expandNode}
       {focus}
+      readOnly={readOnlyView.active}
     />
     {#if selection.gesture.kind === 'box'}
       {@const rect = boxRect(selection.gesture)}

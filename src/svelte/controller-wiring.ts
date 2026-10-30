@@ -193,6 +193,7 @@ export function wireCommands(
     | 'toggleGroupSelection'
     | 'convertSelectionToSubgraph'
     | 'autoLayout'
+    | 'isReadOnly'
   >,
   keyboard: KeyboardActions,
 ): CommandActions {
@@ -208,6 +209,7 @@ export function wireCommands(
     selectAdjacent: (step) => keyboard.selectAdjacent(step),
     nudgeSelection: (dx, dy) => keyboard.nudgeSelection(dx, dy),
     zoomBy: (factor) => keyboard.zoomBy(factor),
+    isReadOnly: () => facade.isReadOnly(),
   });
 }
 

@@ -75,6 +75,7 @@ export function createNodePlacement(deps: PlacementDeps): NodePlacement {
   }
 
   function onDrop(e: DragEvent): void {
+    if (deps.controller.isReadOnly()) return; // 只读（票 14）：拖放落位入口不响应
     const typeId = draggedTypeId(deps, e);
     if (typeId === undefined) return;
     e.preventDefault();
@@ -92,7 +93,7 @@ export function createNodePlacement(deps: PlacementDeps): NodePlacement {
       return search;
     },
     onDblClick,
-    onDragOver: dragOverGuard,
+    onDragOver: (e: DragEvent) => dragOverGuard(deps, e),
     onDrop,
     closeSearch,
     openLinkSearch,
@@ -137,6 +138,7 @@ function dblClickSpot(
   if (hitTestEdgePath(deps.viewport(), linkWorldOf(deps, view), local) !== undefined) {
     return undefined;
   }
+  if (deps.controller.isReadOnly()) return undefined; // 只读（票 14）：不弹搜索面板
   return { screen: local, graph: screenToGraph(deps.viewport(), local) };
 }
 
@@ -170,6 +172,7 @@ function isContentNode(deps: PlacementDeps, node: CanvasNode): boolean {
 function routeTitleEdit(deps: PlacementDeps, node: CanvasNode, local: Point): void {
   const hook = deps.controller.onNodeDoubleClick;
   if (hook !== undefined && hook(node, local) !== false) return; // 宿主接管
+  if (deps.controller.isReadOnly()) return; // 只读（票 14）：钩子照触发、不回落改名
   deps.editTitle?.(node, local);
 }
 
@@ -192,8 +195,10 @@ function enterHitSubgraph(deps: PlacementDeps, id: string): void {
 }
 
 /** 拖放放行判定：dragover 只按 types 判（此阶段 getData 受保护），命中才
- * preventDefault（否则浏览器按默认处理拖放，drop 不会来）。 */
-function dragOverGuard(e: DragEvent): void {
+ * preventDefault（否则浏览器按默认处理拖放，drop 不会来）。只读（票 14）:
+ * 不放行——落位入口整体不响应。 */
+function dragOverGuard(deps: PlacementDeps, e: DragEvent): void {
+  if (deps.controller.isReadOnly()) return;
   const dt = e.dataTransfer;
   if (dt !== null && isNodeDragDataTransfer(dt)) {
     e.preventDefault();

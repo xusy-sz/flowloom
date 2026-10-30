@@ -6,7 +6,8 @@
    * widget 描述渲染——票 21 起分发链抽内部件 WidgetControl（节点体同源消费）：
    * widgetComponents 注册位指名覆盖 > 内建通用五型 > 只读 JSON 回退（不炸）。
    * 提交=命令式（票 07 票内定）：change 一次提交经 controller.setNodeData 恰一张
-   * 快照，控件本地键入态不进 undo。 */
+   * 快照，控件本地键入态不进 undo。票 14 起自订阅 controller 跟随只读姿态（宿主
+ * 可独立挂载面板）：只读下控件 disabled+提交兜底 no-op。 */
   import type { CanvasController } from './controller';
   import type { CanvasNode, WidgetDef } from '../kernel/index';
   import { satelliteIsolation } from './satellite';
@@ -31,11 +32,14 @@
   let graph = $state(controller.getState());
   // svelte-ignore state_referenced_locally
   let selection = $state(controller.getSelectionState());
+  // svelte-ignore state_referenced_locally
+  let readOnly = $state(controller.isReadOnly());
 
   $effect(() => {
     const off = controller.subscribe(() => {
       graph = controller.getState();
       selection = controller.getSelectionState();
+      readOnly = controller.isReadOnly(); // 票 14：宿主单独挂面板也跟随只读姿态
     });
     return off;
   });
@@ -85,6 +89,7 @@
               def={w}
               components={widgetComponents}
               onCommit={(v) => commit(w, v)}
+              {readOnly}
             />
           </span>
         </div>

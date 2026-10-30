@@ -209,6 +209,26 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
   fitView(width: number, height: number, margin?: number): boolean;
   /** 归一化输入事件派发进内核交互机（票 01 起「归一化事件→内核」唯一入口）。 */
   dispatchInput(event: KernelInputEvent): void;
+  /** 只读姿态开关（票 14，票 08 定稿）：**旁挂声明，非图数据；真源住 controller**。
+   * 只保留看与导航（点选/框选/缩放/平移/右键菜单/键盘导航/订阅通知），拦用户发起
+   * 的一切图写入（拖节点与组、拖线/改连、reroute 点边、Delete、双击改名/空白搜索/
+   * 拖放落位、折叠 chevron、内建编辑命令、供件控件提交）；**程序化写面恒放行**
+   * （applyExternal/addNode/setNodeData/undo/paste/排布…——观察窗直播是生命线；
+   * 锁单同款边界：只读只保证库自己的 UI 不写图，宿主代码调写 API 是宿主的手）。
+   * 翻转立即生效并收场：拖动/rereoute 按松手收尾（已产生位移落**恰一张快照**，
+   * reroute 新插点保留）、连线中止（全程零写入无快照）、框选取消（选区不变）、
+   * 右键菜单关闭；搜索面板/改名框（不提交）由渲染层观察通知关闭。值语义通知：
+   * 翻转恰一次经 subscribe（收场合并进此次），同值不通知——三张旁挂单的有意偏离
+   * （渲染面消费：chevron/面板/工具条/控件 disabled/data-fl-read-only）。旁挂纪律：
+   * 不进 node.data/undo/semanticHash/UI 格式/导出、恒不落快照、不被 applyExternal
+   * 整包替换冲掉、不持久化（宿主偏好，存储归宿主）。入参布尔化（!!，undefined
+   * 按 opt-out 惯例 false）。与 nodeLocks 两套独立旁挂：无优先级、无耦合——只读
+   * 不是「锁单谓词恒真」的退化用法。CanvasView `readOnly` prop 是同槽的声明式
+   * 绑定（undefined=不表态不碰槽；true/false=挂载/变更写槽、卸载或回 undefined
+   * 复位 false）——**不要与手调本方法混用**（同一槽两套写入语义）。 */
+  setReadOnly(readOnly: boolean): void;
+  /** 当前只读姿态（渲染层/宿主命令自检消费——宿主命令可查此值自定处置）。 */
+  isReadOnly(): boolean;
   /** 结构面锁单（票 36，票 30 裁 4）：旁边声明「节点存在性+其边连接不可变」——
    * 谓词主形（入参=节点对象，读宿主自家 data 字段照常；applyExternal 新进节点
    * 自动覆盖）+编号集糖（readonly 数组/ReadonlySet 双收）两形同供取并（任一谓

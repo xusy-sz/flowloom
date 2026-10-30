@@ -5,9 +5,13 @@
    * barrel 不对外。 */
   import type { WidgetComponentProps } from '../src/svelte/widgets';
 
-  let { value, def, onCommit }: WidgetComponentProps = $props();
+  let { value, def, onCommit, readOnly }: WidgetComponentProps = $props();
 </script>
 
-<span data-fl-fixture-widget={def.name} data-fl-fixture-value={String(value)}>
+<span
+  data-fl-fixture-widget={def.name}
+  data-fl-fixture-value={String(value)}
+  data-fl-fixture-readonly={String(readOnly)}
+>
   <button type="button" data-fl-fixture-commit onclick={() => onCommit('红')}>换色</button>
 </span>

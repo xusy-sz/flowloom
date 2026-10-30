@@ -626,7 +626,20 @@ controller.setNodeLocks({ ids: ['t27', 't31'] });
 // 两形同供=并集；撤销 controller.setNodeLocks(undefined)
 ```
 
-锁住什么：锁定节点不可删/不可被连拆线，其身上的边整条冻结；Delete 混选=过滤删除（只删可编辑部分）；复制放行、剪切=宿主复合复制+Delete；粘贴产物恒新 id（编号集形不在名单恒不锁，谓词形随克隆 data 自然推导）；子图转换含锁定者=整单 no-op；拖线落空白的自动连遵守锁单。与外部摄入对偶：锁拦的是画布上的用户手势与命令，外部门不刷卡（真源照常增删改锁定节点），宿主直连命令式 API 同样不刷卡。全图只读=谓词恒真的退化用法（`predicate: () => true`）。
+锁住什么：锁定节点不可删/不可被连拆线，其身上的边整条冻结；Delete 混选=过滤删除（只删可编辑部分）；复制放行、剪切=宿主复合复制+Delete；粘贴产物恒新 id（编号集形不在名单恒不锁，谓词形随克隆 data 自然推导）；子图转换含锁定者=整单 no-op；拖线落空白的自动连遵守锁单。与外部摄入对偶：锁拦的是画布上的用户手势与命令，外部门不刷卡（真源照常增删改锁定节点），宿主直连命令式 API 同样不刷卡。全图只读不用谓词恒真——锁单只冻结结构半边且放行挪位/改名/折叠/分组/排布，覆盖面对不上；只读姿态见下节 `setReadOnly`。
+
+**只读姿态**（`readOnly` / `controller.setReadOnly()`）：保留看与导航、拦住用户发起的一切图写入。真源在 controller（旁挂槽：不进图数据/undo/semanticHash/UI 格式/导出，恒不落快照、不被 applyExternal 冲掉、不持久化——宿主偏好归宿主）。两入口同槽：`CanvasView` 的 `readOnly` prop 是声明式绑定（undefined=不表态不碰槽；true/false=挂载/变更写槽，卸载或回 undefined 复位 false），运行时手调 `controller.setReadOnly(bool)`、自检 `controller.isReadOnly()`——两者**不要混用**。
+
+```js
+mount(CanvasView, { target, props: { controller, readOnly: true } }); // 声明式
+controller.setReadOnly(true); // 运行时切换（同值不通知；翻转恰一次 subscribe 通知）
+```
+
+- **保留**：点选/Ctrl·Shift 增选/框选、滚轮与命令缩放、空格/中键平移、右键菜单（宿主 items 照开；库零预置项不筛）、hover tooltip/边邻接高亮/aria/Tab 遍历/Enter 激活/订阅通知、双击或 Enter 进子图、复制、导出、导航。
+- **锁死**：拖节点与组框、拖线建边/改连、点边插点/拖中继点（吞掉无动作、不清选区）、Delete、双击/Enter 改名（宿主 `onNodeDoubleClick` 照触发）、双击空白搜索、拖放落位、折叠 chevron（不渲染）、内建编辑命令（undo/redo/paste/delete-selection/group-toggle/convert-subgraph/auto-layout/nudge×8 按 id 拦，返回 false——`setRunner` 覆写亦拦）、SelectionToolbox（整条隐藏）、内建 widget 五型（disabled，值可见、节点高不变）、自定义 widget/内容组件收加性 `readOnly` prop 自决只读脸。
+- **程序化写面恒放行**：`applyExternal`/`applyExternalGraph`/`applyGraph`/`addNode`/`removeNode`/`addEdge`/`moveNode`/`setNodeData`/`toggleNodeCollapsed`/`placeNode(Connected)`/`paste`/`undo`/`redo`/排布/子图转换/`setNodeLocks`/视口/导航照常——只读只保证库自己的 UI 不写图，宿主代码调写 API 是宿主的手（锁单同款纪律）。
+- **翻转立即生效并收场**：拖动/rereoute 按松手收尾（已产生位移落恰一张快照、reroute 新插点保留）、连线中止（零写入零快照）、框选取消（选区不变）、右键菜单关闭；搜索面板/改名框（不提交）由渲染层随通知关闭。选区跨翻转存活；切回 false 只恢复入口。
+- **视觉**：画布根只给 `data-fl-read-only="true"`（仅 true 时出现），零内建 CSS/`--fl-*` 变量——变灰/光标归宿主；aria 不加 `aria-readonly`。与 `nodeLocks` 是两套独立旁挂（无优先级、无耦合）：只读拦用户的手，锁单拦节点存在性+连接。
 
 **宿主响应式接线**：宿主 UI（侧栏/检查器）跟随「当前选中」用只读 store `createSelectionStore(controller)`（`svelte/store` readable 形、普通 `.ts` 模块），`$selection` 直用：
 
@@ -769,6 +782,7 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | 视口（不入 undo） | `setViewport(viewport)` / `fitView(width,height,margin?)` |
 | 输入 | `dispatchInput(event)`（归一化事件，无头直喂） |
 | 旁边声明（零快照零通知） | `setNodeLocks(locks?)` / `setConnectionRules(rules?)` / `setEdgeShape(shape?)` |
+| 只读姿态 | `setReadOnly(bool)` / `isReadOnly()`（翻转恰一次通知；同值不通知） |
 | 历史 | `undo()` / `redo()` |
 | 右键菜单 | `closeContextMenu()` |
 | 导出 | `exportSVG(options?) → string` / `exportPNG(options?) → Promise<Blob>` |
@@ -788,6 +802,7 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | `edgeJump` | 跨线桥开关 |
 | `labels` | 库产 aria-label 词表覆写 |
 | `focus` | 聚焦/调暗集（`FocusSet`，属性钩纯呈现；不传=关闭） |
+| `readOnly` | 只读姿态（undefined=不碰槽；true/false=声明式绑定槽，卸载复位 false） |
 
 ### 消费指引
 

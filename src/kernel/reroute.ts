@@ -209,11 +209,14 @@ export function initialRerouteMachineState(): RerouteMachineState {
 }
 
 /** reducer 结果：新状态+本事件图效果（无效果时与传入同引用）+手势完成信号——
- * 门面按 commit 分流：true 恰 commit 一张快照（选区机 SelectionMachineResult 同形）。 */
+ * 门面按 commit 分流：true 恰 commit 一张快照（选区机 SelectionMachineResult 同形）。
+ * consumed=只读姿态（票 14 加性字段）：边路径/中继点按压被本机吞掉（无动作、不动
+ * 图）——派发环据此不把事件下传选区机（否则会当空白起框选清选区）。 */
 export interface RerouteMachineResult {
   state: RerouteMachineState;
   graph: CanvasGraphState;
   commit: boolean;
+  consumed?: boolean;
 }
 
 /** 派发一个抽象输入事件：迁移手势状态，产出图效果与 commit 信号；纯函数。 */
@@ -261,7 +264,24 @@ function pointerDown(
   if (hitTestPort(world.viewport, portWorldOf(world), event) !== undefined) {
     return noOp(state, world.graph);
   }
+  // 只读姿态（票 14）：边路径/中继点按压=吞掉无动作——不插点、不起拖、不清选区
+  // （不回落选区机当空白处理；命不中边则照旧放手给框选）
+  if (world.readOnly) return consumeIfOnEdge(state, world, event);
   return grabOrInsert(state, world, event);
+}
+
+/** 只读按压命中判定：边路径或中继点热区→consumed（零动作零图变）；空白=沿用
+ * no-op（事件落选区机起框选——框选是保留面）。 */
+function consumeIfOnEdge(
+  state: RerouteMachineState,
+  world: LinkWorld,
+  event: Extract<KernelInputEvent, { type: 'pointer-down' }>,
+): RerouteMachineResult {
+  const onEdge =
+    hitTestReroutePoint(world.viewport, world, event) !== undefined ||
+    hitTestEdgePath(world.viewport, world, event) !== undefined;
+  if (!onEdge) return noOp(state, world.graph);
+  return { state, graph: world.graph, commit: false, consumed: true };
 }
 
 /** 让位后的起拖分岔：中继点热区=抓起既有（点击删点候态）；边路径=原位插点并抓起
