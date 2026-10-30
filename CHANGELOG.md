@@ -2,92 +2,81 @@
 
 semver；每里程碑发版。
 
-## 未发布 — 票 22：抬升查看（细节卡）（2026-10-30）
+## 1.33.0 — 观察窗能力八件（富内容 / 动画 / 聚焦 / 只读 / 剔除 / 增量布局 / 缩放档 / 抬升查看）（2026-10-30）
 
-把只读画布里的 content 档节点放大成屏幕居中的细节卡（标题条 + 全量内容区），底图保持当前缩放档（semver minor——新公共面：`CanvasView` prop `lift?: boolean | LiftOptions`、`LiftOptions { maxSize?: { width, height }, margin? }`、controller 侧车 `lift(nodeId) → Promise<AnimationResult>` / `closeLift()` / `getLiftedId()`、`flowloom/svelte` 导出 `LiftOptions` / `LiftProp`、卡片公共钩 `data-fl-lift` / `data-fl-lift-node` / `data-fl-lift-type` / `data-fl-satellite` / `data-fl-lift-backdrop` / 画布根 `data-fl-lift-active`、主题 token `--fl-lift-{z,backdrop-z,bg,border,radius,shadow}`）。
+动机：agent-labeling 的观察窗要一张能直接 vendor 的画布——外部真源逐批推送、历史一次性瞬现、只有新事件做动画；全貌档扛住数千节点的 DOM 与绘制；选中节点能浮成可读的细节卡；整张画布只读但看/选/缩放/平移照常。本版把八项通用能力做成默认关闭、互不耦合的声明式旁挂面（semver minor：新公共 API 全部为加法——新 props/方法/字段/属性/配置组；不传新参数时既有行为不变）。下游无需 fork 或私有补丁，vendor `dist/` 四件套或按源码键消费即可（见 `docs/usage.md`「dist 入口与源码消费」）。
 
-- **默认关**：不传/`false` = DOM 逐字同今天（无 `data-fl-lift*`）；`true` = 缺省上限框 560×420（含 32px 标题条）+ margin 24；对象档可改 `maxSize`（逐维坏值回落）与 `margin`（非有限回落、负值 clamp 0）。卡片按内容区比例（content 档 `nodeSize` 去节点标题条）装框、视口居中；16:9/3:4/21:9/1:1 钉为 560×347 / 291×420 / 560×272 / 388×420；resize 重居中、节点尺寸变化重算、`LiftOptions` 变更即时生效、`animation.lift` 变更只影响下一次 run；纯 `graphToScreen` + `nodeSize` + `viewSize` 算术，不读 `getBoundingClientRect`；`viewSize` 未发布/0×0 fail-open。
-- **触发与内容**：内建手势只在**只读**画布（`controller.isReadOnly()`）且 `lift` 开档时生效——content 档节点双击 / Enter（`fl:activate-selection`）；宿主 `onNodeDoubleClick` 返回 `true` 则不开。default 档沿旧行为（可编辑改名/只读无动作）、子图占位照旧导航、单击/Tab/框选/多选/程序化选中不开；可编辑画布只走 `controller.lift(id)`。内建触发与 API 都不改选区。卡片=32px 标题条（类别色带 + `displayNodeTitle` + 类型 label，`aria-hidden`）+ 内容区，无端口行/widget/chevron/徽章/进度条；内容组件第二次挂载（props `{ id, typeId, data, selected, width, height, lod:'full', readOnly }`，按 `liftedId` 键控卸旧挂新，开/关 1:1，退场期间仍挂载，未注册=空内容区）。
-- **侧车纪律**：`liftedId` 住 controller 旁挂槽（`lift-slot.ts`，read-only-slot 先例）——不进图数据/undo/快照/序列化/`semanticHash`/`getState()`/`toUiFormat`/剪贴板、不被 `applyExternal` 冲掉（节点不存在/切容器才清）；开/关/切换/失效关闭经 subscribe 各恰一次，同值不通知；无效 lift（未知 id/非 content 档/不在当前容器/保留型）`{ completed:false, reason:'noop' }` 零状态变化零通知。`getLiftedId()` 关闭一开始即 undefined（退场窗口 DOM 仍在、`data-fl-lift-active` 仍亮）。
-- **动画（12 的 lift 频道占位实装）**：`AnimationDriver.lift(request)` 真正跑 `lift` 频道 run——`'flip'` 逐边映射节点屏幕矩形（origin 0 0）/ `'grow'` 中心等比（clamp 0.05–1、opacity 0.35→1）/ `'center'` 中心 `fromScale→1` 淡入；缺省 640ms spring；卡片与背板 rAF inline 覆写、终态/中断撤净；`mode:'none'`/减动/零时长/无驱动 → 直接终态 instant；开场仅在关→开跑（开着换节点瞬时、重激活 no-op）；Promise 永不 reject（`aborted`/`superseded`/`disposed`/`instant`）。提取 `animation-run.ts`（ChannelRun/FrameClock）与 `motion-gate.ts`（关档/减动）守 400 行红线。
-- **收起契约**：Esc（保留选中、焦点还画布根、二次清选区）/ 背板 pointerdown·click / 背板滚轮·拖拽（关并吞手势）关；选中变化关；节点数据/尺寸更新与程序化视口变化不关；节点删除/切容器/undo 移除**瞬时**关（无退场）；resize 不关；只读翻转卡片在、内容 `readOnly` 跟随；视图卸载开场 run `disposed`、侧车保留。退场 160ms 从当前视觉淡出、`pointer-events:none`、焦点立即归还；关档/减动无退场。
-- **可达性**：卡片根 `role="dialog"` / `aria-modal="true"` / `aria-labelledby="${idPrefix}-lift-title"` / `tabindex="-1"` / `id="${idPrefix}-lift"`；背板 `aria-hidden="true"`；打开聚焦卡片内首个可聚焦元素（无则根）、Tab/Shift+Tab 卡内循环、其余键在卡片根截断（Delete/undo 不穿透）；卡片不是节点（无 group/node aria-label/activedescendant 改动）。
-- **接缝**：19/20 LOD 底层保持当前档、抬升节点豁免「选中回全量」、卡片恒 full、`selectionFull:false` 供观察窗；07 focus/dim 不落卡片；09 剔除不含卡片、不 pin、挂载计数不含卡片/内容；导出/序列化/undo 不含卡片；多视图按 05 单槽约定。宿主景深配方（背板 dim/blur + 卡片阴影）进文档；库不压暗/透视底图。
-- **文档与测试面**：`docs/usage.md` + `usage.en.md` 新「抬升查看（细节卡） / Lift peek (detail card)」节（选项/触发矩阵/API/几何钉子/动画/收起契约/层与视觉/宿主 CSS 配方/a11y/接缝/边界）+ TOC + API 参考补 controller 三方法与 `lift` prop；`CHANGELOG` 本条。新测 62 面 **1167/1167**（纯函数 17：装框四例/夹取/坏值/0×0/起点三形/出视口夹取；controller 12：noop 零通知/开场 Promise/重激活/切换/关闭/删除/切容器/undo/applyExternal/零污染/无驱动；驱动 5：lift 频道+inline 帧+撤净/顶替/关档 instant/配置起点缓存；jsdom 28：关档基线/触发矩阵/几何与 dialog/内容 props/收起矩阵/删除与切容器/换内容/resize/只读翻转/焦点与键盘隔离/id 唯一/低配与 selectionFull/fullIds 与 titleEdit/剔除/往返 10 次/退场窗口/视图卸载/层位置/自定义上限框/未注册内容/子图导航）。`dist` 本票不重建（发版票 18 统一；仅 `dist/tokens.css` 原样同步——`dist-shape` 逐字节测试）。
+**行为变化审计**：八项能力默认关闭，不传新参数时图模型、布局、交互、DOM 结构与既有视觉不变（各票均以「DOM 逐字同今天」的基线测试钉住）。无条件新增的 DOM 只有两组加法钩：①画布根 `data-fl-mounted-node-count` 与 `.fl-edges` 的 `data-fl-mounted-edge-count`（剔除关时恒等于图总数，读数语义与 `data-fl-node-count`/`data-fl-edge-count` 分离）；②端口点携带 `data-fl-node`/`data-fl-type`（供宿主按型隐藏不可见端口；节点样式选择器请用 `.fl-node[...]` 收窄）。另有一处只影响入场动画路径的修正：`flNodeTransition` 在两腿皆 0ms 时直接返回同步 `{ duration: 0 }` 配置（不再把 animate 排进 microtask；修复剔除首帧收窄时同块撞 Svelte outrogroups 空窗）。无破坏性变更。
 
-## 未发布 — 票 20：缩放档低配渲染（LOD）（2026-10-30）
+**一、富内容节点（票 11）**——`NodeChrome` / `NodeTypeDef.chrome:'content'` / `NodeTypeDef.defaultSize` / `NodeContentProps` / `NodeComponent` / `CanvasView.nodeComponents` / `ExternalNodeChange.width/height` / `ExternalGraphNode.width/height`：
 
-按 `viewport.scale` 自动切全量/中间/低配三档的节点渲染保真度（semver minor——新公共面：`CanvasView` prop `lod?: boolean | LodOptions`、`LodOptions { lowBelowScale?, midBelowScale?: number | false, fullIds?, selectionFull? }`、kernel 新模块 `lod.ts`（`LodTier` / `resolveLodThresholds` / `resolveLodTier` / `LOD_DEFAULT_LOW_BELOW_SCALE` / `LOD_DEFAULT_MID_BELOW_SCALE`）、节点根与 `.fl-edges` 的 `data-fl-lod`、`NodeContentProps.lod?: 'full' | 'mid'`、`flowloom/svelte` 导出 `LodOptions` / `LodProp`）。
+- 注册面只住渲染层：`nodeComponents?: Record<typeId, Component>`（typeId 级、一型一档），内容组件 props `{ id, typeId, data, selected, width, height }`（宽高=内容区标称尺寸：宽=节点宽、高=`max(0, 节点高−24)`）；未注册=空内容区（不回退三段形、不抛错）；保留型 `fl:` 恒默认档；组件引用不序列化、不进 kernel、多画布各自一份。
+- 内容档 chrome：标题条恒渲染（标题/类别色带/状态徽章/aria），不渲染端口标签行/widget 行/折叠 chevron；根 `class=fl-node-content` + `data-fl-chrome="content"`（默认档无此属性），内容包裹 `data-fl-node-content`；`fl-node-rich` 仍只表示默认档 widget 行面。
+- 尺寸权威：content 档精确——显式 `node.width/height` > `defaultSize` > 默认常量，高下限=标题条 24，跳过 widget 最小宽/端口行/widget 块/折叠推导；default 档零变化（`defaultSize` 只作派生下限基础）。尺寸仍住布局半边、`semanticHash` 不含、剪贴板随行。
+- 端口沿内容区左右缘垂直均分（`y = 节点y + 24 + (i+1)/(n+1) × 内容区高`，单口=内容区中心），命中/箭头/link-render/reroute 同源跟随；零端口不能连边；端口点新增 `data-fl-node`/`data-fl-type` 钩。
+- 外部门：宽高仅 content 档可写（新客+既有）；default 档严格路抛教学错（提示改 `chrome:'content'` 或词表 `defaultSize`），resilient 路跳过尺寸仍应用 data；整图镜像只在新客消费宽高；外部写尺寸恒零快照；不新增 `setNodeSize`。
+- 边界：不支持折叠（无 chevron；存储 `collapsed` 被几何忽略；`toggleNodeCollapsed` no-op 返回 false）；双击/Enter 不进入原位改名（先问 `onNodeDoubleClick`）；内容包裹默认不吞 pointer；导出 SVG/PNG=标题条+空内容区（内容组件不可光栅化，诚实呈现）。
 
-- **默认关**：不传/`false` = DOM 逐字同今天（无 `data-fl-lod`）；`true` = 三档缺省（`lowBelowScale:0.3`、`midBelowScale:0.6`）；对象档可改阈值、`midBelowScale:false` 两档、`fullIds` 宿主点名恒全量、`selectionFull:false` 选中只留选中视觉（21/22 抬升用）。按 `viewport.scale` 纯函数切档（闭区间、无回差）；`scale` 非有限/≤0 → 全量（fail-open）；阈值非有限/负值回落缺省、`mid<=low` 关中间档；阈值高于视口上限=常驻低配。**无 controller 面**（不加 `setLod`/`getLod`），不进图数据/undo/序列化/`semanticHash`；多画布各自解析。
-- **档位形状**：全量档逐字如旧；中间档=标题条（含徽章）+内容组件+进度条，无端口行/widget 行/chevron；低配档根**零子元素**（`childElementCount===0`），根契约照旧（`.fl-node`/`data-fl-node`/`data-fl-type`/DOM id/`role="group"`/`aria-label`/`--fl-node-cat`/选中类/状态与 focus-dim 根属性），库侧唯一视觉动作=去 `box-shadow`（低配类 `fl-node-lod-low`），块视觉全宿主 CSS（`[data-fl-lod='low']`+`--fl-node-cat`）。
-- **覆盖规则**（逐节点一次算成集合）：选中（`selectionFull !== false` 且非抬升节点）、标题编辑目标、宿主 `fullIds` 回全量；focus/dim、剔除钉住、连线/reroute 手势、动画 run、只读、`nodeLocks` **不回**；无 hover 回全量；`Ctrl+A` 全选→全回全量（记为边界）。抬升节点豁免读 `controller.getLiftedId?.()` 可选缝（22 接线，本票不新增方法；侧车变化经 controller 通知刷新镜像）。`fullIds` 不强制挂载：剔除仍决定成员。
-- **边与配件**：仅低配档退化——每边保留一根骨架 `<path>`（形状/`data-fl-edge`/高亮类保留，无桥时 `d` 与全量档逐字相同）；无箭头、无中继点、无跨线桥且 `detectEdgeJumps` 不执行；端口点只给逐节点回全量集（link-render 新 `lod`/`lodFullNodeIds` extras；`LinkEdgeView.arrow` 变可选）。中间档与全量档逐字相同；线宽不变。`.fl-edges` svg 根 `data-fl-lod`=基准档，节点根=实际档位。
-- **接缝**：内容组件中间档收 `lod:'mid'`、回全量收 `'full'`；换档不算入场/退场（根 keyed 不重挂、不新开 run；桥弧有无使 `d` 跳一帧记档）；剔除只定成员、LOD 只定保真度（`data-fl-mounted-*` 不随档变）；导出从图模型恒全量。
-- **实装拆分**：`CanvasNodes` 增档位分支并抽出 `NodePortRows.svelte` / `NodeWidgetRows.svelte` 守 400 行红线；新 `lod-props.ts`（值型）+ `lod-view.svelte.ts`（`$derived` 基准档与覆盖集）；`CanvasView` 接线并贯入 `CanvasLinks`/`CanvasNodes`；`export-image` 对可选箭头的全量守卫。
-- **文档与演示**：`docs/usage.md` + `usage.en.md` 新「缩放档低配 / Zoom tiers (LOD)」节（选项表/档位表/阈值归一/覆盖/低配形态与宿主 CSS/数据属性/边配件/内容组件 lod/动画接缝/边界）+ API 参考 props 行 + 演示页清单一 + 剔除节边界句更新；`GLOSSARY.md` 术语已备（缩放档/全量档/中间档/低配档/档位覆盖），零增补；新 `playground/lod.html` + `lod-demo.js`/`lod-demo-app.svelte`/`lod-demo-content.svelte`/`lod-demo-state.svelte.js`（5000 节点+约 8400 边、内容型/控件型两预设、剔除/缩放档开关、低配/中间阈值滑杆、缩放控制、逐档/配件/DOM/帧 p95/换档耗时/降幅门槛/往返回基线读数），挂 `hub.html` 索引。
-- **测试面**：新测 24 面 **1105/1105**（kernel 7：三档闭区间边界/两档/阈值可配与强制低配/异常归一/scale fail-open；link-render 4：低配骨架与无桥 d/端口点保留集/`detectEdgeJumps` spy 零调用/中间档逐字同全量；jsdom 13：3000 节点低配逐节点档位与零子树/状态与 focus-dim 与只读根契约、边骨架与挂载数等于剔除结果、不传 lod 零变化、选中/标题编辑/fullIds/`selectionFull`/抬升豁免、mid 形状、0.2↔0.8 往返十次回基线且根不重挂/内容组件挂卸 1:1/DOM id 唯一/无新动画 run、开关与阈值配置）。dist 本票不重建（发版票统一）。
+**二、动画钩子（票 12）**——`CanvasView.animation?: AnimationConfig`（v2，含 `lift` 组）、外部门 `{ animate }` 重载 → `Promise<AnimationResult>`、`controller.animate(plan, opts?)`、`controller.viewportLimits`、`controller.animationDriver` 驱动缝；kernel 新模块 `animation-config.ts` + `animation.ts`：
 
-## 未发布 — 票 15：视口剔除（cull）（2026-10-30）
+- 配置缺省即原型定稿：edge 600 endpoint outCubic arrowFade 0.12 / node 340 opacity linear offset 14 overlap 0.35 stagger 0 / camera 1000 outCubic parallel zoom 0.86 anchor 0.5 focus 460 / entryDelay 320 / lift flip 640 spring 160 fromScale 0.94；`version:1` 自动补 `lift` 组；`mode:'full' | 'none' | 'system'`（system 在 run 开始时惰性探针 `prefers-reduced-motion`）；坏枚举回落缺省、负时长归零、`overlap`/`anchor`/`arrowFade` 夹 [0,1]；改 prop 只影响下一次 run。
+- 入场唯一触发点=外部门 `{ animate: true | { camera?: boolean }, signal? }`：同步武装 run，目标=吸收后根态差集（保留型/机器边剔除），返回「所有视觉轨道走完」的 Promise，永不 reject（`superseded`/`aborted`/`disposed`/`instant`）；不传=静默入库（历史灌入零动画）；本地编辑（addNode/placeNode/粘贴/成组/转子图）不播；退场淡出不 await。
+- 时间线：边/节点/镜头=同一条时间线的三个偏移（缺省 320–920 / 530–870 / 320–1320）；节点按 (y,x,id) 错峰；镜头每帧 `setViewport(tweenViewport(...))`，任何外部视口写入即接管（留用户值，resolve `cameraInterrupted:true`）；scale 夹 `viewportLimits`。
+- 飞行：`controller.animate({ to: {kind:'ids'|'point'|'rect', …}, scale?, anchor?, duration?, easing? })` 只动镜头不动图；`scale` 绝对（缺省保持当前=纯平移）、时长缺省 `camera.focusDuration`；与入场共用驱动缝。
+- 驱动缝：`controller.animationDriver` 单槽（CanvasView 安装/卸载写入/清空），每频道至多一 run、同频道顶替 `superseded`、频道间并行；`AnimationResult.reason` 增 `'noop'`；渲染层读取面 `pinnedNodeIds()`/`pinnedEdgeIds()`/`runOf(channel)`。
+- 渲染：节点进出场=keyed `{#each}` 根上单条库内 `transition:`（无条件挂、无 `|global`）；边生长=自有 rAF 按弧长前缀重写 `d`（四型形状/圆角/桥收尾归 link-render 单源）、dash 档走 `pathLength/dasharray/dashoffset`、箭头末段淡入；`edgeJump` 开启时端点档退化 dash；inline 覆写收尾撤净。
+- 边界：不传 `{ animate }` 不调 `animate` 即零 run；不做自动档、点名重播、时间轴编辑器、`|global` 过渡。
 
-长图/长直播流只挂当前画面及保留圈内的节点/边/组（semver minor——新公共面：`CanvasView` prop `cull?: boolean | CullOptions`、`CullOptions { overscanPx?, pinnedIds? }`、画布根 `data-fl-mounted-node-count` 与 `.fl-edges` svg `data-fl-mounted-edge-count`、kernel 新模块 `cull.ts`（`visibleGraphRect` / `rectsIntersect` / `visibleNodes` / `visibleGroups` / `visibleEdges` / `EDGE_CULL_PAD_PX`）、`PortWorld.nodeIndex?`、渲染层驱动读取面 `pinnedEdgeIds()`）。
+**三、focus / dim（票 13）**——`CanvasView.focus?: FocusSet | null`、`FocusSet { nodes, edges?, dim? }`（`flowloom/svelte` type-only 导出）：
 
-- **默认关**：不传 `cull` = 零行为变化（图/边/组全量挂载；`data-fl-node-count`/`data-fl-edge-count` 仍是图总数）；`cull: true` 走全套缺省（`overscanPx:200`、`pinnedIds:[]`）；对象档可改保留圈（**屏幕 px**、clamp [0,2000]）与宿主常驻 id（同匹配节点/边两命名空间）。
-- **口径**：节点=`nodeSize` 派生矩形 ∩ 剔除矩形（折叠/content/未注册型同源，首帧精确）；组=组框相交（不看成员）；边=`bbox(两端节点矩形 ∪ reroute 点)` 外扩屏幕恒定 20px 后相交——横穿视口的长边（两端都在圈外）保留，不按端点可见性；端口点只给可见节点、中继点跟边可见性；跨线桥只对可见边两两检测。闭区间相交（贴边不闪）；overscan 四向按 `overscanPx/scale` 折图单位。
-- **渲染接线**：`CanvasView` 新增 `viewSize` 镜像（`controller.viewSize` 槽订阅即现值校正，Minimap 先例）与 `cull.svelte.ts` 派生模块（`$derived`、无 rAF 循环；`cull` prop/图/视口/尺寸/钉住集任一变化自重算）；`CanvasNodes` 新 prop `nodes`（`{#each}` 迭代它，`graph` 仍供 registry/subgraphs）；`CanvasLinks` 新 prop `cull`（`link-render` 粗筛先于锚点与路径串、端口点/中继点/桥过滤）。节点索引一遍建（`PortWorld.nodeIndex`），`portAnchor` 命中 O(1)、未传回退线性 find。
-- **钉住集（只为正确性）**：`aria-activedescendant` 锚点节点、标题编辑目标、连线手势起点、reroute 拖拽边、动画 run 的新增/退场节点与边（驱动 `pinnedNodeIds()`/新增 `pinnedEdgeIds()`）、宿主 `pinnedIds`。**选区/focus/nodeLocks/readOnly 不钉**（Ctrl+A 不致剔除退化；选中离屏节点回来重挂照旧选中）。不建 knownIds 账本：剔除卸载/重挂恒 0ms（不播 outro/intro），图删除可见恰一次 outro、删除已剔除零 outro（票 12 run 门覆盖）。
-- **fail-open**：`viewSize` 未发布或 0×0 → 全量挂载（jsdom/首帧/晚布局），尺寸发布后收窄。剔除只压 DOM 挂载——图模型/nodeStates 袋/图片解码缓存不降，导出/命中/选区/undo/序列化零影响；与只读/focus/locks/edgeJump 正交。
-- **动画接线顺带修正**：`flNodeTransition` 在两腿皆 0ms 时直接返回同步 `{duration:0}` 配置（不再走延迟配置函数——该分支把 animate 排进 microtask，剔除首帧收窄时同一 each 块会撞上 Svelte outrogroups 空窗）；非零腿行为不变。
-- **文档与演示**：`docs/usage.md` + `usage.en.md` 新「视口剔除」节（选项表/口径/钉住/读数/动画接缝/fail-open/边界）+ API 参考 props 行 + 演示页清单一；`GLOSSARY.md` 术语已备（视口剔除/剔除矩形/保留圈/挂载数/钉住），零增补；新 `playground/cull.html` + `cull-demo.js`/`cull-demo-app.svelte`/`cull-demo-state.svelte.js`（5600 节点+约 7300 边、剔除开关、保留圈滑杆、缩放钮、四项读数），挂 `hub.html` 索引。
-- **测试面**：新测 44 面 **1081/1081**（kernel 20：`cull.test` 18——闭区间贴边/四向 overscan/折叠与 content 与未注册/空图/scale 极值/0×0/钉住/边横穿与 reroute 与 pad 边界/组；`hittest` 2——nodeIndex 命中与回退；渲染模型 7：粗筛先于锚点与路径/长边/钉住边/reroute 点/端口点/桥只吃可见集/缺省零变化；驱动 1：边 pin 名单；jsdom 16：5000 节点挂载数与纯函数一致/平移回基线/cull 关全量/fail-open/组框/宿主 pinnedIds/读屏锚点/标题编辑/连线与 reroute 手势/动画五接缝（含 run 的节点与边 pin）/静态零 DOM 测量/5000 节点 p95≤2ms）。dist 本票不重建（发版票统一）。
+- 画布级 prop 单入口，零 controller 面、零快照/undo/`semanticHash`、零 `node.data` 写；逐元素查表落属性：节点根/边两 path `data-fl-focus`，点名调暗 `data-fl-dim`，画布根 `data-fl-focus-active`（prop 非 null 即亮，空集也亮）；零内建视觉、零 `--fl-*` 变量，视觉全宿主 CSS。
+- 边界：图外 id 静默无效；集合先到、节点后到（`applyExternal`）挂载即命中；不校验 id、不特判空集；与 selected 独立可叠加；剔除不 pin 聚焦 id；只读画布照常可用；导出取中性态；镜头组合走 `controller.animate`（无自动飞/`focusNode` 糖/跟随模式/遍历助手）。
 
-## 未发布 — 票 12：动画钩子（入场 + 镜头飞行 + 驱动缝）（2026-10-30）
+**四、只读姿态（票 14）**——`controller.setReadOnly(readOnly)` / `controller.isReadOnly()` / `CanvasView.readOnly?: boolean` / 画布根 `data-fl-read-only="true"`：
 
-外部门驱动的入场动画与镜头缓动的一等配置面（semver minor——新公共面：`CanvasView` prop `animation?: AnimationConfig`（v2 配置，含 `lift` 组）、`applyExternal`/`applyExternalGraph`/`applyGraph` 的 `{ animate }` 重载 → `Promise<AnimationResult>`、`controller.animate(plan, opts?)`、`controller.viewportLimits`、`controller.animationDriver` 驱动缝；kernel 新模块 `animation-config.ts` + `animation.ts`）。
+- 真源=controller 旁挂槽（不进图数据/undo/semanticHash/UI 格式/导出、恒不落快照、不被 applyExternal 冲掉、不持久化）；值语义通知=翻转恰一次、同值不通知；prop 是声明式绑定（undefined 不表态、卸载/回 undefined 复位 false），不要与手调 `setReadOnly` 混用。
+- 保留：点选/框选、缩放/平移、右键菜单、tooltip/边高亮/aria/Tab/Enter/订阅、子图导航、复制、导出。锁死：拖节点与组框、连线/改连、reroute、Delete、改名、空白搜索、拖放落位、折叠 chevron、内建编辑命令（undo/redo/paste/delete-selection/group-toggle/convert-subgraph/auto-layout/nudge×8 按 id 拦，`setRunner` 覆写亦拦）、SelectionToolbox、内建 widget。
+- 程序化写面恒放行（applyExternal/applyGraph/addNode/setNodeData/undo/paste/排布/导航…）；翻转立即收场（拖动按松手落快照、连线中止、面板关闭），选区跨翻转存活；与 `nodeLocks` 两套独立旁挂；零内建 CSS，变灰/光标归宿主；不加 `aria-readonly`。
 
-- **配置（v2）**：缺省即 06 原型定稿（edge 600 endpoint outCubic arrowFade 0.12 / node 340 opacity linear offset 14 overlap 0.35 stagger 0 exit=duration / camera 1000 outCubic parallel zoom 0.86 anchor 0.5 focus 460 / entryDelay 320 / lift flip 640 spring 160 0.94）；`version:1` 旧档补齐 `lift` 组；`mode: 'full' | 'none' | 'system'`（system 在 **run 开始时**惰性探针 `prefers-reduced-motion`，模块顶层不读、不 import `svelte/motion`）；坏枚举回落缺省、负时长归零、`overlap`/`anchor`/`arrowFade` 夹 [0,1]。改 prop 只影响下一次 run（过渡参数在开始那刻求值并缓存）。
-- **入场（唯一播放触发点）**：外部门 `{ animate: true | { camera?: boolean }, signal? }` 同步武装 run，目标=吸收后根态 id 差集（含级联 prune；保留型节点与机器边剔除；`rect`=新增节点并集）；返回一条「所有视觉轨道走完」的 Promise，**永不 reject**——`superseded` / `aborted` / `disposed` / `instant`。空目标/关档/减动/全零时长/无驱动层 → `instant`；纯退场批立刻 `instant`（退场淡出不 await）；本地编辑（addNode/placeNode/粘贴/组/子图）不播；不传 options 的调用仍是 void（存量零变化）。
-- **时间线**：边生长/节点进场/镜头跟播=同一条时间线的三个偏移（缺省 320–920 / 530–870 / 320–1320）；节点错峰次序 (y,x,id)；`overlap` 按边时长比例（0.35 ≈ 视觉 72%，口径不改）；`camera.delay` 三档；镜头轨缺位不等 camEnd、纯退场批不等任何窗口。
-- **渲染**：节点进出场=keyed `{#each}` 根上一条库内 `transition:`（无条件挂、无 `|global`，params thunk 在过渡开始那刻读 run：窗口起点−now / 退场仅 removedNodes 取 exitDuration；`transition:` 双向 direction 恒 `'both'`，用 Svelte 源生的延迟配置函数按真实腿选 in/out 时长；duration 0 走源码同步路径，jsdom 零 WAAPI）。边生长=自有 rAF 按弧长前缀逐帧重写 `d`（中继点分段合成；收尾写回 Svelte 重算的整条 `d`——四型形状/圆角/桥归 link-render 单源）、dash 档 `pathLength/dasharray/dashoffset`、箭头按 `arrowFade` 末段淡入、`edgeJump` 开启时端点档退化 dash；边/箭头的 inline 覆写在收尾撤净。镜头=rAF 每帧 `setViewport(tweenViewport(...))`（cam 空间插值），每帧比对上一写入值与当前视口做接管检测（滚轮/拖拽/fitView/navigateTo 全覆盖 → 停轨、视口留用户值、resolve `cameraInterrupted:true`），scale 夹 `viewportLimits`。
-- **驱动缝与频道**：`controller.animationDriver` 单槽（CanvasView 挂载写槽、卸载 `abort('disposed')` 后清槽，仅当仍是自己）；每频道至多一 run、同频道顶替 `superseded`、频道间并行；`AnimationResult.reason` 增 `'noop'`；`lift` 频道本票只出接口与占位（noop，效果归 22）。渲染层内部读取面：`pinnedNodeIds()`（票 15 剔除 pin 缝）、`runOf(channel)`（票 22 判在途）。
-- **文档与测试**：`docs/usage.md` + `usage.en.md` 新「动画（入场与镜头）」节（配置表/两入口/时间线图/关档与减动/接缝与边界）+ API 参考补 controller 动画行与 `animation` prop；`GLOSSARY.md`「动画运行」改为每频道口径并增「动画频道」；`flowloom/svelte` barrel 补六个动画触发面类型。新测 71 面 **1037/1037**（kernel 26：配置归一/时间线 10、tween/camera/offset/边前缀 16；controller 14：重载两形/差集/保留型/instant/signal/别名/飞行/本地编辑/旁挂纪律；驱动状态机 7、过渡参数 5、边前缀与箭头 6；jsdom 13：存量基线、关档、全零时长、supersede/abort/disposed、退场不 await、镜头接管/到点、边生长两端档/桥退化）。dist 本票不重建（发版票统一）。
+**五、视口剔除（票 15）**——`CanvasView.cull?: boolean | CullOptions`（`overscanPx` 缺省 200、`pinnedIds`）、画布根 `data-fl-mounted-node-count` / `.fl-edges` `data-fl-mounted-edge-count`、kernel 新模块 `cull.ts`、`PortWorld.nodeIndex?`、驱动读取面 `pinnedEdgeIds()`：
 
-## 未发布 — 票 14：只读姿态（`readOnly` + `setReadOnly`）（2026-10-30）
+- 默认关：不传=全量挂载（`data-fl-node-count`/`data-fl-edge-count` 仍是图总数）；`cull:true` 走缺省；对象档可改保留圈（屏幕 px，clamp [0,2000]）与宿主常驻 id（节点/边两命名空间同匹配）。
+- 口径：节点=`nodeSize` 派生矩形 ∩ 剔除矩形（折叠/content/未注册型同源）；组=组框相交；边=`bbox(两端矩形 ∪ reroute)` 外扩屏幕恒定 20px 后相交（横穿视口的长边保留）；端口点只给可见节点、中继点跟边；跨线桥只对可见边；闭区间相交；overscan 按 `overscanPx/scale` 折图单位。
+- 钉住只为正确性：aria 锚点、标题编辑、连线起点、reroute 边、动画 run 的节点与边、宿主 `pinnedIds`；选区/focus/nodeLocks/readOnly 不钉。
+- fail-open：`viewSize` 未发布/0×0 → 全量挂载；剔除只压 DOM（图模型/nodeStates/图片解码缓存/导出/命中/undo/序列化零影响）；卸载/重挂恒 0ms 不播动画（不建 knownIds 账本）。
+- kernel `visibleGraphRect` / `rectsIntersect` / `visibleNodes` / `visibleGroups` / `visibleEdges` / `EDGE_CULL_PAD_PX`；`PortWorld.nodeIndex` 消 O(E×N)。
 
-画布只保留看与导航、拦住用户发起的一切图写入的运行时姿态（semver minor——新公共面四项：`controller.setReadOnly(readOnly)` / `controller.isReadOnly()` / `CanvasView` prop `readOnly?: boolean` / 画布根 `data-fl-read-only="true"`；供件加性 `readOnly` prop）。
+**六、增量布局（票 16）**——`ExternalNodeChange.below?: string`、`stackNodes(source, graph, ids, options?)`（kernel，`flowloom/kernel` 导出）、`controller.stackNodes(ids, { top?, left? })`：
 
-- **API 与真源**：旁挂槽住 controller（不进 node.data/undo/semanticHash/UI 格式/导出、恒不落快照、不被 `applyExternal` 整包替换冲掉、不持久化）；值语义通知=翻转恰一次、同值不通知（收场合并进同一通知），入参 `!!` 布尔化。`CanvasView` prop 是声明式绑定：undefined=不表态不碰槽、true/false=挂载/变更写槽、卸载或回 undefined 复位 false（不要与手调 `setReadOnly` 混用）。
-- **入口矩阵**：保留点选/Ctrl·Shift 增选/框选、滚轮与命令缩放、空格/中键平移、右键菜单（宿主 items 照开）、tooltip/边邻接高亮/aria/Tab/Enter/订阅、子图导航、复制、导出；锁死拖节点与组框、拖线建边/改连、点边插点/拖中继点（吞掉无动作、不清选区）、Delete（命令+机内双路）、双击/Enter 改名（`onNodeDoubleClick` 照触发）、双击空白搜索、拖放落位、折叠 chevron、内建编辑命令（undo/redo/paste/delete-selection/group-toggle/convert-subgraph/auto-layout/nudge×8 按 id 拦，`setRunner` 覆写亦拦）、SelectionToolbox（隐藏）、内建 widget 五型（disabled、值可见、节点高不变）。程序化写面恒放行（`applyExternal`/`applyGraph`/`addNode`/`setNodeData`/`undo`/`paste`/排布/导航…）——只保证库自己的 UI 不写图，宿主代码写 API 是宿主的手。
-- **翻转语义**：拖动/reroute 按松手收尾（已产生位移落恰一张快照、reroute 新插点保留）、连线中止（零写入零快照）、框选取消（选区不变）、右键菜单关闭；搜索面板/改名框（不提交）随通知关闭；选区跨翻转存活；切回 false 只恢复入口。
-- **渲染面**：画布根仅 `data-fl-read-only="true"`（零内建 CSS/`--fl-*` 变量、不加 `aria-readonly`）；折叠钮/标题条抽内部件 `NodeHeader.svelte`（CanvasNodes 守 400 行红线）；`WidgetControl` 五型 disabled+onCommit 兜底 no-op，`WidgetComponentProps`/`NodeContentProps` 加性 `readOnly`；PropertiesPanel/SelectionToolbox 自订阅 controller 跟随（宿主独立挂载）。
-- **边界**：与 `nodeLocks` 两套独立旁挂（无优先级、无耦合——不实现为锁单谓词恒真）；`setNodeLocks` 照常可写、`applyExternal` 照常不查锁。
-- **文档与测试面**：`docs/usage.md` + `usage.en.md` 新「只读姿态」节（API/入口矩阵/翻转/边界）+ API 参考表补四项；新测 44 面 966/966（门面 23：API/旁挂纪律/逐入口拦/翻转收场/命令面/程序化 18 + 命令面拆件 5；kernel 7：三机世界 readOnly 纯函数面；jsdom 14：画布根/供件/双击拖放 9 + 翻转与 prop 语义 5）。dist 本票不重建（发版票统一）。
+- `below`：落位阶梯第 2 档——`x = 宿主 x ?? 锚左缘`、`y = 锚底 + AUTO_LAYOUT_GAP_Y(80)`；尺寸吃 `nodeSize` 实际高；允许重叠、不做占用扫描、缺锚退默认档不抛错；批内顺序解析；不自动连边；与 `near`/`y` 互斥（守卫报错），白名单加 `below`。
+- `stackNodes`：名单序即列序；首节点落 `(left ?? 首.x, top ?? 首.y)`，其后 `x` 同点、`y_i = y_{i-1} + nodeSize(前驱).height + 80`；走 `moveNodesTo`（组框随动）、不清 reroute；死 id 跳过、重复去重保首见、全在目标位同引用 no-op；命令面恰一张快照（no-op 零快照返回 false），程序化恒放行（只读不拦）。
+- 边界：列 x 与列宽宿主自管（库不量列宽/不做列间碰撞）；gap v1 不可覆写（两条路径必须同源）；`autoLayout` 原样留作初始摆位。
 
-## 未发布 — 票 11：富内容节点（内容档 + `nodeComponents` + 显式尺寸）（2026-10-30）
+**七、缩放档低配（票 20）**——`CanvasView.lod?: boolean | LodOptions`（`lowBelowScale`/`midBelowScale`/`fullIds`/`selectionFull`）、kernel 新模块 `lod.ts`、节点根与 `.fl-edges` 的 `data-fl-lod`、`NodeContentProps.lod?: 'full' | 'mid'`：
 
-节点体从「三段形派生」扩出第二档（semver minor——新公共 API `NodeChrome` / `NodeTypeDef.chrome` / `NodeTypeDef.defaultSize` / `NodeContentProps` / `NodeComponent` / `CanvasView.nodeComponents` / `ExternalNodeChange.width/height` / `ExternalGraphNode.width/height`）：`chrome:'content'` 型=标题条恒在、标题条以下整块内容区交宿主组件填满；同图可混用内容档与默认档，默认档 DOM 与几何零变化。
+- 默认关：不传=DOM 逐字同今天（无 `data-fl-lod`）；`true`=三档缺省（low≤0.3、mid≤0.6）；对象档可改阈值、`midBelowScale:false` 两档、`fullIds` 宿主点名恒全量、`selectionFull:false` 选中只留选中视觉（抬升查看用）。按 `viewport.scale` 纯函数切档（闭区间、无回差）；scale 非有限/≤0 → 全量（fail-open）；阈值坏值回落、`mid<=low` 关中间档；无 controller 面；多画布各自解析。
+- 档位：全量档逐字如旧；中间档=标题条+内容组件+进度条（无端口行/widget 行/chevron）；低配档根零子元素（`childElementCount===0`），根契约照旧，库侧唯一视觉=去 `box-shadow`（`fl-node-lod-low`），块视觉全宿主 CSS（`[data-fl-lod='low']`）。
+- 覆盖：选中（`selectionFull !== false` 且非抬升节点）、标题编辑目标、`fullIds` 回全量；focus/dim、剔除钉住、手势、动画 run、只读、`nodeLocks` 不回；无 hover；`Ctrl+A` 全选全回全量（记档）。
+- 边配件：仅低配退化——每边保留骨架 `<path>`（无桥时 `d` 与全量相同），无箭头/中继点/跨线桥且 `detectEdgeJumps` 不执行；端口点只给回全量节点；中间档与全量档逐字相同；`.fl-edges` 根 `data-fl-lod`=基准档，节点根=实际档位。
+- kernel `LodTier` / `resolveLodThresholds` / `resolveLodTier` / `LOD_DEFAULT_LOW_BELOW_SCALE` / `LOD_DEFAULT_MID_BELOW_SCALE`；换档不算入场/退场（根 keyed 不重挂）；剔除定成员、LOD 定保真度。
 
-- **注册面**：内容组件只住渲染层——`CanvasView` 新 prop `nodeComponents?: Record<typeId, Component>`（类型 `NodeComponent = Component<NodeContentProps>`，props=`id/typeId/data/selected/width/height`，宽高为内容区标称尺寸：宽=`nodeSize.width`、高=`max(0, 高−24)`）；typeId 级一型一档、无 per-node 解析器；未注册组件=空内容区（不回退三段式、不抛错）；保留型 `fl:` 合成 def 恒默认档；组件引用不序列化、不进 kernel、多画布实例各自一份。
-- **内容档 chrome**：恒渲染标题条（标题/类别染色带/状态徽章/`role=group`+aria），不渲染端口标签行/widget 行/折叠 chevron；根壳/选中态/`nodeStates` 运输/徽章+进度结构位全部不变。结构钩：根 `class=fl-node-content`+`data-fl-chrome="content"`（默认档无此属性——DOM 字节不变）、内容包裹 `data-fl-node-content`；`fl-node-rich` 仍只表示默认档 widget 行面。
-- **尺寸权威**：content 档精确——显式 `node.width/height` > `defaultSize` > 默认常量，高度下限=标题条 24，跳过 `WIDGET_MIN_WIDTH`/端口行/widget 块/折叠推导；default 档零变化（`defaultSize` 只作派生下限基础）。尺寸仍住 `layout.nodes[id].width/height`、`semanticHash` 不含、剪贴板随行；命中/框选/组框/适配/端口锚点全经 `nodeSize` 同源跟随。
-- **端口与边锚点**：content 档端口沿**内容区**左右缘垂直均分（`y=node.y+24+(i+1)/(n+1)×内容区高`，单口=内容区中心；x=左右缘），`portPositions` 单源，命中/箭头/link-render/reroute 自动跟随；零端口节点不能连边（`PortRef` 模型不变）。端口点新增 `data-fl-node`/`data-fl-type` 钩（宿主按型 CSS 隐藏不可见端口——不加 `PortDef.hidden`；节点样式选择器请用 `.fl-node[data-fl-node]` 收窄）。
-- **外部门**：`ExternalNodeChange`/`ExternalGraphNode` 增 `width?/height?`；形状守卫放行正有限数（零/负/非有限照拒），`collapsed` 仍拒（消息不再点名宽高）。类型裁决在应用路：宽高仅 content 档可写（新客+既有）；default 档严格路抛教学错（病因+`chrome:'content'`/`defaultSize` 出路+恢复动词）、resilient 路跳尺寸仍应用 data。整图镜像只在新客消费宽高（既有尺寸不差）；`near`/默认落位档按 entry 尺寸居中与占检（`below` 仍只吃锚尺寸）。外部写尺寸恒零快照；不新增 `setNodeSize` 命令。
-- **交互边界**：content 档不支持折叠（无 chevron；存储 `collapsed` 被几何忽略；`controller.toggleNodeCollapsed` no-op 返回 false 零快照）；双击/Enter 不进入原位改名（先问 `onNodeDoubleClick`，宿主不吃即 no-op）；内容包裹默认不吞 pointer（画布拖动/框选照常——交互内容用 `satelliteIsolation` 自断，图片自设 `draggable=false`）。
-- **导出**：SVG/PNG=标题条+空内容区（内容组件不可光栅化——诚实呈现），端口行/widget 行与 chevron 不画；尺寸自动吃 `nodeSize`。
-- **文档与演示**：`docs/usage.md`+`usage.en.md` 新「富内容节点」节（注册/词表/尺寸/端口/外部写入/导出/边界）+词表样例与外部字段政策同步+API 参考 props 表补 `nodeComponents`+`data-fl-node` 选择器口径更新（端口点同携）+演示页清单补行；`playground/content-nodes.html/js`（图片预览固定尺寸+网格视图经 `applyExternal` 切尺寸，`content-image.svelte`/`content-grid.svelte` 活例）挂 `hub.html` 索引。`GLOSSARY.md` 术语已备（富内容节点/内容档/内容组件/内容区/显式尺寸），零增补。
-- **测试面**：新测 47 面 922/922（kernel 33：geometry 内容档 8 / hittest 内容区锚点 5 / external 尺寸门 19 / serialize 尺寸不入 hash 1；门面 14：jsdom 挂载缝 10 / 导出 3 / 错误可教性 1）。既有 jsdom 节点选择器随端口点 `data-fl-node` 钩收窄到 `.fl-node[...]`（行为零变）。dist 本票不重建（发版票统一）。
+**八、抬升查看（票 22）**——`CanvasView.lift?: boolean | LiftOptions`（`maxSize` 560×420 含 32px 标题条、`margin` 24）、controller 侧车 `lift(nodeId) → Promise<AnimationResult>` / `closeLift()` / `getLiftedId()`、卡片公共钩 `data-fl-lift` / `data-fl-lift-node` / `data-fl-lift-type` / `data-fl-satellite` / `data-fl-lift-backdrop` / 画布根 `data-fl-lift-active`、tokens `--fl-lift-{z,backdrop-z,bg,border,radius,shadow}`：
 
-## 未发布 — 票 16：增量布局（`below` + `stackNodes`）（2026-10-30）
+- 默认关：不传/false = DOM 逐字同今天；true=缺省上限框；对象档改 `maxSize`（逐维坏值回落）与 `margin`（非有限回落、负值 clamp 0）；卡片按内容区比例装框、视口居中（16:9/3:4/21:9/1:1 钉为 560×347 / 291×420 / 560×272 / 388×420）；resize 重居中、`viewSize` 0×0 fail-open。
+- 触发：内建手势只在**只读**画布且 lift 开启时——content 档双击/Enter（`onNodeDoubleClick` 返回 true 优先）；default 档/子图占位/可编辑画布沿旧行为；单击/Tab/框选/多选/程序化选中不开；内建触发与 API 都不改选区。可编辑画布走 `controller.lift(id)`。
+- 侧车纪律：`liftedId` 不进图数据/undo/快照/序列化/`semanticHash`/`getState`/`toUiFormat`/剪贴板、不被 `applyExternal` 冲掉；开/关/切换/失效各恰一次通知；无效 lift `{completed:false, reason:'noop'}` 零通知；关一开始 `getLiftedId()` 即 undefined。
+- 动画：`animation.lift` v2 组——`shape:'flip'|'grow'|'center'`（缺省 flip）、`duration` 640、`easing:'spring'`、`exitDuration` 160 不 await、`fromScale` 0.94；关档/减动/零时长/无驱动 → instant；Promise 永不 reject（`aborted`/`superseded`/`disposed`/`instant`）。
+- 收起：Esc（保留选中、焦点还画布根、二次清选区）/背板/背板滚轮拖拽（吞手势）/选中变化关；数据与程序化视口变化不关；节点删除/切容器/undo 移除瞬时关；退场 160ms 从当前视觉淡出。
+- a11y：卡片 `role="dialog"` / `aria-modal` / `aria-labelledby` / `tabindex="-1"`；焦点陷阱与归还；其余键在卡片根截断；卡片不是节点。
+- 接缝：底层保持当前档、抬升节点豁免选中回全量、卡片恒 full；focus/dim 不落卡片；剔除不含卡片/不 pin/不计挂载数；导出/序列化/undo 不含卡片；宿主景深 CSS 配方（背板 dim/blur + 卡片阴影）进文档，库不压暗底图。
 
-流式追加不重排的两个布局原语（semver minor——新公共 API）。库不认「列」：不加 `column` 概念、不加 `appendToColumn`（G1 列坐标宿主钉死）；`autoLayout` 原样保留为整图/选区的初始摆位，两条路径共享同一份间隙与尺寸派生（接缝不可见）。
+**验收载体（票 17，非库面）**：`playground/observation.html` + 16 个宿主侧模块（假 manifest 流、列重码、内容组件、聚焦/镜头、面板、断言账本、快照/剔除/只读/抬升探针、读数、取证句柄 `window.flObservation`），走公共 props + controller 门面，零库码改动，挂 `hub.html` 索引；同场验收八项能力与三条流式不变量（既有坐标零变化、reroute 零清空、快照栈零增长），真浏览器复验 19/19 断言通过（浅深两主题实拍存档）。
 
-- **`ExternalNodeChange.below?: string`**：落位阶梯插入第 2 档——`x = 宿主 x ?? 锚左缘`、`y = 锚底 + AUTO_LAYOUT_GAP_Y`（80，从 `layout.ts` import 不新造常量）；尺寸吃 `nodeSize` 实际高（折叠态/widget 行自动同源），允许重叠、不做占用扫描（同锚挂两节点重叠=可见宿主 bug，不报错），缺锚退 `near`/默认档不抛错（resilient 重放不丢节点）；批内顺序解析（后项可 `below` 前项）。**不自动连边**：`below` 无端口语义，边恒由宿主 `edges.upsert` 递。
-- **变更单守卫**：白名单加 `below`（非空字符串）；新增 `near`×`below`、`y`×`below` 两条互斥（三要素报错：病因+二选一/坐标档出路+恢复动词）；既有单边 `x`/`y` 静默忽略行为零变（不收紧）。
-- **`stackNodes(source, graph, ids, options?)`**（kernel 纯函数，`flowloom/kernel` 导出；`StackNodesOptions = { top?, left? }`）：名单序即列序（绝不按图数组序）；首节点落 `(left ?? 首.x, top ?? 首.y)`，其后 `x` 全员同点、`y_i = y_{i-1} + nodeSize(前驱).height + AUTO_LAYOUT_GAP_Y`；走 `moveNodesTo`（涉及组框随动）、**不清 reroute**（不同于 autoLayout 的分层清点）；死 id 跳过、重复 id 去重保首见、全在目标位同引用 no-op、空名单/单枚无 options 同引用。
-- **`controller.stackNodes(ids, options?) → boolean`**：命令面透传（`LayoutCommands.stack` 走既有 `commit` 收口：no-op 同引用、零快照、返回 boolean）；不注册内建命令 id，因此无只读拦截——程序化面恒放行（只读姿态归后续实装票，宿主的手不受只读管）。
-- **边界**：列 x 与列宽宿主自管（G1——`below` 的 x 可覆写，库不量列宽、不做列间碰撞）；gap v1 不可覆写（覆写会让 autoLayout 与 below/stackNodes 两条路径的间距漂开）；列内插队=两步（`below` 落位后对整列 `stackNodes` 收干净）；删中间/头部留洞由 `stackNodes` 显式收列；`below`/`stackNodes` 只在根容器/当前容器视图（与 align/distribute 同口径）。
-- **文档**：`docs/usage.md` + `docs/usage.en.md` 新增「增量布局」节（样例+两条边界）+ 外部摄入阶梯改四级 + API 参考表补 `stackNodes`。
-- **测试面**：新测 22 面 865/865（kernel 18：below 精确落点/宿主 x 覆写/折叠与 widget 行尺寸/重叠/批内顺序/缺锚降档 6 面 + 守卫互斥与非空字符串 3 面 + stackNodes 九面；门面 4：stack 命令恰一张快照/`{top,left}`/no-op 零订阅 3 面 + 1000 节点 100 批 × 10 混合高度流式追加三条不变量 1 面）。dist 本票不重建（发版票统一）。
+**接缝总览**：八项能力两两正交——剔除与 LOD 只决定「挂不挂/挂多细」，不改图模型、命中、选区、undo、导出；动画 run 的节点/边被剔除钉住；focus/只读属性在三档低配都落根；抬升卡片在剔除/LOD/只读/focus 之上独立一层；`stackNodes` 在只读下按程序化写面放行。
+
+**文档与演示**：`docs/usage.md` + `docs/usage.en.md` 新增「观察窗能力一览」跨引表与「聚焦与调暗」「增量布局」「只读姿态」三节（原为既有节内粗体段），八项能力各有声明样例 + 边界；`README.md` / `README.zh-CN.md` 功能表补「富内容节点 / 观察窗与直播流 / 大规模性能」三行，本地演示清单补 `observation.html`（`content-nodes.html`/`cull.html`/`lod.html` 已在册）；`GLOSSARY.md` 术语随各票已立。
+
+**测试数与 dist**：`npm run check` 全绿——124 文件 / 1167 测试（1.32.1 基线 843，八项能力与验收载体共新增 324 面），code_limits 0 违规、0 豁免；`npm run play:build` 通过。`dist/` 四件套本版统一重建提交：`index.js` / `kernel.js` / `svelte.js` / `tokens.css`（`dist/kernel.js` 零 import、`dist/svelte.js` 只引 bare `svelte` 子路径、tokens 与 `src/svelte/tokens.css` 逐字节同）。
 
 ## 1.32.1 — 票 60：README 卖点页与 usage 手册拆分（对外文档重写）（2026-10-08）
 

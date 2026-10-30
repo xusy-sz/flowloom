@@ -1,7 +1,9 @@
-import { DEFAULT_EDGE_SHAPE, DEFAULT_KEY_BINDINGS, DEFAULT_VIEWPORT_LIMITS, FIT_VIEW_MARGIN, NODE_HEADER_HEIGHT, PORT_ROW_HEIGHT, SUBGRAPH_TYPE_ID, TITLE_DATA_KEY, WIDGET_BLOCK_TAIL, addEdge, addNode, alignNodes, applyExternalChangeSet, autoLayoutNodes, bezierPointAt, boxRect, centerViewportOn, clampNavPath, clipboardFromSelection, containerViewAt, convertSelectionToSubgraph, createCommandTable, createGraph, createSnapshotStore, createViewportMemory, diffExternalGraph, displayNodeTitle, distributeNodes, edgeArrowDirection, edgeIdOf, edgeShapeOf, edgeWaypoints, exportBounds, firstAllowedPortOn, fitSelectedGroupsToContents, fitView, globalNodeIds, graphBounds, graphToScreen, groupContainingAll, groupIdOf, hasEdgeBetween, hitTestEdgePath, hitTestNode, initialLinkMachineState, initialRerouteMachineState, initialSelectionMachineState, initialViewportMachineState, isNodeLocked, isReservedNode, keyComboFrom, linkControlPoints, moveNode, moveNodes, nextEdgeSeq, nextGroupSeq, nodeById, nodeCategoryColor, nodeCustomTitle, nodeSize, nodeWidgets, nodesBounding, parseClipboard, pasteClipboard, pastedAt, portAnchor, portPositions, portRefOf, portRowPairs, pruneSelection, pruneSubgraphCascades, reduceLinkEvent, reduceRerouteEvent, reduceSelectionEvent, reduceViewportEvent, removeNode, resolveConnectionRules, resolveContextHit, resolveNodeLocks, screenToGraph, selectedNodes, selectionAnchor, serializeClipboard, shapePolyline, stepCorners, subgraphById, subgraphConversionLocked, subgraphDefaultName, subgraphIdOf, toUiFormat, toggleGroup, toggleNodeCollapse, traverseSelection, updateNodeData, widgetRowHeight, withContainer, zoomAt } from "./kernel.js";
+import { ANIM_EASING, DEFAULT_EDGE_SHAPE, DEFAULT_KEY_BINDINGS, DEFAULT_VIEWPORT_LIMITS, FIT_VIEW_MARGIN, NODE_HEADER_HEIGHT, PORT_ROW_HEIGHT, SUBGRAPH_TYPE_ID, TITLE_DATA_KEY, WIDGET_BLOCK_TAIL, addEdge, addNode, alignNodes, applyExternalChangeSet, autoLayoutNodes, bezierPointAt, boxRect, centerViewportOn, clampNavPath, clipboardFromSelection, compileEntryTimeline, containerViewAt, convertSelectionToSubgraph, createCommandTable, createGraph, createSnapshotStore, createViewportMemory, diffExternalGraph, displayNodeTitle, distributeNodes, edgeArrowDirection, edgeIdOf, edgeShapeOf, edgeWaypoints, entryCameraViewport, entryOffsetVector, exportBounds, firstAllowedPortOn, fitSelectedGroupsToContents, fitView, globalNodeIds, graphBounds, graphToScreen, groupContainingAll, groupIdOf, hasEdgeBetween, hitTestEdgePath, hitTestNode, initialLinkMachineState, initialRerouteMachineState, initialSelectionMachineState, initialViewportMachineState, isNodeLocked, isReservedNode, keyComboFrom, linkControlPoints, moveNode, moveNodes, nextEdgeSeq, nextGroupSeq, nodeById, nodeCategoryColor, nodeChrome, nodeContentSize, nodeCustomTitle, nodeRect, nodeSize, nodeWidgets, nodesBounding, parseClipboard, partialEdgePoints, pasteClipboard, pastedAt, portAnchor, portPositions, portRefOf, portRowPairs, pruneSelection, pruneSubgraphCascades, rectsIntersect, reduceLinkEvent, reduceRerouteEvent, reduceSelectionEvent, reduceViewportEvent, removeNode, resolveAnimationConfig, resolveConnectionRules, resolveContextHit, resolveLodThresholds, resolveLodTier, resolveNodeLocks, screenToGraph, selectedNodes, selectionAnchor, serializeClipboard, shapePolyline, stackNodes, stepCorners, subgraphById, subgraphConversionLocked, subgraphDefaultName, subgraphIdOf, toUiFormat, toggleGroup, toggleNodeCollapse, traverseSelection, tweenViewport, updateNodeData, viewportFocus, visibleEdges, visibleGraphRect, visibleGroups, visibleNodes, widgetRowHeight, withContainer, zoomAt } from "./kernel.js";
 import { readable } from "svelte/store";
 import "svelte/internal/disclose-version";
 import * as $ from "svelte/internal/client";
+import { onDestroy, untrack } from "svelte";
+import { SvelteSet } from "svelte/reactivity";
 //#region src/svelte/ids.ts
 /** 图对象 id 分配器（门面私有）：节点/边/组/子图四类取号的单点——kernel 持取号纯函数
 * （边 fle-/组 flg-/子图 fls- 前缀与查重跳号住各自模块），节点 id 政策（fl-N 前缀+
@@ -98,6 +100,28 @@ var BUILTIN_COMMANDS = {
 	zoomIn: "fl:zoom-in",
 	zoomOut: "fl:zoom-out"
 };
+/** 只读姿态下按 id 拦死的内建编辑命令（票 14 §4，票 08 定稿）：undo/redo/paste/
+* delete/group-toggle/convert-subgraph/auto-layout+nudge×8。**按 id 拦**——即便
+* 宿主 setRunner/register 覆写了执行体也拦（返回 false=未执行）；其余命令（copy/
+* fit-view/cancel-gesture/遍历/激活/缩放）与一切宿主注册命令照跑（宿主可查
+* isReadOnly() 自定处置）。 */
+var READ_ONLY_BLOCKED_IDS = /* @__PURE__ */ new Set([
+	BUILTIN_COMMANDS.undo,
+	BUILTIN_COMMANDS.redo,
+	BUILTIN_COMMANDS.paste,
+	BUILTIN_COMMANDS.deleteSelection,
+	BUILTIN_COMMANDS.groupToggle,
+	BUILTIN_COMMANDS.convertSubgraph,
+	BUILTIN_COMMANDS.autoLayout,
+	BUILTIN_COMMANDS.nudgeUp,
+	BUILTIN_COMMANDS.nudgeDown,
+	BUILTIN_COMMANDS.nudgeLeft,
+	BUILTIN_COMMANDS.nudgeRight,
+	BUILTIN_COMMANDS.nudgeUpLarge,
+	BUILTIN_COMMANDS.nudgeDownLarge,
+	BUILTIN_COMMANDS.nudgeLeftLarge,
+	BUILTIN_COMMANDS.nudgeRightLarge
+]);
 /** 无头占位（fit-view 量容器/activate-selection 需屏幕坐标——CanvasView setRunner 覆写）。 */
 var noMeasure = () => {};
 /** 命令面基座十命令（票 14/23；无头可执行体=门面闭包，Delete/Escape=机内别名）。 */
@@ -238,7 +262,9 @@ function keyboardNavBuiltins(host) {
 }
 var CommandActions = class {
 	table;
+	host;
 	constructor(host) {
+		this.host = host;
 		this.table = createCommandTable([
 			...commandBuiltins(host),
 			...nudgeBuiltins(host),
@@ -260,8 +286,10 @@ var CommandActions = class {
 			run
 		});
 	}
-	/** 执行命令：命中即跑（返回 true）；未注册 id 返回 false（绑定先于注册的路）。 */
+	/** 执行命令：命中即跑（返回 true）；未注册 id 返回 false（绑定先于注册的路）。
+	* 只读姿态下内建编辑命令按 id 拦（返回 false，setRunner 覆写亦拦——票 14）。 */
 	executeCommand(id) {
+		if (this.host.isReadOnly?.() === true && READ_ONLY_BLOCKED_IDS.has(id)) return false;
 		const record = this.table.lookup(id);
 		if (record === void 0) return false;
 		record.run();
@@ -324,6 +352,9 @@ var DispatchLoop = class {
 	/** 边形状全局缺省（票 52 旁边带）：reroute 机命中跟形状连带消费（每边生效形状
 	* =from 侧词表>此缺省>'bezier'）；连线机不消费。setEdgeShape 单点写入零通知。 */
 	edgeShape;
+	/** 只读姿态（票 14 旁边声明）：真源在 controller（setReadOnly 单点写入本镜像）；
+	* 喂三机世界作 readOnly 参数——机保持纯函数。翻转收场见 settleReadOnly。 */
+	readOnly = false;
 	constructor(initialViewport, host) {
 		this.host = host;
 		this.viewport = initialViewport;
@@ -343,6 +374,43 @@ var DispatchLoop = class {
 	/** 静默落镜头（导航复原/适配路——通知归导航收口一次发）。 */
 	setViewportSilent(viewport) {
 		this.viewport = viewport;
+	}
+	/** 只读翻转收场（票 14 §3「立即生效并收场」）：不偷偷改图、也不偷偷吞掉已经
+	* 发生的改动——拖动/reroute 按「松手」语义收尾（已产生位移落恰一张快照，
+	* reroute 新插点保留）；连线手势直接中止（全程零写入）；框选取消（选区不变）；
+	* 右键菜单静默关闭。通知归 controller.setReadOnly 合并一次发（本方法零通知）。 */
+	settleReadOnly() {
+		const selection = this.selectionState;
+		if (selection.gesture.kind === "drag") {
+			this.selectionState = {
+				...selection,
+				gesture: { kind: "idle" }
+			};
+			this.host.commit();
+		} else if (selection.gesture.kind === "box") this.selectionState = {
+			...selection,
+			gesture: { kind: "idle" }
+		};
+		if (this.rerouteState.gesture.kind === "drag") this.settleReroute();
+		if (this.linkState.gesture.kind === "drag") this.linkState = {
+			...this.linkState,
+			gesture: { kind: "idle" }
+		};
+		this.contextMenu = void 0;
+	}
+	/** reroute 收场（松手语义单源=既有 pointer-up 分支：新插留点/抓点未动删点/
+	* 拖动过保留，均恰一次 commit 信号）。 */
+	settleReroute() {
+		const view = this.host.view();
+		const result = reduceRerouteEvent(this.rerouteState, this.machineWorld(view), {
+			type: "pointer-up",
+			x: 0,
+			y: 0,
+			modifiers: []
+		});
+		this.rerouteState = result.state;
+		if (result.graph !== view) this.host.writeView(result.graph);
+		if (result.commit) this.host.commit();
 	}
 	/** 归一化输入事件派发进内核交互机（票 01 起唯一入口；通知去抖单点）。
 	* contextmenu（契约 v2）与菜单开面期的 Escape 经 bypass 旁路——四机不认前者、
@@ -375,7 +443,7 @@ var DispatchLoop = class {
 		this.rerouteState = result.state;
 		if (result.graph !== view) this.host.writeView(result.graph);
 		if (result.commit) this.host.commit();
-		return active || this.rerouteState.gesture.kind === "drag";
+		return active || result.consumed === true || this.rerouteState.gesture.kind === "drag";
 	}
 	/** 喂机世界（连线机/reroute 机共用的容器视图投影——同形单点；类型标注
 	* LinkWorld——与 placement.linkWorldOf 同形由类型契约钉死防漂移；票 51 增校验单
@@ -389,7 +457,8 @@ var DispatchLoop = class {
 			subgraphs: view.subgraphs,
 			locks: this.locks,
 			rules: this.rules,
-			edgeShape: this.edgeShape
+			edgeShape: this.edgeShape,
+			readOnly: this.readOnly
 		};
 	}
 	/** 连线机派发（票 03）：镜头手势占用指针时不喂（panOccupied 单点守卫）。
@@ -419,7 +488,8 @@ var DispatchLoop = class {
 			viewport: this.viewport,
 			registry: this.host.registry,
 			subgraphs: view.subgraphs,
-			locks: this.locks
+			locks: this.locks,
+			readOnly: this.readOnly
 		};
 		const result = reduceSelectionEvent(this.selectionState, world, event);
 		this.selectionState = result.state;
@@ -567,6 +637,11 @@ var LayoutCommands = class {
 	* 方向语义同 autoLayout。 */
 	autoLayoutSelection(options) {
 		return this.commit(autoLayoutNodes(this.host.source(), this.host.view(), this.host.selected(), options));
+	}
+	/** 既有节点局部重码一列（票 16）：名单序即列序、只动名单内、不清 reroute；
+	* 命令式收口同 align/distribute（no-op 同引用、零快照返回 false）。 */
+	stack(ids, options) {
+		return this.commit(stackNodes(this.host.source(), this.host.view(), ids, options));
 	}
 	/** Ctrl+G 分岔（选中集 ⊆ 某组=解组；否则非空成组偷员）；空选区 false 零快照。 */
 	toggleGroup() {
@@ -897,7 +972,8 @@ function wireCommands(facade, keyboard) {
 		autoLayout: () => facade.autoLayout(),
 		selectAdjacent: (step) => keyboard.selectAdjacent(step),
 		nudgeSelection: (dx, dy) => keyboard.nudgeSelection(dx, dy),
-		zoomBy: (factor) => keyboard.zoomBy(factor)
+		zoomBy: (factor) => keyboard.zoomBy(factor),
+		isReadOnly: () => facade.isReadOnly()
 	});
 }
 /** 子图转换模块装配（取号惰性——拒绝路不烧号；锁单贯入票 36 转换拦）。 */
@@ -975,6 +1051,235 @@ function attachViewSizePublish(controller, el) {
 		controller.viewSize.set(void 0);
 	};
 }
+//#endregion
+//#region src/svelte/read-only-slot.ts
+var ReadOnlySlot = class {
+	loop;
+	notify;
+	readOnly = false;
+	constructor(loop, notify) {
+		this.loop = loop;
+		this.notify = notify;
+	}
+	get value() {
+		return this.readOnly;
+	}
+	set(next) {
+		const value = !!next;
+		if (value === this.readOnly) return;
+		this.readOnly = value;
+		const loop = this.loop();
+		loop.readOnly = value;
+		if (value) loop.settleReadOnly();
+		this.notify();
+	}
+};
+//#endregion
+//#region src/svelte/lift-slot.ts
+/** 开场 run 返回的 instant 收口（关档/无驱动/无 lift 视图面）。 */
+var INSTANT = {
+	completed: true,
+	instant: true
+};
+/** 无效 lift 的 noop 收口（零状态变化零通知）。 */
+var NOOP = {
+	completed: false,
+	reason: "noop"
+};
+var LiftSlot = class {
+	deps;
+	lifted;
+	run;
+	pending = false;
+	constructor(deps) {
+		this.deps = deps;
+	}
+	get liftedId() {
+		return this.lifted;
+	}
+	lift(nodeId) {
+		const node = this.deps.view().nodes.find((candidate) => candidate.id === nodeId);
+		if (node === void 0 || !liftable(this.deps.source(), node)) return Promise.resolve(NOOP);
+		if (this.lifted === nodeId) return this.repeat();
+		return this.open(nodeId, node);
+	}
+	/** 收起：立即清侧车（退场窗口归视图层），在途开场 run `aborted`；已关 no-op。 */
+	close() {
+		if (this.lifted === void 0) return;
+		this.lifted = void 0;
+		this.abort("aborted");
+		this.deps.notify();
+	}
+	/** 失效清场（节点删除/切容器/undo 移除）：节点不存在或不再可抬升 → 清侧车 +
+	* 在途 run `aborted`；通知归触发本次变更的 controller 通知（不另发）。 */
+	reconcile() {
+		if (this.lifted === void 0) return;
+		const node = this.deps.view().nodes.find((candidate) => candidate.id === this.lifted);
+		if (node !== void 0 && liftable(this.deps.source(), node)) return;
+		this.lifted = void 0;
+		this.abort("aborted");
+	}
+	/** 重激活同一节点 no-op：在途开场 run 的 finished，已终态 instant。 */
+	repeat() {
+		return this.pending && this.run !== void 0 ? this.run.finished : Promise.resolve(INSTANT);
+	}
+	/** 开卡/切节点：切节点顶替旧开场 run（superseded）且不起新 run（瞬时换内容）。 */
+	open(nodeId, node) {
+		const previous = this.pending ? this.run : void 0;
+		const switching = this.lifted !== void 0;
+		this.lifted = nodeId;
+		previous?.abort("superseded");
+		const started = switching ? void 0 : this.start(node);
+		this.deps.notify();
+		return started?.finished ?? Promise.resolve(INSTANT);
+	}
+	start(node) {
+		const run = this.deps.driver()?.openLift?.(node);
+		if (run === void 0) return void 0;
+		this.run = run;
+		this.pending = true;
+		run.finished.then(() => {
+			if (this.run !== run) return;
+			this.run = void 0;
+			this.pending = false;
+		});
+		return run;
+	}
+	abort(reason) {
+		const run = this.run;
+		this.run = void 0;
+		this.pending = false;
+		run?.abort(reason);
+	}
+};
+/** 可抬升判据：非保留型 + content 档（与渲染/分派同一词表源）。 */
+function liftable(source, node) {
+	return !isReservedNode(node) && nodeChrome(source, node) === "content";
+}
+//#endregion
+//#region src/svelte/animation-gate.ts
+/** 入场目标差集（纯函数）：before/after=吸收后根态；矩形按派生尺寸并集。 */
+function entryTargets(before, after, source) {
+	const reserved = /* @__PURE__ */ new Set();
+	for (const node of [...before.nodes, ...after.nodes]) if (isReservedNode(node)) reserved.add(node.id);
+	const beforeNodes = new Set(before.nodes.map((node) => node.id));
+	const afterNodes = new Set(after.nodes.map((node) => node.id));
+	const beforeEdges = new Set(before.edges.map((edge) => edge.id));
+	const afterEdges = new Set(after.edges.map((edge) => edge.id));
+	const added = after.nodes.filter((node) => !beforeNodes.has(node.id) && !isReservedNode(node));
+	const removed = before.nodes.filter((node) => !afterNodes.has(node.id) && !isReservedNode(node));
+	const edges = after.edges.filter((edge) => !beforeEdges.has(edge.id) && !machineEdge(edge, reserved));
+	const removedEdges = before.edges.filter((edge) => !afterEdges.has(edge.id) && !machineEdge(edge, reserved));
+	const rect = added.length === 0 ? void 0 : boundsOf(source, added);
+	return {
+		nodes: added.map((node) => node.id),
+		edges: edges.map((edge) => edge.id),
+		removedNodes: removed.map((node) => node.id),
+		removedEdges: removedEdges.map((edge) => edge.id),
+		rect
+	};
+}
+/** 机器边：任一端点是保留型节点（占位/代理）——不得入场。 */
+function machineEdge(edge, ids) {
+	return ids.has(edge.from.nodeId) || ids.has(edge.to.nodeId);
+}
+function boundsOf(source, nodes) {
+	const rect = nodesBounding(source, nodes);
+	return {
+		minX: rect.x,
+		minY: rect.y,
+		maxX: rect.x + rect.width,
+		maxY: rect.y + rect.height
+	};
+}
+function isEmptyTargets(targets) {
+	return targets.nodes.length === 0 && targets.edges.length === 0 && targets.removedNodes.length === 0 && targets.removedEdges.length === 0;
+}
+/** 单条 Promise 收口：signal 取消 → 就地 abort 本 run（不碰其他频道），resolve
+*  aborted；run 结束后摘监听（不留悬空 listener）。 */
+function settleWithSignal(run, signal) {
+	if (signal === void 0) return run.finished;
+	const onAbort = () => run.abort("aborted");
+	if (signal.aborted) {
+		onAbort();
+		return run.finished;
+	}
+	signal.addEventListener("abort", onAbort, { once: true });
+	return run.finished.finally(() => signal.removeEventListener("abort", onAbort));
+}
+/** 入场入口（05 §2）：空目标/已取消/无驱动层直接 instant；否则武装 run 并等它。 */
+function startEntry(driver, targets, options) {
+	if (isEmptyTargets(targets)) return Promise.resolve({
+		completed: true,
+		instant: true
+	});
+	if (options.signal?.aborted === true) return Promise.resolve({
+		completed: false,
+		reason: "aborted"
+	});
+	if (driver === void 0) return Promise.resolve({
+		completed: true,
+		instant: true
+	});
+	return settleWithSignal(driver.entry(targets, options.animate === true ? {} : options.animate), options.signal);
+}
+/** 飞行入口（05 §2）：无驱动层 instant；signal 同款收口。 */
+function startFly(driver, plan, signal) {
+	if (signal?.aborted === true) return Promise.resolve({
+		completed: false,
+		reason: "aborted"
+	});
+	if (driver === void 0) return Promise.resolve({
+		completed: true,
+		instant: true
+	});
+	return settleWithSignal(driver.fly(plan), signal);
+}
+/** 触发面方法族（门面 extends；external 门/根态/尺寸源/驱动缝由子类提供）。 */
+var AnimationFacade = class {
+	/** 视口缩放上下限的只读公共面（票 12，05 §2：镜头目标夹取用）。 */
+	get viewportLimits() {
+		return this.limits;
+	}
+	applyExternal(changes, options) {
+		if (options === void 0) {
+			this.external.apply(changes);
+			return;
+		}
+		const before = this.root;
+		this.external.apply(changes);
+		const targets = entryTargets(before, this.root, this.sizeSource());
+		return startEntry(this.animationDriver, targets, options);
+	}
+	applyExternalGraph(graph, options) {
+		if (options === void 0) {
+			this.external.applyGraph(graph);
+			return;
+		}
+		const before = this.root;
+		this.external.applyGraph(graph);
+		const targets = entryTargets(before, this.root, this.sizeSource());
+		return startEntry(this.animationDriver, targets, options);
+	}
+	applyGraph(graph, options) {
+		return options === void 0 ? this.applyExternalGraph(graph) : this.applyExternalGraph(graph, options);
+	}
+	animate(plan, opts) {
+		return startFly(this.animationDriver, plan, opts?.signal);
+	}
+	/** 抬升查看（票 22，21 §7）：状态+开场 run 全归侧车；语义见 lift-slot.ts。 */
+	lift(nodeId) {
+		return this.liftSlot.lift(nodeId);
+	}
+	/** 收起细节卡（立即清状态；退场淡出归视图层，不 await）。 */
+	closeLift() {
+		this.liftSlot.close();
+	}
+	/** 当前抬升节点（关闭开始时立即 undefined；退场窗口内 DOM 仍在）。 */
+	getLiftedId() {
+		return this.liftSlot.liftedId;
+	}
+};
 //#endregion
 //#region src/svelte/edge-jump.ts
 /** 共享锚点邻域（世界 px——票内小裁：3× 端口点半径 4；同锚扇出退化交叉排除面）。 */
@@ -1338,7 +1643,7 @@ function bezierSplitAt(curve, ts) {
 	return pieces;
 }
 //#endregion
-//#region src/svelte/link-render.ts
+//#region src/svelte/link-path.ts
 /** 分段路径串（形状分派，票 52）：bezier=既有水平切线贝塞尔（逐段 C）；折线族=
 * waypoints 逐段展开顶点（step/smoothstep 段插 stepCorners 中点拐点）后单条命令流。
 * radius>0 且 smoothstep 时内顶点 quadratic 切角圆角（世界域半径——屏幕恒定由调用
@@ -1407,9 +1712,6 @@ function toward(from, to, length) {
 * ≈3.7:1）、高=长×0.55（真浏览器长短边/缩放档对比定形——载体页记档）。 */
 var ARROW_LENGTH = 11;
 var ARROW_HEIGHT_RATIO = .55;
-/** smoothstep 圆角半径（屏幕 px——票 52 票内小裁：箭头 11px 同族的 6px，观感
-* 比例经载体页实拍定档）。 */
-var SMOOTHSTEP_RADIUS_PX = 6;
 /** to 端实心三角箭头 d 串（票 35；票 52 朝向泛化）：尖在 to 锚、底边朝回。朝向=
 * 末段进锚切向向量（kernel edgeArrowDirection 形状感知——bezier 与既有水平特例
 * 恒同值含退化回落朝右；straight 任意角；step/smoothstep 末腿水平）。scale=镜头
@@ -1438,17 +1740,21 @@ function arrowPathD(waypoints, scale = 1, shape = "bezier") {
 	const [p, q] = c1.y < c2.y || c1.y === c2.y && c1.x <= c2.x ? [c1, c2] : [c2, c1];
 	return `M ${to.x} ${to.y} L ${p.x} ${p.y} L ${q.x} ${q.y} Z`;
 }
+//#endregion
+//#region src/svelte/link-render.ts
 function linkRenderModel(source, graph, gesture, extras = {}) {
+	const nodeIndex = new Map(graph.nodes.map((node) => [node.id, node]));
 	const world = {
 		...source,
-		nodes: graph.nodes
+		nodes: graph.nodes,
+		nodeIndex
 	};
 	const scale = extras.scale ?? 1;
 	const shapes = {
 		...world,
 		edgeShape: extras.edgeShape
 	};
-	const radius = SMOOTHSTEP_RADIUS_PX / (scale > 0 ? scale : 1);
+	const radius = 6 / (scale > 0 ? scale : 1);
 	const movedEdgeId = gesture.kind === "drag" ? gesture.movedEdgeId : void 0;
 	const reroute = extras.reroute ?? { kind: "idle" };
 	const { edges, reroutes } = edgeViews(world, graph, {
@@ -1461,31 +1767,27 @@ function linkRenderModel(source, graph, gesture, extras = {}) {
 			corner: radius,
 			jump: extras.edgeJump === true ? 7 / (scale > 0 ? scale : 1) : 0
 		},
-		edgeJump: extras.edgeJump === true
+		edgeJump: extras.edgeJump === true,
+		cull: extras.cull,
+		low: extras.lod === "low"
 	});
 	return {
 		edges,
 		reroutes,
 		preview: previewView(world, gesture, previewShape(shapes, gesture), radius),
-		ports: portDotViews(world, graph)
+		ports: portDotViews(world, graph, extras)
 	};
 }
 /** 既有边分段曲线+箭头+中继点 dots（形状分派：每边生效形状=from 侧词表>全局缺省；
-* 跨线桥=可见边集一趟两两裁定——有跳段的边走 edge-jump 发射器重建 d）。 */
+* 跨线桥=可见边集一趟两两裁定——有跳段的边走 edge-jump 发射器重建 d；剔除开启时
+* 粗筛**先于** waypoints/锚点/路径串，桥随之只吃可见集）。 */
 function edgeViews(world, graph, filters) {
 	const edges = [];
 	const dots = [];
-	const outputTypeIds = outputTypeIdIndex(world);
-	const visible = [];
-	for (const edge of graph.edges) {
-		if (edge.id === filters.movedEdgeId) continue;
-		visible.push({
-			edge,
-			waypoints: edgeWaypoints(world, edge),
-			shape: edgeShapeOf(filters.shapes, edge)
-		});
-	}
-	const cuts = filters.edgeJump ? detectEdgeJumps(visible.map(({ edge, waypoints, shape }) => ({
+	const candidates = candidateEdges(world, graph, filters);
+	const outputTypeIds = outputTypeIdIndex(world, candidates);
+	const visible = edgeWaypointsOf(world, candidates, filters.shapes);
+	const cuts = filters.edgeJump && !filters.low ? detectEdgeJumps(visible.map(({ edge, waypoints, shape }) => ({
 		id: edge.id,
 		waypoints,
 		shape
@@ -1495,23 +1797,48 @@ function edgeViews(world, graph, filters) {
 		edges.push({
 			id: edge.id,
 			d: edgeCuts === void 0 ? edgePathD(waypoints, shape, filters.radii.corner) : jumpEdgePathD(waypoints, shape, filters.radii, edgeCuts),
-			arrow: arrowPathD(waypoints, filters.scale, shape),
+			arrow: filters.low ? void 0 : arrowPathD(waypoints, filters.scale, shape),
 			highlighted: filters.selected.has(edge.from.nodeId) || filters.selected.has(edge.to.nodeId),
 			typeId: outputTypeIds.get(`${edge.from.nodeId}:${edge.from.portId}`)
 		});
-		dots.push(...rerouteDotViews(edge, filters.grabKey));
+		if (!filters.low) dots.push(...rerouteDotViews(edge, filters.grabKey));
 	}
 	return {
 		edges,
 		reroutes: dots
 	};
 }
+/** 候选边：剔除粗筛先行（bbox 相交，**先于**锚点/路径串），再摘改连在途的隐藏边
+* （曲线与中继点一并隐藏）。 */
+function candidateEdges(world, graph, filters) {
+	return (filters.cull === void 0 ? graph.edges : visibleEdges(world, graph.edges, filters.cull.rect, filters.cull)).filter((edge) => edge.id !== filters.movedEdgeId);
+}
+/** 候选边 → waypoints/生效形状（唯一的几何展开点——剔除后只对候选边调用）。 */
+function edgeWaypointsOf(world, edges, shapes) {
+	return edges.map((edge) => ({
+		edge,
+		waypoints: edgeWaypoints(world, edge),
+		shape: edgeShapeOf(shapes, edge)
+	}));
+}
 /** 输出端口→词表 typeId 索引（键=`nodeId:portId`）——portPositions 单一几何源
-* 顺带投影，逐节点一建避免边循环内重复展开。 */
-function outputTypeIdIndex(world) {
+* 顺带投影；只展开候选边实际引用到的源节点（剔除开启时随可见集收缩）。 */
+function outputTypeIdIndex(world, edges) {
 	const index = /* @__PURE__ */ new Map();
-	for (const node of world.nodes) for (const port of portPositions(world, node)) if (port.side === "output" && port.typeId !== void 0) index.set(`${node.id}:${port.portId}`, port.typeId);
+	const seen = /* @__PURE__ */ new Set();
+	for (const edge of edges) {
+		const nodeId = edge.from.nodeId;
+		if (seen.has(nodeId)) continue;
+		seen.add(nodeId);
+		const node = nodeOf(world, nodeId);
+		if (node === void 0) continue;
+		for (const port of portPositions(world, node)) if (port.side === "output" && port.typeId !== void 0) index.set(`${node.id}:${port.portId}`, port.typeId);
+	}
 	return index;
+}
+/** 节点查找（票 15 裁定 B）：索引优先、未收录回退线性 find。 */
+function nodeOf(world, id) {
+	return world.nodeIndex?.get(id) ?? world.nodes.find((node) => node.id === id);
 }
 function rerouteDotViews(edge, grabKey) {
 	return (edge.reroutes ?? []).map((point, i) => {
@@ -1539,17 +1866,48 @@ function previewView(world, gesture, shape, radius) {
 		valid: gesture.valid
 	};
 }
-/** 端口点（注册表驱动，逐节点展开——typeId 词表可选透传随行）。 */
-function portDotViews(world, graph) {
+/** 端口点（注册表驱动，逐节点展开——typeId 词表可选透传随行；nodeId/nodeTypeId
+* 为宿主样式钩随行）。剔除开启时只展开与剔除矩形相交的节点（被剔除节点的端口点
+* 不可能在视口内——09 §3）。低配档（票 20，19 §5）只给逐节点回全量的节点：
+* 低配块无端口点，回全量节点保留「先点选、再拉线」路径。 */
+function portDotViews(world, graph, extras) {
 	const ports = [];
-	for (const node of graph.nodes) for (const port of portPositions(world, node)) ports.push({
-		key: `${node.id}:${port.side}:${port.portId}`,
-		x: port.x,
-		y: port.y,
-		side: port.side,
-		typeId: port.typeId
-	});
+	if (extras.lod === "low" && (extras.lodFullNodeIds?.size ?? 0) === 0) return ports;
+	for (const node of graph.nodes) {
+		if (!portNodeVisible(world, node, extras)) continue;
+		for (const port of portPositions(world, node)) ports.push({
+			key: `${node.id}:${port.side}:${port.portId}`,
+			nodeId: node.id,
+			nodeTypeId: node.typeId,
+			x: port.x,
+			y: port.y,
+			side: port.side,
+			typeId: port.typeId
+		});
+	}
 	return ports;
+}
+/** 端口点候选节点：剔除矩形相交，且低配档只给逐节点回全量集（19 §5）。 */
+function portNodeVisible(world, node, extras) {
+	if (extras.cull !== void 0 && !nodeInRect(world, node, extras.cull)) return false;
+	return extras.lod !== "low" || extras.lodFullNodeIds?.has(node.id) === true;
+}
+/** 节点是否与剔除矩形相交（nodeRects 命中免第二次 nodeSize；闭区间同口径）。 */
+function nodeInRect(world, node, cull) {
+	const known = cull.nodeRects?.get(node.id);
+	if (known !== void 0) return rectsIntersect({
+		minX: known.x,
+		minY: known.y,
+		maxX: known.x + known.width,
+		maxY: known.y + known.height
+	}, cull.rect);
+	const rect = nodeRect(world, node);
+	return rectsIntersect({
+		minX: rect.x,
+		minY: rect.y,
+		maxX: rect.x + rect.width,
+		maxY: rect.y + rect.height
+	}, cull.rect);
 }
 /** 命中面 PortRef 换算（预览固定端锚定用）。 */
 function portRefOf$1(hit) {
@@ -1700,7 +2058,7 @@ function esc(text) {
 	return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 /** 坐标/尺寸数字字面量化（两位小数内——可读产物，可 grep 可 diff）。 */
-function fmt(n) {
+function fmt$1(n) {
 	return String(Math.round(n * 100) / 100);
 }
 /** 类别色染色带（票 22 tint 档的导出预混）：#hex → rgba 字面量（color-mix 的字面
@@ -1776,10 +2134,10 @@ function nodeSvg(ctx, index) {
 	const fill = ctx.subgraph ? tokens.subgraphBg : tokens.nodeBg;
 	const dash = ctx.subgraph ? " stroke-dasharray=\"5 3\"" : "";
 	const lines = [`<g${status.fog !== void 0 ? ` opacity="${status.fog}"` : ""}>`];
-	lines.push(`<rect x="${fmt(node.x)}" y="${fmt(node.y)}" width="${fmt(size.width)}" height="${fmt(size.height)}" rx="6" fill="${fill}" stroke="${status.border ?? tokens.nodeBorder}" stroke-width="1"${dash} filter="url(#fl-export-shadow)"/>`);
+	lines.push(`<rect x="${fmt$1(node.x)}" y="${fmt$1(node.y)}" width="${fmt$1(size.width)}" height="${fmt$1(size.height)}" rx="6" fill="${fill}" stroke="${status.border ?? tokens.nodeBorder}" stroke-width="1"${dash} filter="url(#fl-export-shadow)"/>`);
 	lines.push(`<g clip-path="url(#fl-export-clip-${index})">`);
 	lines.push(headerSvg(ctx));
-	if (node.collapsed !== true) {
+	if (nodeChrome(ctx.input.source, node) === "default" && node.collapsed !== true) {
 		lines.push(portRowsSvg(ctx));
 		lines.push(widgetRowsSvg(ctx));
 	}
@@ -1792,10 +2150,10 @@ function headerSvg(ctx) {
 	const { node, size, tokens } = ctx;
 	const lines = [];
 	const band = tintFill(nodeCategoryColor(ctx.input.source, node), tokens.catMix);
-	if (band !== void 0) lines.push(`<rect x="${fmt(node.x)}" y="${fmt(node.y)}" width="${fmt(size.width)}" height="${NODE_HEADER_HEIGHT}" fill="${band}"/>`);
+	if (band !== void 0) lines.push(`<rect x="${fmt$1(node.x)}" y="${fmt$1(node.y)}" width="${fmt$1(size.width)}" height="${NODE_HEADER_HEIGHT}" fill="${band}"/>`);
 	const cy = node.y + NODE_HEADER_HEIGHT / 2;
 	const fg = ctx.subgraph ? tokens.subgraphFg : tokens.nodeHeaderFg;
-	const rich = nodeWidgets(ctx.input.source, node).length > 0;
+	const rich = nodeChrome(ctx.input.source, node) === "default" && nodeWidgets(ctx.input.source, node).length > 0;
 	if (rich) {
 		const left = node.x + TITLE_X;
 		const points = node.collapsed === true ? `${left + 6},${cy - 3} ${left},${cy + 1} ${left + 6},${cy + 5}` : `${left},${cy - 2} ${left + 5},${cy + 2} ${left + 10},${cy - 2}`;
@@ -1828,7 +2186,7 @@ function headerMarksSvg(ctx, cy, fg) {
 	if (status.badge !== void 0) {
 		const cx = node.x + size.width - 12.5 - (ctx.locked ? 16 : 0);
 		const paint = status.hollow === true ? ` fill="none" stroke="${status.badge}" stroke-width="1.5"` : ` fill="${status.badge}"`;
-		lines.push(`<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="4.5"${paint}/>`);
+		lines.push(`<circle cx="${fmt$1(cx)}" cy="${fmt$1(cy)}" r="4.5"${paint}/>`);
 	}
 	return lines.join("\n");
 }
@@ -1899,18 +2257,18 @@ function widgetRowsSvg(ctx) {
 }
 function textSvg(spec) {
 	const attrs = `${spec.anchor !== void 0 ? ` text-anchor="${spec.anchor}"` : ""} font-family="${spec.mono === true ? FONT.mono : FONT.family}" font-size="${spec.size}"${spec.bold === true ? " font-weight=\"600\"" : ""} fill="${spec.fill}"`;
-	return `<text x="${fmt(spec.x)}" y="${fmt(spec.y)}" dominant-baseline="central"${attrs}>${spec.text}</text>`;
+	return `<text x="${fmt$1(spec.x)}" y="${fmt$1(spec.y)}" dominant-baseline="central"${attrs}>${spec.text}</text>`;
 }
 /** 底缘进度条（票 33 结构位的导出侧：4px 高、fill=选区色、宽=vars.progress 百分数）。 */
 function progressSvg(ctx) {
 	const { node, size, tokens } = ctx;
 	const width = size.width * progressRatio(ctx.state);
-	return `<rect x="${fmt(node.x)}" y="${fmt(node.y + size.height - 4)}" width="${fmt(width)}" height="4" fill="${tokens.selection}"/>`;
+	return `<rect x="${fmt$1(node.x)}" y="${fmt$1(node.y + size.height - 4)}" width="${fmt$1(width)}" height="4" fill="${tokens.selection}"/>`;
 }
 /** 节点矩形裁剪域（文本溢出的免测量截断——行级省略号的节点矩形级近似，票内小裁）。 */
 function clipDef(input, node, index) {
 	const size = nodeSize(input.source, node);
-	return `<clipPath id="fl-export-clip-${index}"><rect x="${fmt(node.x)}" y="${fmt(node.y)}" width="${fmt(size.width)}" height="${fmt(size.height)}" rx="6"/></clipPath>`;
+	return `<clipPath id="fl-export-clip-${index}"><rect x="${fmt$1(node.x)}" y="${fmt$1(node.y)}" width="${fmt$1(size.width)}" height="${fmt$1(size.height)}" rx="6"/></clipPath>`;
 }
 //#endregion
 //#region src/svelte/export-image.ts
@@ -1926,14 +2284,14 @@ function buildExportSvg(input) {
 		edgeShape: input.edgeShape
 	});
 	const out = [
-		`<svg xmlns="http://www.w3.org/2000/svg" width="${fmt(width)}" height="${fmt(height)}" viewBox="0 0 ${fmt(width)} ${fmt(height)}">`,
+		`<svg xmlns="http://www.w3.org/2000/svg" width="${fmt$1(width)}" height="${fmt$1(height)}" viewBox="0 0 ${fmt$1(width)} ${fmt$1(height)}">`,
 		"<defs>",
 		`<filter id="fl-export-shadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="${tokens.shadowColor}" flood-opacity="${tokens.shadowOpacity}"/></filter>`,
 		...input.graph.nodes.map((node, i) => clipDef(input, node, i)),
 		"</defs>"
 	];
-	if (input.background !== "transparent") out.push(`<rect x="0" y="0" width="${fmt(width)}" height="${fmt(height)}" fill="${input.background ?? tokens.canvasBg}"/>`);
-	out.push(`<g transform="translate(${fmt(-bounds.minX)} ${fmt(-bounds.minY)})">`);
+	if (input.background !== "transparent") out.push(`<rect x="0" y="0" width="${fmt$1(width)}" height="${fmt$1(height)}" fill="${input.background ?? tokens.canvasBg}"/>`);
+	out.push(`<g transform="translate(${fmt$1(-bounds.minX)} ${fmt$1(-bounds.minY)})">`);
 	out.push(...groupSvgs(input.graph, tokens));
 	out.push(...edgeSvgs(links.edges, tokens));
 	out.push(...dotSvgs(links, tokens));
@@ -1946,20 +2304,20 @@ function buildExportSvg(input) {
 	};
 }
 function groupSvgs(graph, tokens) {
-	return graph.groups.map((group) => `<rect x="${fmt(group.x)}" y="${fmt(group.y)}" width="${fmt(group.width)}" height="${fmt(group.height)}" rx="8" fill="${tokens.groupBg}" stroke="${tokens.groupBorder}" stroke-width="1"/>`);
+	return graph.groups.map((group) => `<rect x="${fmt$1(group.x)}" y="${fmt$1(group.y)}" width="${fmt$1(group.width)}" height="${fmt$1(group.height)}" rx="8" fill="${tokens.groupBg}" stroke="${tokens.groupBorder}" stroke-width="1"/>`);
 }
 function edgeSvgs(edges, tokens) {
 	const out = [];
 	for (const edge of edges) {
 		out.push(`<path d="${edge.d}" fill="none" stroke="${tokens.link}" stroke-width="3"/>`);
-		out.push(`<path d="${edge.arrow}" fill="${tokens.link}"/>`);
+		if (edge.arrow !== void 0) out.push(`<path d="${edge.arrow}" fill="${tokens.link}"/>`);
 	}
 	return out;
 }
 /** 端口点+中继点 dots（交互面 CanvasLinks 层序镜像：端口在中继点之下）。 */
 function dotSvgs(links, tokens) {
-	const out = links.ports.map((dot) => `<circle cx="${fmt(dot.x)}" cy="${fmt(dot.y)}" r="4" fill="${tokens.port}" stroke="${tokens.canvasBg}" stroke-width="1"/>`);
-	out.push(...links.reroutes.map((dot) => `<circle cx="${fmt(dot.x)}" cy="${fmt(dot.y)}" r="4" fill="${tokens.rerouteBg}" stroke="${tokens.reroute}" stroke-width="2"/>`));
+	const out = links.ports.map((dot) => `<circle cx="${fmt$1(dot.x)}" cy="${fmt$1(dot.y)}" r="4" fill="${tokens.port}" stroke="${tokens.canvasBg}" stroke-width="1"/>`);
+	out.push(...links.reroutes.map((dot) => `<circle cx="${fmt$1(dot.x)}" cy="${fmt$1(dot.y)}" r="4" fill="${tokens.rerouteBg}" stroke="${tokens.reroute}" stroke-width="2"/>`));
 	return out;
 }
 //#endregion
@@ -1976,6 +2334,15 @@ function createExportEnvSlot() {
 			states = next;
 		},
 		getStates: () => states
+	};
+}
+function exportHostOf(source) {
+	return {
+		registry: source.registry,
+		view: () => source.graph,
+		locks: () => source.loop.locks,
+		edgeShape: () => source.loop.edgeShape,
+		env: source.exportEnv
 	};
 }
 var ExportActions = class {
@@ -2155,8 +2522,26 @@ function breadcrumbOf(root, path) {
 	}))];
 }
 //#endregion
+//#region src/svelte/viewport-actions.ts
+/** 全图适配（空图/零尺寸 no-op false）。margin 缺省=06 定稿 FIT_VIEW_MARGIN。 */
+function fitViewOf(controller, width, height, margin = FIT_VIEW_MARGIN) {
+	const next = fitView({
+		registry: controller.registry,
+		subgraphs: controller.getState().subgraphs
+	}, controller.getState().nodes, {
+		width,
+		height
+	}, {
+		margin,
+		limits: controller.viewportLimits
+	});
+	if (next === void 0) return false;
+	controller.setViewport(next);
+	return true;
+}
+//#endregion
 //#region src/svelte/controller.ts
-var CanvasControllerImpl = class {
+var CanvasControllerImpl = class extends AnimationFacade {
 	registry;
 	/** 根态（快照/序列化/记录集持有面）。装配面公开（ControllerInternals 内部缝——类不出模块）。 */
 	root;
@@ -2177,6 +2562,15 @@ var CanvasControllerImpl = class {
 	/** 票 14 起命令注册制面（命令表+绑定表+内建命令执行体——command-actions.ts）。 */
 	commands;
 	viewSize = createViewSizeSlot();
+	/** 只读姿态旁挂槽（票 14）：真源住本槽，派发环与命令面只读镜像。 */
+	readOnlySlot = new ReadOnlySlot(() => this.loop, () => this.notify());
+	/** 抬升侧车（票 22）：liftedId+开场 run——旁挂纪律见 lift-slot.ts（零快照零序列化）。 */
+	liftSlot = new LiftSlot({
+		view: () => this.graph,
+		source: () => this.sizeSource(),
+		driver: () => this.animationDriver,
+		notify: () => this.notify()
+	});
 	/** 三机派发环（视口机+连线机+选区机状态与 dispatchInput 织入——dispatch-loop.ts）。 */
 	loop;
 	/** 票 05 粘贴状态对（票 21 起 Pasteboard 承载——clipboard.ts）。 */
@@ -2185,8 +2579,11 @@ var CanvasControllerImpl = class {
 	exportEnv = createExportEnvSlot();
 	exports;
 	onLinkEmptyDrop;
+	/** 动画驱动缝（票 12；渲染层挂/卸赋值/清空——语义见 controller-types）。 */
+	animationDriver;
 	onNodeDoubleClick;
 	constructor(options) {
+		super();
 		this.registry = options.registry;
 		const initial = options.initialGraph;
 		this.root = initial === void 0 ? createGraph() : {
@@ -2210,16 +2607,7 @@ var CanvasControllerImpl = class {
 		this.graph = containerViewAt(this.root, []);
 		this.snapshots = createSnapshotStore(this.root, options.undoLimit ?? 100);
 		this.commands = wireCommands(this, wired.keyboard);
-		this.exports = new ExportActions(this.exportHost());
-	}
-	exportHost() {
-		return {
-			registry: this.registry,
-			view: () => this.graph,
-			locks: () => this.loop.locks,
-			edgeShape: () => this.loop.edgeShape,
-			env: this.exportEnv
-		};
+		this.exports = new ExportActions(exportHostOf(this));
 	}
 	getState() {
 		return this.graph;
@@ -2252,14 +2640,6 @@ var CanvasControllerImpl = class {
 		this.listeners.add(listener);
 		return () => this.listeners.delete(listener);
 	}
-	applyExternal(changes) {
-		this.external.apply(changes);
-	}
-	applyExternalGraph(graph) {
-		this.external.applyGraph(graph);
-	}
-	/** 别名（票 58）：applyGraph ≡ applyExternalGraph——语义见 controller-types 同名 JSDoc。 */
-	applyGraph = (graph) => this.applyExternalGraph(graph);
 	addNode(node) {
 		this.mutate(addNode(this.graph, node));
 	}
@@ -2284,23 +2664,17 @@ var CanvasControllerImpl = class {
 		this.mutate(next);
 	}
 	toggleNodeCollapsed(nodeId) {
+		const node = this.graph.nodes.find((n) => n.id === nodeId);
+		if (node !== void 0 && nodeChrome(this.sizeSource(), node) === "content") return false;
 		const next = toggleNodeCollapse(this.graph, nodeId);
 		if (next === this.graph) return false;
 		this.mutate(next);
 		return true;
 	}
-	copySelection() {
-		return this.pasteboard.copy();
-	}
-	paste(text) {
-		return this.pasteboard.paste(text);
-	}
-	toggleGroupSelection() {
-		return this.layout.toggleGroup();
-	}
-	fitGroupsToContents() {
-		return this.layout.fitGroups();
-	}
+	copySelection = () => this.pasteboard.copy();
+	paste = (text) => this.pasteboard.paste(text);
+	toggleGroupSelection = () => this.layout.toggleGroup();
+	fitGroupsToContents = () => this.layout.fitGroups();
 	alignSelection(axis) {
 		return this.layout.align(axis);
 	}
@@ -2312,6 +2686,9 @@ var CanvasControllerImpl = class {
 	}
 	autoLayoutSelection(options) {
 		return this.layout.autoLayoutSelection(options);
+	}
+	stackNodes(ids, options) {
+		return this.layout.stack(ids, options);
 	}
 	convertSelectionToSubgraph() {
 		const plan = this.subgraph.plan();
@@ -2354,21 +2731,17 @@ var CanvasControllerImpl = class {
 		this.loop.setViewportSilent(viewport);
 		this.notify();
 	}
-	fitView(width, height, margin = FIT_VIEW_MARGIN) {
-		const next = fitView(this.sizeSource(), this.graph.nodes, {
-			width,
-			height
-		}, {
-			margin,
-			limits: this.limits
-		});
-		if (next === void 0) return false;
-		this.setViewport(next);
-		return true;
+	fitView(width, height, margin) {
+		return fitViewOf(this, width, height, margin);
 	}
 	dispatchInput(event) {
 		this.loop.dispatch(event);
 	}
+	/** 只读姿态（票 14）：旁挂开关/查询——语义见 controller-types 同名 JSDoc。 */
+	setReadOnly(readOnly) {
+		this.readOnlySlot.set(readOnly);
+	}
+	isReadOnly = () => this.readOnlySlot.value;
 	setNodeLocks(locks) {
 		this.loop.setLocks(locks);
 	}
@@ -2446,6 +2819,7 @@ var CanvasControllerImpl = class {
 		return true;
 	}
 	notify() {
+		this.liftSlot.reconcile();
 		for (const listener of [...this.listeners]) listener();
 	}
 };
@@ -2486,23 +2860,35 @@ function createSelectionStore(controller) {
 	});
 }
 //#endregion
+//#region src/svelte/focus-props.ts
+/** 成员查表（节点根/边轨道共用）：id 在名单内→空串（属性在场），否则 undefined
+* （属性不渲染）——逐元素自查，不拿 id 找元素；无效 id 自然落空。 */
+function focusMark(ids, id) {
+	return ids?.includes(id) === true ? "" : void 0;
+}
+/** 画布根激活旗标：prop 在场（非 null/undefined）即亮，空集也亮——要不要「全场
+* 调暗」是宿主的数据决定，库不替它拿主意。 */
+function focusActive(focus) {
+	return focus === null || focus === void 0 ? void 0 : "";
+}
+//#endregion
 //#region src/svelte/BreadcrumbBar.svelte
-var root$11 = $.from_html(`<span class="fl-breadcrumb-sep svelte-195b9vh">›</span>`);
-var root_1$9 = $.from_html(`<!> <button type="button"> </button>`, 1);
-var root_2$8 = $.from_html(`<nav class="fl-breadcrumb svelte-195b9vh" data-fl-breadcrumb="" aria-label="子图导航"></nav>`);
-var $$css$13 = {
+var root$16 = $.from_html(`<span class="fl-breadcrumb-sep svelte-195b9vh">›</span>`);
+var root_1$12 = $.from_html(`<!> <button type="button"> </button>`, 1);
+var root_2$9 = $.from_html(`<nav class="fl-breadcrumb svelte-195b9vh" data-fl-breadcrumb="" aria-label="子图导航"></nav>`);
+var $$css$18 = {
 	hash: "svelte-195b9vh",
 	code: ".fl-breadcrumb.svelte-195b9vh {position:absolute;top:8px;left:8px;z-index:1;display:flex;gap:4px;align-items:center;padding:2px 6px;border:1px solid var(--fl-group-border, #c6d0dd);border-radius:6px;background:var(--fl-canvas-bg, #f6f7f9);font:12px/1.6 system-ui, sans-serif;box-shadow:0 1px 2px rgb(15 23 42 / 8%);}.fl-breadcrumb-item.svelte-195b9vh {border:none;background:none;padding:0 4px;font:inherit;color:var(--fl-subgraph-fg, #475569);cursor:pointer;}.fl-breadcrumb-item.svelte-195b9vh:not([disabled]):hover {color:var(--fl-selection, #2563eb);text-decoration:underline;}.fl-breadcrumb-current.svelte-195b9vh {font-weight:600;cursor:default;}.fl-breadcrumb-sep.svelte-195b9vh {color:var(--fl-group-border, #c6d0dd);}"
 };
 function BreadcrumbBar($$anchor, $$props) {
 	$.push($$props, true);
-	$.append_styles($$anchor, $$css$13);
-	var nav = root_2$8();
+	$.append_styles($$anchor, $$css$18);
+	var nav = root_2$9();
 	$.each(nav, 23, () => $$props.crumbs, (crumb) => crumb.id, ($$anchor, crumb, index) => {
-		var fragment = root_1$9();
+		var fragment = root_1$12();
 		var node = $.first_child(fragment);
 		var consequent = ($$anchor) => {
-			var span = root$11();
+			var span = root$16();
 			$.append($$anchor, span);
 		};
 		$.if(node, ($$render) => {
@@ -2528,17 +2914,17 @@ function BreadcrumbBar($$anchor, $$props) {
 $.delegate(["pointerdown", "click"]);
 //#endregion
 //#region src/svelte/RerouteDots.svelte
-var root$10 = $.from_svg(`<circle r="4" vector-effect="non-scaling-stroke"></circle>`);
-var $$css$12 = {
+var root$15 = $.from_svg(`<circle r="4" vector-effect="non-scaling-stroke"></circle>`);
+var $$css$17 = {
 	hash: "svelte-p7r0i5",
 	code: "\n  /* 中继点（票 11）：连线同色小圆点，拖拽中高亮为选区色。\n   * 半径走 r 属性不走 CSS（票 19：CSS 几何属性含 var() 首挂不绘） */.fl-reroute.svelte-p7r0i5 {fill:var(--fl-reroute-bg, #ffffff);stroke:var(--fl-reroute, #64748b);stroke-width:2;}.fl-reroute-active.svelte-p7r0i5 {fill:var(--fl-reroute-active-bg, var(--fl-selection, #2563eb));stroke:var(--fl-selection, #2563eb);}"
 };
 function RerouteDots($$anchor, $$props) {
-	$.append_styles($$anchor, $$css$12);
+	$.append_styles($$anchor, $$css$17);
 	var fragment = $.comment();
 	var node = $.first_child(fragment);
 	$.each(node, 17, () => $$props.dots, (dot) => dot.key, ($$anchor, dot) => {
-		var circle = root$10();
+		var circle = root$15();
 		let classes;
 		$.template_effect(() => {
 			classes = $.set_class(circle, 0, "fl-reroute svelte-p7r0i5", null, classes, { "fl-reroute-active": $.get(dot).active });
@@ -2552,29 +2938,40 @@ function RerouteDots($$anchor, $$props) {
 }
 //#endregion
 //#region src/svelte/CanvasLinks.svelte
-var root$9 = $.from_svg(`<path vector-effect="non-scaling-stroke"></path>`);
-var root_1$8 = $.from_svg(`<path></path>`);
-var root_2$7 = $.from_svg(`<circle class="fl-port svelte-u00ce2" r="4" vector-effect="non-scaling-stroke"></circle>`);
+var root$14 = $.from_svg(`<path vector-effect="non-scaling-stroke"></path>`);
+var root_1$11 = $.from_svg(`<path></path>`);
+var root_2$8 = $.from_svg(`<circle class="fl-port svelte-u00ce2" r="4" vector-effect="non-scaling-stroke"></circle>`);
 var root_3$7 = $.from_svg(`<path class="fl-link-preview svelte-u00ce2" data-fl-link-preview="" vector-effect="non-scaling-stroke"></path>`);
-var root_4$3 = $.from_svg(`<svg class="fl-edges svelte-u00ce2"><!><!><!><!><!></svg>`);
-var $$css$11 = {
+var root_4$2 = $.from_svg(`<svg class="fl-edges svelte-u00ce2"><!><!><!><!><!></svg>`);
+var $$css$16 = {
 	hash: "svelte-u00ce2",
 	code: ".fl-edges.svelte-u00ce2 {position:absolute;top:0;left:0;width:100%;height:100%;overflow:visible;pointer-events:none;}\n  /* 半径走 r 属性不走 CSS（票 19）：CSS 几何属性含 var() 在 Chromium 首挂不绘\n   * （jsdom 亦不解析）——几何属性化是引擎无关的确定性路径。\n   * 连线色（票 22）：类型色经 --fl-link-own 内联间接（inline 自定属性→样式表解\n   * 析——不高亮类与类型色争 inline 优先级；类型色边悬停/选中高亮仍让位选区色）。 */.fl-edges.svelte-u00ce2 path:where(.svelte-u00ce2) {fill:none;stroke:var(--fl-link-own, var(--fl-link, #64748b));stroke-width:3;}\n  /* 选中邻接边（票 19）：选区色+加粗——选节点的连接指引（特异性压过类型色行） */.fl-edges.svelte-u00ce2 path.fl-edge-highlighted:where(.svelte-u00ce2) {stroke:var(--fl-selection, #2563eb);stroke-width:4;}\n  /* to 端箭头（票 35）：实心三角屏恒定 11px（几何面已按镜头 1/scale 补偿）；色走\n   * 边的类型色同链（inline 间接同款）——类型色/中性缺省自动跟随；选中邻接随高亮\n   * 变选区色。stroke:none 必须在（同特异度的）边高亮行之后——箭头是 fill 件，吃\n   * 通配边规则的 3px 世界单位描边会随镜头增减破屏幕恒定（挂载缝静态红线钉死） */.fl-edges.svelte-u00ce2 path.fl-arrow:where(.svelte-u00ce2) {fill:var(--fl-link-own, var(--fl-link, #64748b));stroke:none;}.fl-edges.svelte-u00ce2 path.fl-edge-highlighted.fl-arrow:where(.svelte-u00ce2) {fill:var(--fl-selection, #2563eb);}\n  /* 端口点类型色（票 22）：inline style:fill 直接覆写（点无类竞争态——比边简洁，\n   * 不需间接层）；未类型化走本规则中性色 */.fl-port.svelte-u00ce2 {fill:var(--fl-port, #64748b);stroke:var(--fl-canvas-bg, #f6f7f9);stroke-width:1;}.fl-link-preview.svelte-u00ce2 {stroke:var(--fl-link-valid, #16a34a);}.fl-link-preview[data-fl-link-valid='false'].svelte-u00ce2 {stroke:var(--fl-link-invalid, #dc2626);}"
 };
 function CanvasLinks($$anchor, $$props) {
 	$.push($$props, true);
-	$.append_styles($$anchor, $$css$11);
+	$.append_styles($$anchor, $$css$16);
 	/** CanvasLinks 连线渲染内部件（票 15 自 CanvasView 抽出守 400 行文件红线——
 	* RerouteDots 抽取同款先例，行为零改既有挂载缝测试为对照面）：既有边分段曲线
 	* +to 端箭头（票 35 实心三角，屏幕恒定经 scale 补偿）+中继点 dots+端口点+拖动
 	* 实时预览，模型单源 link-render（端口源含根记录集——占位/代理口合成，票 10；
 	* reroute 机态供拖点高亮，票 11）。票 22 增类型色消费点：端口点/连线按词表
 	* typeId 取 --fl-port-{typeId}/--fl-link-{typeId}（宿主 CSS 供值的开放集；未声明
-	* 走中性缺省）。不出 barrel——CanvasView 私有。 */
+	* 走中性缺省）。票 13 增聚焦/调暗标记：focus prop 自查 id 落边轨道 path+箭头
+	* path 的 data-fl-focus/data-fl-dim（箭头随边；零内建视觉）。票 15 增剔除面：
+	* cull prop 过滤边/端口点/中继点与跨线桥输入集，svg 携挂载边数读数。票 20 增
+	* 缩放档：低配档只留骨架路径（无箭头/中继点/桥、端口点只给回全量节点），svg 根
+	* `data-fl-lod`=基准档（不受逐节点覆盖影响）。不出 barrel。 */
 	let scale = $.prop($$props, "scale", 3, 1), edgeJump = $.prop($$props, "edgeJump", 3, false);
 	/** 镜头缩放（票 35）：箭头屏幕恒定补偿（11/scale 世界长）；缺省 1。 */
 	/** 边形状全局缺省（票 52）：词表 per-type 覆盖优先；缺省 'bezier'。 */
 	/** 跨线桥开关（票 53）：边-边交叉处半圆弧跳过；缺省 false 零行为变化。 */
+	/** 聚焦/调暗集（票 13）：逐元素自查落属性；缺省=关闭（无标记）。 */
+	/** 视口剔除（票 15）：rect=剔除矩形+边粗筛参数；缺省=关（全量逐字不变）。
+	* 过滤边/端口点/中继点与跨线桥输入集（gesture/pinned 边由接线层钉住）。 */
+	/** 缩放档（票 20，19 §5）：低配档边=骨架（路径保留；无箭头/中继点/桥，
+	* 端口点只给回全量节点）；`data-fl-lod` 挂 svg 根=基准档（不受逐节点覆盖）。 */
+	/** 边侧基准档（票 20，19 §5）：只有 low 退化；关档/中间档与全量逐字相同。 */
+	const lodTier = $.derived(() => $$props.lod?.enabled === true ? $$props.lod.baseTier : "full");
 	const links = $.derived(() => linkRenderModel({
 		registry: $$props.registry,
 		subgraphs: $$props.subgraphs
@@ -2583,7 +2980,10 @@ function CanvasLinks($$anchor, $$props) {
 		selected: $$props.selected,
 		scale: scale(),
 		edgeShape: $$props.edgeShape,
-		edgeJump: edgeJump()
+		edgeJump: edgeJump(),
+		cull: $$props.cull,
+		lod: $.get(lodTier),
+		lodFullNodeIds: $.get(lodTier) === "low" ? $$props.lod?.fullIds : void 0
 	}));
 	/** 类型色 var 链（票 22）：token 名形状守卫——typeId 非安全形状（词表宿主数据
 	* 不设信）走 undefined=中性缺省，不产坏 var 名。 */
@@ -2591,51 +2991,78 @@ function CanvasLinks($$anchor, $$props) {
 		if (typeId === void 0 || !/^[A-Za-z0-9_-]+$/.test(typeId)) return void 0;
 		return `var(--fl-${family}-${typeId}, var(${family === "port" ? "--fl-port" : "--fl-link"}, #64748b))`;
 	}
-	var svg = root_4$3();
+	var svg = root_4$2();
 	var node = $.child(svg);
 	$.each(node, 17, () => $.get(links).edges, (view) => view.id, ($$anchor, view) => {
-		var path = root$9();
+		var path = root$14();
 		let classes;
 		let styles;
-		$.template_effect(($0) => {
+		$.template_effect(($0, $1, $2) => {
 			$.set_attribute(path, "d", $.get(view).d);
 			$.set_attribute(path, "data-fl-edge", $.get(view).id);
+			$.set_attribute(path, "data-fl-focus", $0);
+			$.set_attribute(path, "data-fl-dim", $1);
 			classes = $.set_class(path, 0, "svelte-u00ce2", null, classes, { "fl-edge-highlighted": $.get(view).highlighted });
-			styles = $.set_style(path, "", styles, { "--fl-link-own": $0 });
-		}, [() => typeColorVar("link", $.get(view).typeId)]);
+			styles = $.set_style(path, "", styles, { "--fl-link-own": $2 });
+		}, [
+			() => focusMark($$props.focus?.edges, $.get(view).id),
+			() => focusMark($$props.focus?.dim?.edges, $.get(view).id),
+			() => typeColorVar("link", $.get(view).typeId)
+		]);
 		$.append($$anchor, path);
 	});
 	var node_1 = $.sibling(node);
-	$.each(node_1, 17, () => $.get(links).edges, (view) => view.id, ($$anchor, view) => {
-		var path_1 = root_1$8();
-		let classes_1;
-		let styles_1;
-		$.template_effect(($0) => {
-			classes_1 = $.set_class(path_1, 0, "fl-arrow svelte-u00ce2", null, classes_1, { "fl-edge-highlighted": $.get(view).highlighted });
-			$.set_attribute(path_1, "data-fl-arrow", $.get(view).id);
-			$.set_attribute(path_1, "d", $.get(view).arrow);
-			styles_1 = $.set_style(path_1, "", styles_1, { "--fl-link-own": $0 });
-		}, [() => typeColorVar("link", $.get(view).typeId)]);
-		$.append($$anchor, path_1);
+	var consequent = ($$anchor) => {
+		var fragment = $.comment();
+		var node_2 = $.first_child(fragment);
+		$.each(node_2, 17, () => $.get(links).edges, (view) => view.id, ($$anchor, view) => {
+			var path_1 = root_1$11();
+			let classes_1;
+			let styles_1;
+			$.template_effect(($0, $1, $2) => {
+				classes_1 = $.set_class(path_1, 0, "fl-arrow svelte-u00ce2", null, classes_1, { "fl-edge-highlighted": $.get(view).highlighted });
+				$.set_attribute(path_1, "data-fl-arrow", $.get(view).id);
+				$.set_attribute(path_1, "data-fl-focus", $0);
+				$.set_attribute(path_1, "data-fl-dim", $1);
+				$.set_attribute(path_1, "d", $.get(view).arrow);
+				styles_1 = $.set_style(path_1, "", styles_1, { "--fl-link-own": $2 });
+			}, [
+				() => focusMark($$props.focus?.edges, $.get(view).id),
+				() => focusMark($$props.focus?.dim?.edges, $.get(view).id),
+				() => typeColorVar("link", $.get(view).typeId)
+			]);
+			$.append($$anchor, path_1);
+		});
+		$.append($$anchor, fragment);
+	};
+	$.if(node_1, ($$render) => {
+		if ($.get(lodTier) !== "low") $$render(consequent);
 	});
-	var node_2 = $.sibling(node_1);
-	$.each(node_2, 17, () => $.get(links).ports, (dot) => dot.key, ($$anchor, dot) => {
-		var circle = root_2$7();
+	var node_3 = $.sibling(node_1);
+	$.each(node_3, 17, () => $.get(links).ports, (dot) => dot.key, ($$anchor, dot) => {
+		var circle = root_2$8();
 		let styles_2;
 		$.template_effect(($0) => {
 			$.set_attribute(circle, "data-fl-port-side", $.get(dot).side);
+			$.set_attribute(circle, "data-fl-node", $.get(dot).nodeId);
+			$.set_attribute(circle, "data-fl-type", $.get(dot).nodeTypeId);
 			$.set_attribute(circle, "cx", $.get(dot).x);
 			$.set_attribute(circle, "cy", $.get(dot).y);
 			styles_2 = $.set_style(circle, "", styles_2, { fill: $0 });
 		}, [() => typeColorVar("port", $.get(dot).typeId)]);
 		$.append($$anchor, circle);
 	});
-	var node_3 = $.sibling(node_2);
-	RerouteDots(node_3, { get dots() {
-		return $.get(links).reroutes;
-	} });
 	var node_4 = $.sibling(node_3);
-	var consequent = ($$anchor) => {
+	var consequent_1 = ($$anchor) => {
+		RerouteDots($$anchor, { get dots() {
+			return $.get(links).reroutes;
+		} });
+	};
+	$.if(node_4, ($$render) => {
+		if ($.get(lodTier) !== "low") $$render(consequent_1);
+	});
+	var node_5 = $.sibling(node_4);
+	var consequent_2 = ($$anchor) => {
 		var path_2 = root_3$7();
 		$.template_effect(() => {
 			$.set_attribute(path_2, "data-fl-link-valid", $.get(links).preview.valid);
@@ -2643,11 +3070,1030 @@ function CanvasLinks($$anchor, $$props) {
 		});
 		$.append($$anchor, path_2);
 	};
-	$.if(node_4, ($$render) => {
-		if ($.get(links).preview) $$render(consequent);
+	$.if(node_5, ($$render) => {
+		if ($.get(links).preview) $$render(consequent_2);
 	});
 	$.reset(svg);
+	$.template_effect(() => {
+		$.set_attribute(svg, "data-fl-mounted-edge-count", $.get(links).edges.length);
+		$.set_attribute(svg, "data-fl-lod", $$props.lod?.enabled === true ? $.get(lodTier) : void 0);
+	});
 	$.append($$anchor, svg);
+	$.pop();
+}
+//#endregion
+//#region src/svelte/animation-props.ts
+/** 零参数（不在 run 里 / 无驱动层）：两腿皆 0ms——同步收尾，DOM 零变化。 */
+var NODE_TRANSITION_NONE = {
+	in: {
+		duration: 0,
+		delay: 0,
+		easing: (t) => t,
+		offsetX: 0,
+		offsetY: 0
+	},
+	out: { duration: 0 }
+};
+function inConfig(params) {
+	const { duration, delay, easing, offsetX, offsetY } = params.in;
+	if (duration <= 0) return { duration: 0 };
+	const css = (t) => offsetX === 0 && offsetY === 0 ? `opacity: ${t}` : `opacity: ${t}; transform: translate(${offsetX * (1 - t)}px, ${offsetY * (1 - t)}px)`;
+	return {
+		duration,
+		delay: Math.max(0, delay),
+		easing,
+		css
+	};
+}
+function outConfig(params) {
+	const duration = Math.max(0, params.out.duration);
+	if (duration <= 0) return { duration: 0 };
+	return {
+		duration,
+		css: (t) => `opacity: ${t}`
+	};
+}
+/** 库内节点过渡（指令函数恒为同一引用——稳定；延迟配置函数按腿选时长）。
+* `transition:`（双向）在函数处拿到的 direction 恒为 `'both'`（两条腿共用一份
+* 配置）；in/out 时长可不同，故返回 Svelte 支持的**延迟配置函数**——源码在每条
+* 腿开演时以真实 direction 调用（crossfade 同款机制，transitions.js 的
+* `is_function(options)` 分支），进场吃 node.duration、退场吃 node.exitDuration。 */
+function flNodeTransition(_element, params) {
+	if (params.in.duration <= 0 && params.out.duration <= 0) return { duration: 0 };
+	const deferred = (options) => options.direction === "out" ? outConfig(params) : inConfig(params);
+	return deferred;
+}
+/** 内容区宽高比（content 档内容区；任一维 ≤0 回落 1:1——坏几何不产生 NaN）。 */
+function contentAspect(content) {
+	if (content.width <= 0 || content.height <= 0) return 1;
+	return content.width / content.height;
+}
+/** 卡片装框（纯算术）：上限框与视口夹取后按内容比例装卡，视口居中。 */
+function liftCardGeometry(content, viewSize, options) {
+	const aspect = contentAspect(content);
+	const availW = Math.max(0, Math.min(options.maxSize.width, viewSize.width - options.margin * 2));
+	const availH = Math.max(0, Math.min(options.maxSize.height, viewSize.height - options.margin * 2));
+	const contentH = Math.max(0, Math.min(availH - 32, availW / aspect));
+	const cardW = roundPx(contentH * aspect);
+	const cardH = roundPx(contentH + 32);
+	return {
+		card: {
+			x: roundPx((viewSize.width - cardW) / 2),
+			y: roundPx((viewSize.height - cardH) / 2),
+			width: cardW,
+			height: cardH
+		},
+		content: {
+			width: cardW,
+			height: roundPx(contentH)
+		}
+	};
+}
+/** 亚像素收敛（1e-6）：比例乘除的浮点尾差不得漏进 `style.width` 字符串（560 不是
+* 560.0000000000001——几何钉子与 DOM 读数同一数）。 */
+function roundPx(value) {
+	return Math.round(value * 1e6) / 1e6;
+}
+/** 节点整块屏幕矩形（FLIP 起点；含低配块——nodeSize 与渲染同源，不看 DOM）。 */
+function liftNodeScreenRect(source, viewport, node) {
+	const size = nodeSize(source, node);
+	const topLeft = graphToScreen(viewport, {
+		x: node.x,
+		y: node.y
+	});
+	return {
+		x: topLeft.x,
+		y: topLeft.y,
+		width: size.width * viewport.scale,
+		height: size.height * viewport.scale
+	};
+}
+/** 起点夹取（21 §4）：节点**完全**出视口时把中心夹进视口（宽高不变——不从屏幕外
+* 飞入）；部分可见原样。 */
+function clampLiftStart(from, viewSize) {
+	const right = from.x + from.width;
+	const bottom = from.y + from.height;
+	if (!(right <= 0 || from.x >= viewSize.width || bottom <= 0 || from.y >= viewSize.height)) return from;
+	const cx = Math.min(viewSize.width, Math.max(0, from.x + from.width / 2));
+	const cy = Math.min(viewSize.height, Math.max(0, from.y + from.height / 2));
+	return {
+		x: cx - from.width / 2,
+		y: cy - from.height / 2,
+		width: from.width,
+		height: from.height
+	};
+}
+/** grow 最小起始缩放（21 §4：clamp [0.05,1]）。 */
+var GROW_MIN_SCALE = .05;
+/** 三种 shape 的起点（21 §4；'flip' 缺省）。出视口起点先经 clampLiftStart。 */
+function liftStartDescriptor(input) {
+	const { shape, from, to, viewSize, fromScale } = input;
+	const start = clampLiftStart(from, viewSize);
+	if (shape === "center") return {
+		sx: fromScale,
+		sy: fromScale,
+		dx: 0,
+		dy: 0,
+		opacity: 0,
+		origin: "center"
+	};
+	const scale = Math.min(1, Math.max(GROW_MIN_SCALE, ratioOf(start.width, to.width)));
+	if (shape === "grow") return {
+		sx: scale,
+		sy: scale,
+		dx: start.x + start.width / 2 - (to.x + to.width / 2),
+		dy: start.y + start.height / 2 - (to.y + to.height / 2),
+		opacity: .35,
+		origin: "center"
+	};
+	return {
+		sx: ratioOf(start.width, to.width),
+		sy: ratioOf(start.height, to.height),
+		dx: start.x - to.x,
+		dy: start.y - to.y,
+		opacity: 1,
+		origin: "0 0"
+	};
+}
+/** 起点描述 → 中间帧 transform（p∈[0,1]；spring 过冲可 >1，轻微越界是手感本体）。 */
+function liftTransformOf(start, p) {
+	return `translate(${start.dx * (1 - p)}px, ${start.dy * (1 - p)}px) scale(${start.sx + (1 - start.sx) * p}, ${start.sy + (1 - start.sy) * p})`;
+}
+/** 除法护栏（目标 0 宽/高 → 1：极小视口不产生 Infinity scale）。 */
+function ratioOf(numerator, denominator) {
+	return denominator > 0 ? numerator / denominator : 1;
+}
+/** 中间帧不透明度（起点 opacity → 1）。 */
+function liftOpacityOf(start, p) {
+	return Math.min(1, Math.max(0, start.opacity + (1 - start.opacity) * p));
+}
+/** 内容区尺寸（content 档：nodeSize 去标题条；与 nodeContentSize 同式——本模块
+* 不 import 视图层，只用于卡片几何）。 */
+function liftContentSize(source, node) {
+	const size = nodeSize(source, node);
+	return {
+		width: size.width,
+		height: Math.max(0, size.height - NODE_HEADER_HEIGHT)
+	};
+}
+//#endregion
+//#region src/svelte/lift-props.ts
+/** 上限框缺省（21 §3 裁定：560×420 含标题条）。 */
+var LIFT_DEFAULT_MAX_SIZE = {
+	width: 560,
+	height: 420
+};
+/** 单维上限框归一：非有限/≤0 回落缺省。 */
+function limitOf(value, fallback) {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
+}
+/** 边距归一：非有限回落缺省、负值 clamp 0（0=贴边仍合法）。 */
+function marginOf(value) {
+	if (typeof value !== "number" || !Number.isFinite(value)) return 24;
+	return Math.max(0, value);
+}
+/** 缺省合并 + 坏值回落（undefined/false/true 皆取缺省——false 的面由消费方先判）。 */
+function resolveLiftOptions(option) {
+	const opts = typeof option === "object" && option !== null ? option : void 0;
+	return {
+		maxSize: {
+			width: limitOf(opts?.maxSize?.width, LIFT_DEFAULT_MAX_SIZE.width),
+			height: limitOf(opts?.maxSize?.height, LIFT_DEFAULT_MAX_SIZE.height)
+		},
+		margin: marginOf(opts?.margin)
+	};
+}
+//#endregion
+//#region src/svelte/motion-gate.ts
+/** 系统减动探针（05 §6）：无 matchMedia/抛错 → false。 */
+function prefersReducedMotion() {
+	try {
+		return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+	} catch {
+		return false;
+	}
+}
+/** 关档判据：'none' 恒关；'system' 只在该次 probe 时点读系统减动。 */
+function gatedByMode(config) {
+	if (config.mode === "none") return true;
+	return config.mode === "system" && prefersReducedMotion();
+}
+//#endregion
+//#region src/svelte/animation-run.ts
+/** 单频道 run：settle 幂等；清理函数在 settle 前跑（边终态写回/停帧/清 run 位）。 */
+var ChannelRun = class {
+	channel;
+	finished;
+	resolveFinished;
+	settled = false;
+	cleanups = [];
+	constructor(channel) {
+		this.channel = channel;
+		this.finished = new Promise((resolve) => {
+			this.resolveFinished = resolve;
+		});
+	}
+	get isSettled() {
+		return this.settled;
+	}
+	onSettle(cleanup) {
+		if (this.settled) cleanup();
+		else this.cleanups.push(cleanup);
+	}
+	settle(result) {
+		if (this.settled) return;
+		this.settled = true;
+		for (const cleanup of this.cleanups.splice(0)) cleanup();
+		this.resolveFinished(result);
+	}
+	abort(reason) {
+		this.settle({
+			completed: false,
+			reason
+		});
+	}
+};
+/** 帧调度（无 rAF 环境回落 setTimeout——jsdom 非 pretendToBeVisual 也安全）。 */
+var FrameClock = class {
+	handle;
+	usingRaf = false;
+	schedule(step) {
+		const raf = globalThis.requestAnimationFrame;
+		if (typeof raf === "function") {
+			this.usingRaf = true;
+			this.handle = raf(() => step());
+			return;
+		}
+		this.usingRaf = false;
+		this.handle = setTimeout(step, 16);
+	}
+	cancel() {
+		if (this.handle === void 0) return;
+		if (this.usingRaf) globalThis.cancelAnimationFrame?.(this.handle);
+		else clearTimeout(this.handle);
+		this.handle = void 0;
+	}
+};
+//#endregion
+//#region src/svelte/animation-camera.ts
+function sameViewport(a, b) {
+	return a.scale === b.scale && a.offsetX === b.offsetX && a.offsetY === b.offsetY;
+}
+function createCameraTrack(controller, spec) {
+	let last;
+	let started = false;
+	let interrupted = false;
+	let done = false;
+	return {
+		get end() {
+			return spec.delay + spec.duration;
+		},
+		get interrupted() {
+			return interrupted;
+		},
+		get done() {
+			return done;
+		},
+		update(elapsed) {
+			if (done || interrupted || elapsed < spec.delay) return;
+			const current = controller.getViewport();
+			const baseline = started ? last : spec.from;
+			if (baseline === void 0 || !sameViewport(current, baseline)) {
+				interrupted = true;
+				return;
+			}
+			started = true;
+			const ratio = spec.duration <= 0 ? 1 : Math.min(1, (elapsed - spec.delay) / spec.duration);
+			const next = ratio >= 1 ? { ...spec.to } : tweenViewport(spec.from, spec.to, spec.easing(ratio));
+			controller.setViewport(next);
+			last = next;
+			done = ratio >= 1;
+		}
+	};
+}
+//#endregion
+//#region src/svelte/animation-edge.ts
+/** 数值串（两位小数——rAF 每帧写 d，控制串长）。 */
+function fmt(value) {
+	return String(Math.round(value * 100) / 100);
+}
+function samePoint(a, b) {
+	return a.x === b.x && a.y === b.y;
+}
+function pushPoint(out, point) {
+	const last = out[out.length - 1];
+	if (last !== void 0 && samePoint(last, point)) return;
+	out.push(point);
+}
+function polylineLength(points) {
+	let total = 0;
+	for (let i = 1; i < points.length; i++) total += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+	return total;
+}
+function polylinePath(points) {
+	let d = `M ${fmt(points[0].x)} ${fmt(points[0].y)}`;
+	for (let i = 1; i < points.length; i++) d += ` L ${fmt(points[i].x)} ${fmt(points[i].y)}`;
+	return d;
+}
+/** 弧长前缀串（整条边按段合成）：中继点分段各自取前缀，已完成段全点、当前段部分
+* 点，尾点落在目标弧长处——reroute 拖点被跟随，桥/圆角由收尾写回的整条 `d` 承担。 */
+function edgePrefixPath(waypoints, shape, progress) {
+	const first = waypoints[0];
+	if (first === void 0) return "";
+	const out = [first];
+	if (waypoints.length < 2) return polylinePath(out);
+	const segments = waypoints.slice(1).map((b, i) => {
+		const a = waypoints[i];
+		const points = partialEdgePoints(a, b, shape, 1);
+		return {
+			a,
+			b,
+			points,
+			length: polylineLength(points)
+		};
+	});
+	const total = segments.reduce((sum, segment) => sum + segment.length, 0);
+	const target = Math.min(1, Math.max(0, progress)) * total;
+	let walked = 0;
+	for (const segment of segments) {
+		if (target >= walked + segment.length) {
+			for (const point of segment.points.slice(1)) pushPoint(out, point);
+			walked += segment.length;
+			continue;
+		}
+		if (target <= walked) break;
+		const ratio = segment.length === 0 ? 0 : (target - walked) / segment.length;
+		for (const point of partialEdgePoints(segment.a, segment.b, shape, ratio).slice(1)) pushPoint(out, point);
+		break;
+	}
+	return polylinePath(out);
+}
+/** 箭头淡入不透明度：视觉进度 p ≥ 1 − fade 起线性升到 1（fade=0 → 到终点才亮）。 */
+function arrowOpacity(progress, fade) {
+	if (fade <= 0) return progress >= 1 ? 1 : 0;
+	const start = 1 - fade;
+	if (progress <= start) return 0;
+	return Math.min(1, (progress - start) / fade);
+}
+/** 元素索引（首帧建一次；晚到元素按需补查——正常批在同一 flush 落地）。 */
+var EdgeElements = class {
+	root;
+	paths;
+	arrows;
+	constructor(root) {
+		this.root = root;
+	}
+	build() {
+		const paths = /* @__PURE__ */ new Map();
+		const arrows = /* @__PURE__ */ new Map();
+		for (const el of this.root()?.querySelectorAll("[data-fl-edge]") ?? []) {
+			const id = el.getAttribute("data-fl-edge");
+			if (id !== null) paths.set(id, el);
+		}
+		for (const el of this.root()?.querySelectorAll("[data-fl-arrow]") ?? []) {
+			const id = el.getAttribute("data-fl-arrow");
+			if (id !== null) arrows.set(id, el);
+		}
+		this.paths = paths;
+		this.arrows = arrows;
+	}
+	late(select, attribute, id) {
+		const root = this.root();
+		if (root === void 0) return void 0;
+		for (const el of root.querySelectorAll(select)) if (el.getAttribute(attribute) === id) return el;
+	}
+	path(id) {
+		if (this.paths === void 0) this.build();
+		const found = this.paths.get(id);
+		if (found !== void 0) return found;
+		const late = this.late("[data-fl-edge]", "data-fl-edge", id);
+		if (late !== void 0) this.paths.set(id, late);
+		return late;
+	}
+	arrow(id) {
+		if (this.arrows === void 0) this.build();
+		const found = this.arrows.get(id);
+		if (found !== void 0) return found;
+		const late = this.late("[data-fl-arrow]", "data-fl-arrow", id);
+		if (late !== void 0) this.arrows.set(id, late);
+		return late;
+	}
+};
+var EdgeGrowthImpl = class {
+	spec;
+	elements;
+	states = /* @__PURE__ */ new Map();
+	ease;
+	duration;
+	constructor(spec) {
+		this.spec = spec;
+		this.elements = new EdgeElements(spec.host.root);
+		this.ease = ANIM_EASING[spec.config.edge.easing];
+		this.duration = Math.max(1, spec.config.edge.duration);
+	}
+	update(elapsed) {
+		const progress = Math.min(1, Math.max(0, (elapsed - this.spec.start) / this.duration));
+		if (progress <= 0) return;
+		const eased = Math.min(1, Math.max(0, this.ease(progress)));
+		for (const id of this.spec.ids) {
+			const state = this.stateOf(id);
+			if (state === void 0) continue;
+			if (this.spec.mode === "endpoint") this.drawEndpoint(id, eased, state);
+			else this.drawDash(id, eased);
+			this.drawArrow(id, eased);
+		}
+	}
+	finish() {
+		for (const [id, state] of this.states) this.restore(id, state);
+		this.states.clear();
+	}
+	stateOf(id) {
+		const existing = this.states.get(id);
+		if (existing !== void 0) return existing;
+		const path = this.elements.path(id);
+		if (path === void 0) return void 0;
+		const arrow = this.elements.arrow(id);
+		const state = {
+			fullD: path.getAttribute("d") ?? "",
+			written: void 0,
+			arrowOpacity: arrow?.style.opacity ?? ""
+		};
+		this.states.set(id, state);
+		return state;
+	}
+	drawEndpoint(id, progress, state) {
+		const path = this.elements.path(id);
+		if (path === void 0) return;
+		const current = path.getAttribute("d") ?? "";
+		if (current !== (state.written === void 0 ? state.fullD : state.written)) state.fullD = current;
+		const graph = this.spec.host.controller.getState();
+		const edge = graph.edges.find((candidate) => candidate.id === id);
+		if (edge === void 0) return;
+		const world = {
+			registry: this.spec.host.controller.registry,
+			nodes: graph.nodes,
+			subgraphs: graph.subgraphs,
+			edgeShape: this.spec.host.edgeShape()
+		};
+		const d = edgePrefixPath(edgeWaypoints(world, edge), edgeShapeOf(world, edge), progress);
+		path.setAttribute("d", d);
+		state.written = d;
+	}
+	drawDash(id, progress) {
+		const path = this.elements.path(id);
+		if (path === void 0) return;
+		path.setAttribute("pathLength", "1");
+		path.setAttribute("stroke-dasharray", "1 1");
+		path.setAttribute("stroke-dashoffset", fmt(1 - progress));
+	}
+	drawArrow(id, progress) {
+		const arrow = this.elements.arrow(id);
+		if (arrow === void 0) return;
+		arrow.style.opacity = fmt(arrowOpacity(progress, this.spec.config.edge.arrowFade));
+	}
+	restore(id, state) {
+		const path = this.elements.path(id);
+		if (path !== void 0) {
+			if (this.spec.mode === "endpoint") path.setAttribute("d", state.fullD);
+			path.removeAttribute("pathLength");
+			path.removeAttribute("stroke-dasharray");
+			path.removeAttribute("stroke-dashoffset");
+		}
+		const arrow = this.elements.arrow(id);
+		if (arrow === void 0) return;
+		if (state.arrowOpacity === "") arrow.style.removeProperty("opacity");
+		else arrow.style.opacity = state.arrowOpacity;
+	}
+};
+function createEdgeGrowth(spec) {
+	return new EdgeGrowthImpl(spec);
+}
+//#endregion
+//#region src/svelte/animation-plan.ts
+/** 毫秒时钟（performance.now 缺位回落 Date.now——测试/极端环境）。 */
+function now() {
+	const perf = globalThis.performance;
+	return typeof perf?.now === "function" ? perf.now() : Date.now();
+}
+/** 画布可视区（run 起点读 root 的 client 尺寸；未挂载/零尺寸=0）。 */
+function viewSize(root) {
+	return root === void 0 ? {
+		width: 0,
+		height: 0
+	} : {
+		width: root.clientWidth,
+		height: root.clientHeight
+	};
+}
+/** 节点错峰次序（05 §4）：(y, x, id) 升序——确定性，不依赖图数组序；不在当前
+* 容器视图里的目标 id 不参与窗口编排（DOM 里也不会有它）。 */
+function orderEntryNodes(ids, graph) {
+	const nodes = ids.map((id) => graph.nodes.find((node) => node.id === id)).filter((node) => node !== void 0);
+	nodes.sort((a, b) => a.y - b.y || a.x - b.x || (a.id < b.id ? -1 : 1));
+	return nodes.map((node) => node.id);
+}
+/** offset 档位移表（起点 = 入边邻居方向 × node.offset）；非 offset 档空表。 */
+function offsetMap(host, graph, ordered, config) {
+	const offsets = /* @__PURE__ */ new Map();
+	if (config.node.style !== "offset") return offsets;
+	const source = {
+		registry: host.controller.registry,
+		subgraphs: graph.subgraphs
+	};
+	for (const id of ordered) {
+		const node = graph.nodes.find((candidate) => candidate.id === id);
+		if (node === void 0) continue;
+		const vector = entryOffsetVector(node, graph, source);
+		offsets.set(id, {
+			x: vector.x * config.node.offset,
+			y: vector.y * config.node.offset
+		});
+	}
+	return offsets;
+}
+function entryState(host, targets, config, startTime) {
+	const graph = host.controller.getState();
+	const ordered = orderEntryNodes(targets.nodes, graph);
+	const nodes = new Set(ordered);
+	const removed = new Set(targets.removedNodes);
+	const edges = new Set(targets.edges);
+	const removedEdges = new Set(targets.removedEdges);
+	return {
+		config,
+		timeline: compileEntryTimeline(config, ordered.length),
+		startTime,
+		index: new Map(ordered.map((id, index) => [id, index])),
+		offsets: offsetMap(host, graph, ordered, config),
+		nodes,
+		removed,
+		pinned: /* @__PURE__ */ new Set([...nodes, ...removed]),
+		edges,
+		removedEdges,
+		pinnedEdges: /* @__PURE__ */ new Set([...edges, ...removedEdges])
+	};
+}
+/** 入场镜头轨（enabled/when/ifNeeded 全在 kernel 判；零容器/已可见 → 不立）。 */
+function cameraSpec(host, targets, config, timeline) {
+	if (targets.rect === void 0) return void 0;
+	const from = host.controller.getViewport();
+	const to = entryCameraViewport({
+		rect: targets.rect,
+		size: viewSize(host.root()),
+		current: from,
+		config,
+		limits: host.controller.viewportLimits
+	});
+	if (to === void 0) return void 0;
+	return {
+		from,
+		to,
+		delay: timeline.camStart,
+		duration: config.camera.duration,
+		easing: ANIM_EASING[config.camera.easing]
+	};
+}
+/** 揭示档（05 §5）：显式 dash 或跨线桥开启 → dash（桥弧会被前缀破形）。 */
+function edgeModeOf(config, edgeJump) {
+	return config.edge.reveal === "dash" || edgeJump ? "dash" : "endpoint";
+}
+/** 入场计划：只保留**存在视觉轨道**的窗口（纯退场批 → undefined → instant，Q4）。
+* 镜头缺位时不等 camEnd（05 §5「不为单条轨道等」）；`.total` 仍是完整节奏值。 */
+function planEntry(host, targets, config, options) {
+	const startTime = now();
+	const state = entryState(host, targets, config, startTime);
+	const edgeEnd = targets.edges.length > 0 ? state.timeline.edgeEnd : void 0;
+	const nodeEnd = state.nodes.size > 0 ? state.timeline.nodeEnd : void 0;
+	const camera = options.camera === false || !config.camera.enabled ? void 0 : cameraSpec(host, targets, config, state.timeline);
+	const cameraEnd = camera === void 0 ? 0 : camera.delay + camera.duration;
+	if (Math.max(edgeEnd ?? 0, nodeEnd ?? 0, cameraEnd) <= 0) return void 0;
+	return {
+		startTime,
+		config,
+		entry: state,
+		edgeIds: targets.edges,
+		edgeEnd,
+		nodeEnd,
+		camera,
+		edgeMode: edgeModeOf(config, host.edgeJump())
+	};
+}
+/** 飞行目标的包围盒（ids=节点并集；缺失全无 → undefined）。 */
+function targetBounds(to, graph, controller) {
+	if (to.kind === "point") return {
+		minX: to.x,
+		minY: to.y,
+		maxX: to.x,
+		maxY: to.y
+	};
+	if (to.kind === "rect") return {
+		minX: to.x,
+		minY: to.y,
+		maxX: to.x + to.width,
+		maxY: to.y + to.height
+	};
+	const ids = new Set(to.ids);
+	const nodes = graph.nodes.filter((node) => ids.has(node.id));
+	if (nodes.length === 0) return void 0;
+	const rect = nodesBounding({
+		registry: controller.registry,
+		subgraphs: graph.subgraphs
+	}, nodes);
+	return {
+		minX: rect.x,
+		minY: rect.y,
+		maxX: rect.x + rect.width,
+		maxY: rect.y + rect.height
+	};
+}
+/** 飞行目标视口（scale 缺省保持当前；零容器/空目标 → undefined → instant）。 */
+function flyTarget(host, plan, config) {
+	const graph = host.controller.getState();
+	const rect = targetBounds(plan.to, graph, host.controller);
+	if (rect === void 0) return void 0;
+	return viewportFocus({
+		rect,
+		size: viewSize(host.root()),
+		current: host.controller.getViewport(),
+		config,
+		limits: host.controller.viewportLimits,
+		scale: plan.scale,
+		anchor: plan.anchor
+	});
+}
+/** 飞行 run 计划（只有 camera 轨；duration 已在调用方解析）。 */
+function planFly(host, config, spec) {
+	return {
+		startTime: now(),
+		config,
+		edgeIds: [],
+		camera: {
+			from: host.controller.getViewport(),
+			to: spec.to,
+			delay: 0,
+			duration: spec.duration,
+			easing: ANIM_EASING[spec.easing ?? config.camera.easing]
+		},
+		edgeMode: "endpoint"
+	};
+}
+/** run 终点（只算**存在**的轨道；镜头被接管后不再等它）。 */
+function graphEnd(plan, camera) {
+	let end = 0;
+	if (plan.edgeEnd !== void 0) end = Math.max(end, plan.edgeEnd);
+	if (plan.nodeEnd !== void 0) end = Math.max(end, plan.nodeEnd);
+	if (camera !== void 0 && !camera.interrupted) end = Math.max(end, camera.end);
+	return end;
+}
+/** 无进场参数、只有退场时长（不在 run 的新增节点/纯退场窗口）。 */
+function outOnly(duration) {
+	return {
+		in: NODE_TRANSITION_NONE.in,
+		out: { duration: Math.max(0, duration) }
+	};
+}
+/** 入场节点过渡参数（params thunk 在过渡开始那刻调用）：窗口起点 − now；退场只对
+* run.removedNodes 非零（exitDuration）。 */
+function entryNodeParams(state, nodeId, at) {
+	const outDuration = state.removed.has(nodeId) ? state.config.node.exitDuration : 0;
+	const index = state.index.get(nodeId);
+	if (index === void 0) return outOnly(outDuration);
+	const delay = state.startTime + state.timeline.nodeStart + state.timeline.nodeSpacing * index - at;
+	const offset = state.offsets.get(nodeId);
+	return {
+		in: {
+			duration: state.config.node.duration,
+			delay,
+			easing: ANIM_EASING[state.config.node.easing],
+			offsetX: offset?.x ?? 0,
+			offsetY: offset?.y ?? 0
+		},
+		out: { duration: outDuration }
+	};
+}
+//#endregion
+//#region src/svelte/animation-driver.ts
+var EMPTY_IDS = /* @__PURE__ */ new Set();
+var AnimationDriverImpl = class {
+	host;
+	runs = /* @__PURE__ */ new Map();
+	clock = new FrameClock();
+	/** 抬升轨独立时钟（与 graph 轨并行互不取消——频道间并行的调度面）。 */
+	liftClock = new FrameClock();
+	activeEntry;
+	removalWindow;
+	constructor(host) {
+		this.host = host;
+	}
+	entry(targets, options) {
+		this.settleCurrent("graph", "superseded");
+		this.clearRemovalWindow();
+		const config = resolveAnimationConfig(this.host.config());
+		if (gatedByMode(config)) return this.instant("graph", {
+			completed: true,
+			instant: true
+		});
+		const plan = planEntry(this.host, targets, config, options);
+		if (plan === void 0) {
+			if (targets.removedNodes.length > 0 && config.node.exitDuration > 0) this.holdRemoval(targets.removedNodes, config.node.exitDuration);
+			return this.instant("graph", {
+				completed: true,
+				instant: true
+			});
+		}
+		return this.beginGraph(plan);
+	}
+	fly(plan) {
+		this.settleCurrent("graph", "superseded");
+		const config = resolveAnimationConfig(this.host.config());
+		const target = flyTarget(this.host, plan, config);
+		if (target === void 0) return this.instant("graph", {
+			completed: true,
+			instant: true
+		});
+		const duration = plan.duration ?? config.camera.focusDuration;
+		if (gatedByMode(config) || duration <= 0) {
+			this.host.controller.setViewport({ ...target });
+			return this.instant("graph", {
+				completed: true,
+				instant: true
+			});
+		}
+		return this.beginGraph(planFly(this.host, config, {
+			to: target,
+			duration,
+			easing: plan.easing
+		}));
+	}
+	/** 抬升开场构图（票 22）：lift 关档 → instant；否则按当前镜头/视图尺寸/内容
+	* 比例算 from/to 并起 lift 频道 run（配置在起点读——改配置只影响下一次）。 */
+	openLift(node) {
+		const option = this.host.liftOptions?.();
+		if (option === void 0 || option === false) return this.instant("lift", {
+			completed: true,
+			instant: true
+		});
+		const controller = this.host.controller;
+		const graph = controller.getState();
+		const source = {
+			registry: controller.registry,
+			subgraphs: graph.subgraphs
+		};
+		const viewSize = controller.viewSize.get() ?? {
+			width: 0,
+			height: 0
+		};
+		const options = resolveLiftOptions(option);
+		const to = liftCardGeometry(liftContentSize(source, node), viewSize, options).card;
+		const from = clampLiftStart(liftNodeScreenRect(source, controller.getViewport(), node), viewSize);
+		const config = resolveAnimationConfig(this.host.config()).lift;
+		return this.lift({
+			nodeId: node.id,
+			from,
+			to,
+			viewSize,
+			config
+		});
+	}
+	/** 抬升开场 run（票 22，21 §4）：卡片刻度由 request 给出；rAF 逐帧写卡片 inline
+	* transform/opacity（与背板淡入），终态/中断撤净（视图层退场从终态淡出）。 */
+	lift(request) {
+		this.settleCurrent("lift", "superseded");
+		const hostConfig = resolveAnimationConfig(this.host.config());
+		const duration = request.config.duration;
+		if (gatedByMode(hostConfig) || duration <= 0) return this.instant("lift", {
+			completed: true,
+			instant: true
+		});
+		const run = new ChannelRun("lift");
+		this.runs.set("lift", run);
+		const card = this.liftElement("[data-fl-lift]");
+		const backdrop = this.liftElement("[data-fl-lift-backdrop]");
+		const start = liftStartDescriptor({
+			shape: request.config.shape,
+			from: request.from,
+			to: request.to,
+			viewSize: request.viewSize,
+			fromScale: request.config.fromScale
+		});
+		const startTime = now();
+		applyLiftFrame(card(), backdrop(), start, 0);
+		run.onSettle(() => {
+			this.liftClock.cancel();
+			clearLiftFrame(card(), backdrop());
+			if (this.runs.get("lift") === run) this.runs.delete("lift");
+		});
+		const step = () => {
+			if (run.isSettled) return;
+			const elapsed = now() - startTime;
+			const progress = Math.min(1, elapsed / duration);
+			applyLiftFrame(card(), backdrop(), start, ANIM_EASING[request.config.easing](progress));
+			if (progress >= 1) {
+				run.settle({ completed: true });
+				return;
+			}
+			this.liftClock.schedule(step);
+		};
+		this.liftClock.schedule(step);
+		return run;
+	}
+	abort(reason, channel) {
+		if (channel !== void 0) {
+			this.settleCurrent(channel, reason);
+			return;
+		}
+		for (const run of [...this.runs.values()]) run.settle({
+			completed: false,
+			reason
+		});
+		this.runs.clear();
+		this.clearRemovalWindow();
+	}
+	nodeTransitionParams(nodeId) {
+		const state = this.activeEntry;
+		if (state !== void 0) return entryNodeParams(state, nodeId, now());
+		const pending = this.removalWindow;
+		return outOnly(pending !== void 0 && pending.ids.has(nodeId) ? pending.duration : 0);
+	}
+	pinnedNodeIds() {
+		return this.activeEntry?.pinned ?? EMPTY_IDS;
+	}
+	pinnedEdgeIds() {
+		return this.activeEntry?.pinnedEdges ?? EMPTY_IDS;
+	}
+	runOf(channel) {
+		return this.runs.get(channel);
+	}
+	beginGraph(plan) {
+		const run = new ChannelRun("graph");
+		this.runs.set("graph", run);
+		this.activeEntry = plan.entry;
+		const tracks = this.createTracks(plan);
+		run.onSettle(() => this.closeRun(run, plan, tracks));
+		this.scheduleFrames(run, plan, tracks);
+		return run;
+	}
+	createTracks(plan) {
+		const entry = plan.entry;
+		return {
+			edge: entry !== void 0 && plan.edgeIds.length > 0 ? createEdgeGrowth({
+				ids: plan.edgeIds,
+				config: plan.config,
+				start: entry.timeline.edgeStart,
+				mode: plan.edgeMode,
+				host: {
+					root: this.host.root,
+					controller: this.host.controller,
+					edgeShape: this.host.edgeShape
+				}
+			}) : void 0,
+			camera: plan.camera === void 0 ? void 0 : createCameraTrack(this.host.controller, plan.camera)
+		};
+	}
+	scheduleFrames(run, plan, tracks) {
+		const step = () => {
+			if (run.isSettled) return;
+			const elapsed = now() - plan.startTime;
+			tracks.edge?.update(elapsed);
+			tracks.camera?.update(elapsed);
+			if (elapsed >= graphEnd(plan, tracks.camera)) {
+				run.settle(tracks.camera?.interrupted === true ? {
+					completed: true,
+					cameraInterrupted: true
+				} : { completed: true });
+				return;
+			}
+			this.clock.schedule(step);
+		};
+		this.clock.schedule(step);
+	}
+	closeRun(run, plan, tracks) {
+		this.clock.cancel();
+		tracks.edge?.finish();
+		if (this.activeEntry === plan.entry) this.activeEntry = void 0;
+		if (this.runs.get("graph") === run) this.runs.delete("graph");
+	}
+	settleCurrent(channel, reason) {
+		const run = this.runs.get(channel);
+		if (run !== void 0) run.settle({
+			completed: false,
+			reason
+		});
+	}
+	instant(channel, result) {
+		const run = new ChannelRun(channel);
+		run.settle(result);
+		return run;
+	}
+	/** 卡片/背板元素惰性取（首帧前 Svelte 已冲刷；取不到=null，退场窗口删除后不写）。 */
+	liftElement(selector) {
+		let cached = null;
+		return () => {
+			cached ??= this.host.root()?.querySelector(selector) ?? null;
+			return cached;
+		};
+	}
+	clearRemovalWindow() {
+		if (this.removalWindow === void 0) return;
+		clearTimeout(this.removalWindow.timer);
+		this.removalWindow = void 0;
+	}
+	holdRemoval(ids, duration) {
+		this.clearRemovalWindow();
+		const timer = setTimeout(() => {
+			if (this.removalWindow?.timer === timer) this.removalWindow = void 0;
+		}, duration + 50);
+		this.removalWindow = {
+			ids: new Set(ids),
+			duration,
+			timer
+		};
+	}
+};
+/** 抬升帧写入（DOM）：卡片 transform/opacity + 背板 opacity；null=元素未挂载。 */
+function applyLiftFrame(card, backdrop, start, progress) {
+	if (card !== null) {
+		card.style.transformOrigin = start.origin;
+		card.style.transform = liftTransformOf(start, progress);
+		card.style.opacity = String(liftOpacityOf(start, progress));
+	}
+	if (backdrop !== null) backdrop.style.opacity = String(Math.min(1, Math.max(0, progress)));
+}
+/** 终态/中断撤净 inline 覆写（宿主 focus/dim CSS 不被压过——边覆写同款纪律）。 */
+function clearLiftFrame(card, backdrop) {
+	if (card !== null) {
+		card.style.transform = "";
+		card.style.transformOrigin = "";
+		card.style.opacity = "";
+	}
+	if (backdrop !== null) backdrop.style.opacity = "";
+}
+/** 工厂（CanvasView 挂载面）：host 的 props getter 在每次 run 起点读取。 */
+function createAnimationDriver(host) {
+	return new AnimationDriverImpl(host);
+}
+/** 节点过渡参数读取（CanvasNodes 用）：从 controller 驱动缝惰性取——无驱动层/
+* 非本驱动实现 → 零参数（DOM 与无动画时逐字相同）。 */
+function nodeTransitionParamsOf(controller, nodeId) {
+	return controller.animationDriver?.nodeTransitionParams?.(nodeId) ?? outOnly(0);
+}
+//#endregion
+//#region src/svelte/NodeContent.svelte
+var root$13 = $.from_html(`<div class="fl-node-content-body svelte-116evo2" data-fl-node-content=""><!></div>`);
+var $$css$15 = {
+	hash: "svelte-116evo2",
+	code: ".fl-node-content-body.svelte-116evo2 {position:relative;display:flex;flex:1;min-height:0;overflow:hidden;border-radius:0 0 5px 5px;}.fl-node-content-body.svelte-116evo2 > * {flex:1 1 auto;min-width:0;min-height:0;}"
+};
+function NodeContent($$anchor, $$props) {
+	$.push($$props, true);
+	$.append_styles($$anchor, $$css$15);
+	/** 内容区（票 04，自 CanvasNodes 抽出守 400 行红线）：content 档节点标题条以下
+	* 整块交宿主内容组件（nodeComponents[typeId]）填满——未注册=空内容区，不回退
+	* 三段式（内核几何/锚点已按 content 算，回退自相矛盾）。包裹默认不吞 pointer
+	* （画布拖动/框选照常）；需要交互的内容用 satelliteIsolation 自断，图片自设
+	* draggable=false。1px 边框含在节点盒内——组件根经直接子代选择器拉伸填满。
+	* 票 20：`lod`（'full'|'mid'）原样透传——低配档整块不挂，故无 'low'。 */
+	let readOnly = $.prop($$props, "readOnly", 3, false), lod = $.prop($$props, "lod", 3, "full");
+	var div = root$13();
+	var node_1 = $.child(div);
+	var consequent = ($$anchor) => {
+		const Content = $.derived(() => $$props.component);
+		var fragment = $.comment();
+		var node_2 = $.first_child(fragment);
+		$.component(node_2, () => $.get(Content), ($$anchor, Content_1) => {
+			Content_1($$anchor, {
+				get id() {
+					return $$props.node.id;
+				},
+				get typeId() {
+					return $$props.node.typeId;
+				},
+				get data() {
+					return $$props.node.data;
+				},
+				get selected() {
+					return $$props.selected;
+				},
+				get width() {
+					return $$props.width;
+				},
+				get height() {
+					return $$props.height;
+				},
+				get readOnly() {
+					return readOnly();
+				},
+				get lod() {
+					return lod();
+				}
+			});
+		});
+		$.append($$anchor, fragment);
+	};
+	$.if(node_1, ($$render) => {
+		if ($$props.component !== void 0) $$render(consequent);
+	});
+	$.reset(div);
+	$.append($$anchor, div);
 	$.pop();
 }
 //#endregion
@@ -2681,21 +4127,120 @@ function isIsolatedEventTarget(target) {
 	return target.closest("[data-fl-satellite],[data-fl-widget]") !== null;
 }
 //#endregion
+//#region src/svelte/NodeHeader.svelte
+var root$12 = $.from_html(`<button><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true" class="svelte-175hdyo"><path d="M2 3.5 L5 6.5 L8 3.5" fill="none" stroke="currentColor" stroke-width="1.5"></path></svg></button>`);
+var root_1$10 = $.from_html(`<div class="fl-node-header svelte-175hdyo" data-fl-node-header=""><!> <span class="fl-node-title svelte-175hdyo"> </span> <span class="fl-node-badge svelte-175hdyo" data-fl-node-badge="" aria-hidden="true"></span></div>`);
+var $$css$14 = {
+	hash: "svelte-175hdyo",
+	code: "\n  /* 标题条与折叠钮样式（票 26/22 原规则随件迁入；节点根作用域经 :global 祖先\n   * 选择器衔接——DOM 类名不变）。盒契约：kernel 高=标题条 24+端口行 20×行数+\n   * Σ行高+块尾 8，CSS 不得增减。 */.fl-node-header.svelte-175hdyo {display:flex;align-items:center;gap:4px;padding:0 10px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fl-node-header-fg, #334155);font-weight:600;\n    /* 状态徽章位的 absolute 锚（票 33 结构位） */position:relative;\n    /* 类别色标题带（票 22 原型三版对比裁定=tint 档；owner 过目返工：比例 token 化\n     * 浅 40%/深 30%——深色下降浊去「土」）：词表 def.color 经 --fl-node-cat 注入，\n     * 与节点底色 color-mix 混成自适应染色带（浅深两套通吃、任意宿主色下标题字\n     * 可读）；未声明=transparent 无染色（中性，ComfyUI 全中性先例）。边框不吃\n     * 类别色（照 ComfyUI）。原型对比页 playground/theme.html。\n     * 信任面：color 不拼 token 名（无 typeId 的形状守卫必要）——坏值=color-mix\n     * 无效→background 回退初始透明，不炸不漏色（宿主数据不设信姿态）。 */background:color-mix(\n      in srgb,\n      var(--fl-node-cat, transparent) var(--fl-node-cat-mix, 40%),\n      transparent\n    );}\n  /* 折叠开关（票 26）：标题条内 16px 命中区、图标随标题字色（currentColor——\n   * 零裸色值红线）；折叠态箭头右指（展开下指）——纯装饰旋转变换，几何不变 */.fl-node-collapse.svelte-175hdyo {display:flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px;padding:0;border:none;background:transparent;color:inherit;cursor:pointer;}.fl-node-collapse.svelte-175hdyo svg:where(.svelte-175hdyo) {transform:rotate(0deg);}.fl-node.fl-node-collapsed .fl-node-collapse.svelte-175hdyo svg:where(.svelte-175hdyo) {transform:rotate(-90deg);}\n  /* 标题字面（票 26 独立成 span——标题条复合体 chevron+标题后文本锚点单一）：\n   * flex 子项溢出省略需要 min-width:0 收缩 */.fl-node-title.svelte-175hdyo {min-width:0;overflow:hidden;text-overflow:ellipsis;}\n  /* 节点状态结构位（票 28 裁定、票 33 入库）：结构 CSS 入库、视觉面零预置（色/动效\n   * 全宿主 CSS——宿主不写即不可见）；几何不变——徽章=纯结构钩（空 span 零内容\n   * 约定，宿主 CSS ::after 或直填——absolute 锚需标题条 position:relative）。 */.fl-node-badge.svelte-175hdyo {position:absolute;right:8px;top:50%;translate:0 -50%;width:10px;height:10px;border-radius:50%;pointer-events:none;}"
+};
+function NodeHeader($$anchor, $$props) {
+	$.append_styles($$anchor, $$css$14);
+	/** 节点标题条内部件（票 14 自 CanvasNodes 抽出守 400 行红线）：标题条=折叠
+	* chevron（三段形且非只读才供件——折叠写图，只读姿态下不渲染）+显示名+状态
+	* 徽章位。事件隔离沿用 canvas 侧统裁（panYield=平移态让位，否则七件自吞——
+	* satelliteIsolation 机制复用）。DOM 形与票 26/33 基线逐字一致（类/标记/高度
+	* 不变，chevon 仅由 showCollapse 控制在场）。 */
+	let panYield = $.prop($$props, "panYield", 3, false);
+	/** 三段形且非只读（折叠写图——只读下不供件）。 */
+	/** 折叠钮两态 aria-label（labels 覆写贯入）。 */
+	/** 平移态让位（不吞——转发画布起平移）。 */
+	/** 隔离展开面：平移态让位（不吞），常态全吞。 */
+	const isolation = $.derived(() => panYield() ? {} : satelliteIsolation);
+	var div = root_1$10();
+	let styles;
+	var node = $.child(div);
+	var consequent = ($$anchor) => {
+		var button = root$12();
+		$.attribute_effect(button, () => ({
+			type: "button",
+			class: "fl-node-collapse",
+			"data-fl-collapse": $$props.nodeId,
+			"aria-label": $$props.collapsed ? $$props.expandLabel : $$props.collapseLabel,
+			"aria-expanded": !$$props.collapsed,
+			...$.get(isolation),
+			onclick: $$props.onToggle
+		}), void 0, void 0, void 0, "svelte-175hdyo");
+		$.append($$anchor, button);
+	};
+	$.if(node, ($$render) => {
+		if ($$props.showCollapse) $$render(consequent);
+	});
+	var span = $.sibling(node, 2);
+	var text = $.only_child(span, true);
+	$.next(2);
+	$.reset(div);
+	$.template_effect(() => {
+		styles = $.set_style(div, "", styles, { height: `${NODE_HEADER_HEIGHT ?? ""}px` });
+		$.set_text(text, $$props.title);
+	});
+	$.append($$anchor, div);
+}
+//#endregion
+//#region src/svelte/NodePortRows.svelte
+var root$11 = $.from_html(`<span class="fl-port-label svelte-ryzpnh"> </span>`);
+var root_1$9 = $.from_html(`<span class="fl-port-label fl-port-label-out svelte-ryzpnh"> </span>`);
+var root_2$7 = $.from_html(`<div class="fl-node-port-row svelte-ryzpnh"><!> <!></div>`);
+var root_3$6 = $.from_html(`<div class="fl-node-ports svelte-ryzpnh"></div>`);
+var $$css$13 = {
+	hash: "svelte-ryzpnh",
+	code: ".fl-node-ports.svelte-ryzpnh {display:flex;flex-direction:column;flex:none;}.fl-node-port-row.svelte-ryzpnh {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 8px;flex:none;min-width:0;}.fl-port-label.svelte-ryzpnh {max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fl-fg-muted, #64748b);font-size:12px;}.fl-port-label-out.svelte-ryzpnh {text-align:right;}"
+};
+function NodePortRows($$anchor, $$props) {
+	$.append_styles($$anchor, $$css$13);
+	var div = root_3$6();
+	$.each(div, 21, () => $$props.rows, $.index, ($$anchor, row) => {
+		var div_1 = root_2$7();
+		let styles;
+		var node = $.child(div_1);
+		var consequent = ($$anchor) => {
+			var span = root$11();
+			var text = $.only_child(span, true);
+			$.template_effect(() => {
+				$.set_attribute(span, "data-fl-port-label", `in:${$.get(row).input.portId ?? ""}`);
+				$.set_text(text, $.get(row).input.label);
+			});
+			$.append($$anchor, span);
+		};
+		$.if(node, ($$render) => {
+			if ($.get(row).input !== void 0) $$render(consequent);
+		});
+		var node_1 = $.sibling(node, 2);
+		var consequent_1 = ($$anchor) => {
+			var span_1 = root_1$9();
+			var text_1 = $.only_child(span_1, true);
+			$.template_effect(() => {
+				$.set_attribute(span_1, "data-fl-port-label", `out:${$.get(row).output.portId ?? ""}`);
+				$.set_text(text_1, $.get(row).output.label);
+			});
+			$.append($$anchor, span_1);
+		};
+		$.if(node_1, ($$render) => {
+			if ($.get(row).output !== void 0) $$render(consequent_1);
+		});
+		$.reset(div_1);
+		$.template_effect(() => styles = $.set_style(div_1, "", styles, { height: `${PORT_ROW_HEIGHT ?? ""}px` }));
+		$.append($$anchor, div_1);
+	});
+	$.reset(div);
+	$.append($$anchor, div);
+}
+//#endregion
 //#region src/svelte/WidgetControl.svelte
-var root$8 = $.from_html(`<input class="fl-widget-input svelte-p6enxa" type="text"/>`);
-var root_1$7 = $.from_html(`<input class="fl-widget-input svelte-p6enxa" type="number"/>`);
+var root$10 = $.from_html(`<input class="fl-widget-input svelte-p6enxa" type="text"/>`);
+var root_1$8 = $.from_html(`<input class="fl-widget-input svelte-p6enxa" type="number"/>`);
 var root_2$6 = $.from_html(`<input class="fl-widget-check svelte-p6enxa" type="checkbox"/>`);
-var root_3$6 = $.from_html(`<option> </option>`);
-var root_4$2 = $.from_html(`<select class="fl-widget-input svelte-p6enxa"></select>`);
-var root_5$2 = $.from_html(`<textarea class="fl-widget-input fl-widget-textarea svelte-p6enxa"></textarea>`);
-var root_6$1 = $.from_html(`<code class="fl-widget-json svelte-p6enxa" data-fl-widget-json=""> </code>`);
-var $$css$10 = {
+var root_3$5 = $.from_html(`<option> </option>`);
+var root_4$1 = $.from_html(`<select class="fl-widget-input svelte-p6enxa"></select>`);
+var root_5$1 = $.from_html(`<textarea class="fl-widget-input fl-widget-textarea svelte-p6enxa"></textarea>`);
+var root_6 = $.from_html(`<code class="fl-widget-json svelte-p6enxa" data-fl-widget-json=""> </code>`);
+var $$css$12 = {
 	hash: "svelte-p6enxa",
 	code: "\n  /* 控件自持样式（两消费方共用面）：填满包裹格；user-select 覆写——宿主节点/面板\n   * 画布域 user-select:none 会杀输入框内文本选择（票 21 供件面）。token 全部\n   * 「宿主可定制+缺省」形态（复用 --fl-panel-* 系，票 07 面板视觉延续）。 */.fl-widget-input.svelte-p6enxa {box-sizing:border-box;width:100%;height:100%;min-width:0;padding:var(--fl-panel-space-xs, 2px) var(--fl-panel-space-sm, 5px);border:1px solid var(--fl-panel-border, #e2e8f0);border-radius:var(--fl-panel-radius, 4px);font:inherit;color:inherit;background:var(--fl-panel-bg, #ffffff);user-select:text;}.fl-widget-input.svelte-p6enxa:focus {outline:2px solid color-mix(in srgb, var(--fl-selection, #2563eb) 45%, transparent);outline-offset:-1px;}.fl-widget-check.svelte-p6enxa {accent-color:var(--fl-selection, #2563eb);margin:0;}\n  /* textarea：节点体内由行高定高（kernel 3 行=72px）；面板侧无定高容器——\n   * min-height 给出 3 行固有高（票 07 面板多行形态延续）。resize 走令牌：\n   * 面板侧允许竖向拖调（票 07 原行为），节点体内禁调（盒契约——DOM 盒=kernel 矩形）。 */.fl-widget-textarea.svelte-p6enxa {resize:var(--fl-widget-resize, none);min-height:58px;}.fl-widget-json.svelte-p6enxa {overflow-wrap:anywhere;font-family:ui-monospace, monospace;font-size:var(--fl-panel-font-size-muted, 11px);color:var(--fl-fg-muted, #94a3b8);user-select:text;}"
 };
 function WidgetControl($$anchor, $$props) {
 	$.push($$props, true);
-	$.append_styles($$anchor, $$css$10);
+	$.append_styles($$anchor, $$css$12);
 	/** WidgetControl=widget 控件分发链内部件（票 21 自 PropertiesPanel 抽出——属性面板
 	* 与节点体两消费方同源单实现，票 07 契约零改）：注册位指名覆盖（kind→组件）>
 	* 内建通用五型（text/number/boolean/enum/textarea）>未注册 kind 只读 JSON 回退
@@ -2703,16 +4248,24 @@ function WidgetControl($$anchor, $$props) {
 	* 失焦或 Enter、布尔/枚举即点即提交、长文本失焦提交——Enter 是插行不是提交），
 	* 调用方接 controller.setNodeData（恰一张快照可撤销）；控件本地键入态不进 undo。
 	* 事件隔离归调用方包裹层（面板=satelliteIsolation、节点体=widget 行隔离+标记
-	* 分名 data-fl-widget——机制复用票内裁定）。 */
-	let components = $.prop($$props, "components", 19, () => ({}));
+	* 分名 data-fl-widget——机制复用票内裁定）。票 14 增只读姿态：内建五型 disabled
+	* （值可见、盒高不变）+onCommit 兜底 no-op；自定义组件收加性 readOnly prop。 */
+	let components = $.prop($$props, "components", 19, () => ({})), readOnly = $.prop($$props, "readOnly", 3, false);
 	/** 当前值（节点 data 键现值）。 */
 	/** 词表 widget 描述（型/约束/值域）。 */
 	/** 提交单口（值已定的 change 一次调用）。 */
 	/** 自定义 widget 注册位（kind→组件）——覆盖内建通用件（PropertiesPanel 同形）。 */
+	/** 只读姿态（票 14）：内建五型 disabled（值可见、盒高不变）；onCommit 兜底
+	* no-op；自定义组件从 WidgetComponentProps 收 readOnly prop 自决只读脸。 */
 	const label = $.derived(() => $$props.def.label ?? $$props.def.name);
 	const Custom = $.derived(() => components()[$$props.def.kind]);
+	/** 提交兜底（只读下恒 no-op——disabled 原生拦之外的第二道；自定义组件同路）。 */
+	function commit(v) {
+		if (readOnly()) return;
+		$$props.onCommit(v);
+	}
 	function commitText(e) {
-		$$props.onCommit(e.currentTarget.value);
+		commit(e.currentTarget.value);
 	}
 	/** number 提交：空/非法不写不炸、控件回显现值（DOM 值已被改而 data 未动）。 */
 	function commitNumber(e) {
@@ -2721,17 +4274,17 @@ function WidgetControl($$anchor, $$props) {
 			e.currentTarget.value = widgetTextValue($$props.value);
 			return;
 		}
-		$$props.onCommit(parsed);
+		commit(parsed);
 	}
 	function commitChecked(e) {
-		$$props.onCommit(e.currentTarget.checked);
+		commit(e.currentTarget.checked);
 	}
 	/** enum 提交面=描述 options 值域（宿主数据不设信）：现值离群时 select 空显不炸，
 	* 变更值不在 options（含空选的空串）不写零快照。 */
 	function commitSelected(e) {
 		const next = e.currentTarget.value;
 		if (!$$props.def.options?.includes(next)) return;
-		$$props.onCommit(next);
+		commit(next);
 	}
 	var fragment = $.comment();
 	var node = $.first_child(fragment);
@@ -2746,25 +4299,27 @@ function WidgetControl($$anchor, $$props) {
 				get def() {
 					return $$props.def;
 				},
-				get onCommit() {
-					return $$props.onCommit;
+				onCommit: commit,
+				get readOnly() {
+					return readOnly();
 				}
 			});
 		});
 		$.append($$anchor, fragment_1);
 	};
 	var consequent_1 = ($$anchor) => {
-		var input = root$8();
+		var input = root$10();
 		$.remove_input_defaults(input);
 		$.template_effect(($0) => {
 			$.set_attribute(input, "aria-label", $.get(label));
 			$.set_value(input, $0);
+			input.disabled = readOnly();
 		}, [() => widgetTextValue($$props.value)]);
 		$.delegated("change", input, commitText);
 		$.append($$anchor, input);
 	};
 	var consequent_2 = ($$anchor) => {
-		var input_1 = root_1$7();
+		var input_1 = root_1$8();
 		$.remove_input_defaults(input_1);
 		$.template_effect(($0) => {
 			$.set_attribute(input_1, "aria-label", $.get(label));
@@ -2772,6 +4327,7 @@ function WidgetControl($$anchor, $$props) {
 			$.set_attribute(input_1, "min", $$props.def.min);
 			$.set_attribute(input_1, "max", $$props.def.max);
 			$.set_attribute(input_1, "step", $$props.def.step);
+			input_1.disabled = readOnly();
 		}, [() => widgetTextValue($$props.value)]);
 		$.delegated("change", input_1, commitNumber);
 		$.append($$anchor, input_1);
@@ -2782,14 +4338,15 @@ function WidgetControl($$anchor, $$props) {
 		$.template_effect(() => {
 			$.set_attribute(input_2, "aria-label", $.get(label));
 			$.set_checked(input_2, $$props.value === true);
+			input_2.disabled = readOnly();
 		});
 		$.delegated("change", input_2, commitChecked);
 		$.append($$anchor, input_2);
 	};
 	var consequent_4 = ($$anchor) => {
-		var select = root_4$2();
+		var select = root_4$1();
 		$.each(select, 20, () => $$props.def.options ?? [], (opt) => opt, ($$anchor, opt) => {
-			var option = root_3$6();
+			var option = root_3$5();
 			var text = $.only_child(option, true);
 			var option_value = {};
 			$.template_effect(() => {
@@ -2803,23 +4360,25 @@ function WidgetControl($$anchor, $$props) {
 		$.init_select(select);
 		$.template_effect(($0) => {
 			$.set_attribute(select, "aria-label", $.get(label));
+			select.disabled = readOnly();
 			if (select_value !== (select_value = $0)) select.value = (select.__value = select_value) ?? "", $.select_option(select, select_value);
 		}, [() => widgetTextValue($$props.value)]);
 		$.delegated("change", select, commitSelected);
 		$.append($$anchor, select);
 	};
 	var consequent_5 = ($$anchor) => {
-		var textarea = root_5$2();
+		var textarea = root_5$1();
 		$.remove_textarea_child(textarea);
 		$.template_effect(($0) => {
 			$.set_attribute(textarea, "aria-label", $.get(label));
 			$.set_value(textarea, $0);
+			textarea.disabled = readOnly();
 		}, [() => widgetTextValue($$props.value)]);
 		$.delegated("change", textarea, commitText);
 		$.append($$anchor, textarea);
 	};
 	var alternate = ($$anchor) => {
-		var code = root_6$1();
+		var code = root_6();
 		var text_1 = $.only_child(code, true);
 		$.template_effect(($0) => $.set_text(text_1, $0), [() => JSON.stringify($$props.value ?? null)]);
 		$.append($$anchor, code);
@@ -2838,23 +4397,76 @@ function WidgetControl($$anchor, $$props) {
 }
 $.delegate(["change"]);
 //#endregion
+//#region src/svelte/NodeWidgetRows.svelte
+var root$9 = $.from_html(`<div><span class="fl-node-widget-label svelte-hwrvzg"> </span> <span class="fl-node-widget-field svelte-hwrvzg"><!></span></div>`);
+var root_1$7 = $.from_html(`<div class="fl-node-widgets svelte-hwrvzg"></div>`);
+var $$css$11 = {
+	hash: "svelte-hwrvzg",
+	code: ".fl-node-widgets.svelte-hwrvzg {display:flex;flex-direction:column;flex:1;min-height:0;}.fl-node-widget.svelte-hwrvzg {display:flex;align-items:center;gap:6px;padding:0 10px;flex:none;}.fl-node-widget-label.svelte-hwrvzg {flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fl-fg-muted, #64748b);font-size:12px;}.fl-node-widget-field.svelte-hwrvzg {flex:1;min-width:0;height:100%;display:flex;align-items:center;justify-content:flex-end;}"
+};
+function NodeWidgetRows($$anchor, $$props) {
+	$.push($$props, true);
+	$.append_styles($$anchor, $$css$11);
+	/** widget 行块内部件（票 21；票 20 自 CanvasNodes 抽出守 400 行红线）：隔离
+	* 包裹层（satelliteIsolation 机制复用 + data-fl-widget 标记分名；平移态让位
+	* 不吞——画布起平移）+ 内建/自定义控件。只在全量档渲染（19 §3）。 */
+	let components = $.prop($$props, "components", 19, () => ({})), readOnly = $.prop($$props, "readOnly", 3, false), panYield = $.prop($$props, "panYield", 3, false);
+	/** 节点 data 袋（控件值读取面；提交走 onChange 命令式回写）。 */
+	/** 自定义 widget 注册位（kind→组件）。 */
+	/** 只读姿态（票 14）：控件 disabled、值可见。 */
+	/** 平移态让位（票 21 R1）：true=不吞 pointer（画布起平移）。 */
+	/** 隔离展开面：平移态让位（不吞），常态全吞。 */
+	const isolation = $.derived(() => panYield() ? {} : satelliteIsolation);
+	var div = root_1$7();
+	let styles;
+	$.each(div, 21, () => $$props.widgets, (w) => w.name, ($$anchor, w) => {
+		var div_1 = root$9();
+		$.attribute_effect(div_1, ($0) => ({
+			class: "fl-node-widget",
+			"data-fl-widget": $.get(w).name,
+			...$.get(isolation),
+			[$.STYLE]: { height: $0 }
+		}), [() => `${widgetRowHeight($.get(w)) ?? ""}px`], void 0, void 0, "svelte-hwrvzg");
+		var span = $.child(div_1);
+		var text = $.only_child(span, true);
+		var span_1 = $.sibling(span, 2);
+		WidgetControl($.child(span_1), {
+			get value() {
+				return $$props.data[$.get(w).name];
+			},
+			get def() {
+				return $.get(w);
+			},
+			get components() {
+				return components();
+			},
+			onCommit: (value) => $$props.onChange($.get(w).name, value),
+			get readOnly() {
+				return readOnly();
+			}
+		});
+		$.reset(span_1);
+		$.reset(div_1);
+		$.template_effect(() => $.set_text(text, $.get(w).label ?? $.get(w).name));
+		$.append($$anchor, div_1);
+	});
+	$.reset(div);
+	$.template_effect(() => styles = $.set_style(div, "", styles, { "padding-bottom": `${WIDGET_BLOCK_TAIL ?? ""}px` }));
+	$.append($$anchor, div);
+	$.pop();
+}
+//#endregion
 //#region src/svelte/CanvasNodes.svelte
-var root$7 = $.from_html(`<button><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true" class="svelte-a4vsv2"><path d="M2 3.5 L5 6.5 L8 3.5" fill="none" stroke="currentColor" stroke-width="1.5"></path></svg></button>`);
-var root_1$6 = $.from_html(`<span class="fl-port-label svelte-a4vsv2"> </span>`);
-var root_2$5 = $.from_html(`<span class="fl-port-label fl-port-label-out svelte-a4vsv2"> </span>`);
-var root_3$5 = $.from_html(`<div class="fl-node-port-row svelte-a4vsv2"><!> <!></div>`);
-var root_4$1 = $.from_html(`<div class="fl-node-ports svelte-a4vsv2"></div>`);
-var root_5$1 = $.from_html(`<div><span class="fl-node-widget-label svelte-a4vsv2"> </span> <span class="fl-node-widget-field svelte-a4vsv2"><!></span></div>`);
-var root_6 = $.from_html(`<div class="fl-node-widgets svelte-a4vsv2"></div>`);
-var root_7 = $.from_html(`<div class="fl-node-progress svelte-a4vsv2" data-fl-node-progress="" aria-hidden="true"><div class="fl-node-progress-fill svelte-a4vsv2" data-fl-node-progress-fill=""></div></div>`);
-var root_8 = $.from_html(`<div role="group"><div class="fl-node-header svelte-a4vsv2" data-fl-node-header=""><!> <span class="fl-node-title svelte-a4vsv2"> </span> <span class="fl-node-badge svelte-a4vsv2" data-fl-node-badge="" aria-hidden="true"></span></div> <!> <!> <!></div>`);
-var $$css$9 = {
+var root$8 = $.from_html(`<div class="fl-node-progress svelte-a4vsv2" data-fl-node-progress="" aria-hidden="true"><div class="fl-node-progress-fill svelte-a4vsv2" data-fl-node-progress-fill=""></div></div>`);
+var root_1$6 = $.from_html(`<!> <!> <!> <!> <!>`, 1);
+var root_2$5 = $.from_html(`<div role="group"><!></div>`);
+var $$css$10 = {
 	hash: "svelte-a4vsv2",
-	code: ".fl-node.svelte-a4vsv2 {position:absolute;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;padding:0;border:1px solid var(--fl-node-border, #cbd5e1);border-radius:var(--fl-node-radius, 6px);background:var(--fl-node-bg, #ffffff);color:var(--fl-node-fg, #334155);font:var(--fl-node-font-size, 13px)/1.4 system-ui, sans-serif;box-shadow:var(--fl-node-shadow, 0 1px 2px rgb(15 23 42 / 8%));user-select:none;box-sizing:border-box;}.fl-node.fl-selected.svelte-a4vsv2 {border-color:var(--fl-selection, #2563eb);box-shadow:0 0 0 2px color-mix(in srgb, var(--fl-selection, #2563eb) 25%, transparent);}\n  /* 子图占位（票 10）：虚线边+浅底与普通节点可辨；边界代理同风格弱化。\n   * 保留型不供件（合成 def 无 widgets）——恒标题条形。 */.fl-node[data-fl-type='fl:subgraph'].svelte-a4vsv2,\n  .fl-node[data-fl-type='fl:subgraph-input'].svelte-a4vsv2,\n  .fl-node[data-fl-type='fl:subgraph-output'].svelte-a4vsv2 {border-style:dashed;background:var(--fl-subgraph-bg, rgb(37 99 235 / 4%));color:var(--fl-subgraph-fg, #475569);}\n  /* 三段形标记（票 21）：fl-node-rich=有 widgets 的语义位（测试/查询消费；排版\n   * 统一形化后无独立规则）——盒契约：kernel 高=标题条 24+端口行 20×行数+Σ行高+\n   * 块尾 8，CSS 不得增减。 */.fl-node-header.svelte-a4vsv2 {display:flex;align-items:center;gap:4px;padding:0 10px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fl-node-header-fg, #334155);font-weight:600;\n    /* 状态徽章位的 absolute 锚（票 33 结构位） */position:relative;\n    /* 类别色标题带（票 22 原型三版对比裁定=tint 档；owner 过目返工：比例 token 化\n     * 浅 40%/深 30%——深色下降浊去「土」）：词表 def.color 经 --fl-node-cat 注入，\n     * 与节点底色 color-mix 混成自适应染色带（浅深两套通吃、任意宿主色下标题字\n     * 可读）；未声明=transparent 无染色（中性，ComfyUI 全中性先例）。边框不吃\n     * 类别色（照 ComfyUI）。原型对比页 playground/theme.html。\n     * 信任面：color 不拼 token 名（无 typeId 的形状守卫必要）——坏值=color-mix\n     * 无效→background 回退初始透明，不炸不漏色（宿主数据不设信姿态）。 */background:color-mix(\n      in srgb,\n      var(--fl-node-cat, transparent) var(--fl-node-cat-mix, 40%),\n      transparent\n    );}.fl-node-ports.svelte-a4vsv2 {display:flex;flex-direction:column;flex:none;}.fl-node-port-row.svelte-a4vsv2 {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 8px;flex:none;min-width:0;}.fl-port-label.svelte-a4vsv2 {max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fl-fg-muted, #64748b);font-size:12px;}\n  /* 折叠开关（票 26）：标题条内 16px 命中区、图标随标题字色（currentColor——\n   * 零裸色值红线）；折叠态箭头右指（展开下指）——纯装饰旋转变换，几何不变 */.fl-node-collapse.svelte-a4vsv2 {display:flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px;padding:0;border:none;background:transparent;color:inherit;cursor:pointer;}.fl-node-collapse.svelte-a4vsv2 svg:where(.svelte-a4vsv2) {transform:rotate(0deg);}.fl-node.fl-node-collapsed.svelte-a4vsv2 .fl-node-collapse:where(.svelte-a4vsv2) svg:where(.svelte-a4vsv2) {transform:rotate(-90deg);}\n  /* 标题字面（票 26 独立成 span——标题条复合体 chevron+标题后文本锚点单一）：\n   * flex 子项溢出省略需要 min-width:0 收缩 */.fl-node-title.svelte-a4vsv2 {min-width:0;overflow:hidden;text-overflow:ellipsis;}.fl-port-label-out.svelte-a4vsv2 {text-align:right;}.fl-node-widgets.svelte-a4vsv2 {display:flex;flex-direction:column;flex:1;min-height:0;}.fl-node-widget.svelte-a4vsv2 {display:flex;align-items:center;gap:6px;padding:0 10px;flex:none;}.fl-node-widget-label.svelte-a4vsv2 {flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fl-fg-muted, #64748b);font-size:12px;}.fl-node-widget-field.svelte-a4vsv2 {flex:1;min-width:0;height:100%;display:flex;align-items:center;justify-content:flex-end;}\n  /* 节点状态结构位（票 28 裁定、票 33 入库）：结构 CSS 入库、视觉面零预置（色/动效\n   * 全宿主 CSS——宿主不写即不可见）；几何不变——两位皆既有盒内 overlay 零高度，\n   * kernel nodeSize 不知情（盒契约），断言节点高不随状态/结构位变。徽章=纯结构钩\n   * （空 span 零内容约定，宿主 CSS ::after 或直填——absolute 锚需标题条\n   * position:relative，见上方 .fl-node-header 主规则）；进度条=fill 消费约定变量键\n   * progress（width 吃 --fl-state-progress——键在场才渲染位，CanvasNodes 模板）。 */.fl-node-badge.svelte-a4vsv2 {position:absolute;right:8px;top:50%;translate:0 -50%;width:10px;height:10px;border-radius:50%;pointer-events:none;}.fl-node-progress.svelte-a4vsv2 {position:absolute;left:0;right:0;bottom:0;height:4px;overflow:hidden;border-radius:0 0 5px 5px;pointer-events:none;}.fl-node-progress-fill.svelte-a4vsv2 {height:100%;width:var(--fl-state-progress, 0);}"
+	code: ".fl-node.svelte-a4vsv2 {position:absolute;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;padding:0;border:1px solid var(--fl-node-border, #cbd5e1);border-radius:var(--fl-node-radius, 6px);background:var(--fl-node-bg, #ffffff);color:var(--fl-node-fg, #334155);font:var(--fl-node-font-size, 13px)/1.4 system-ui, sans-serif;box-shadow:var(--fl-node-shadow, 0 1px 2px rgb(15 23 42 / 8%));user-select:none;box-sizing:border-box;}.fl-node.fl-selected.svelte-a4vsv2 {border-color:var(--fl-selection, #2563eb);box-shadow:0 0 0 2px color-mix(in srgb, var(--fl-selection, #2563eb) 25%, transparent);}\n  /* 低配档（票 20，19 §3）：库侧**唯一**视觉动作=去阴影（3000 个模糊阴影是绘制\n   * 成本）；其余视觉全归宿主 CSS（[data-fl-lod='low']+--fl-node-cat）。选中态\n   * 在 selectionFull:false 时仍可落低配根——本规则在选中规则之后压掉阴影，只留\n   * 描边（选中视觉）。 */.fl-node.fl-node-lod-low.svelte-a4vsv2 {box-shadow:none;}\n  /* 子图占位（票 10）：虚线边+浅底与普通节点可辨；边界代理同风格弱化。\n   * 保留型不供件（合成 def 无 widgets）——恒标题条形。 */.fl-node[data-fl-type='fl:subgraph'].svelte-a4vsv2,\n  .fl-node[data-fl-type='fl:subgraph-input'].svelte-a4vsv2,\n  .fl-node[data-fl-type='fl:subgraph-output'].svelte-a4vsv2 {border-style:dashed;background:var(--fl-subgraph-bg, rgb(37 99 235 / 4%));color:var(--fl-subgraph-fg, #475569);}\n  /* 三段形标记（票 21）：fl-node-rich=有 widgets 的语义位（测试/查询消费；排版\n   * 统一形化后无独立规则）——盒契约：kernel 高=标题条 24+端口行 20×行数+Σ行高+\n   * 块尾 8，CSS 不得增减（标题条/折叠钮/徽章样式随 NodeHeader 迁入，行块样式\n   * 随 NodePortRows/NodeWidgetRows 迁入）。 */\n  /* 进度条结构位（票 28 裁定、票 33 入库；徽章位样式随 NodeHeader 迁入）：\n   * fill 消费约定变量键 progress（width 吃 --fl-state-progress——键在场才渲染位，\n   * CanvasNodes 模板）；几何不变——既有盒内 overlay 零高度，kernel nodeSize\n   * 不知情（盒契约）。 */.fl-node-progress.svelte-a4vsv2 {position:absolute;left:0;right:0;bottom:0;height:4px;overflow:hidden;border-radius:0 0 5px 5px;pointer-events:none;}.fl-node-progress-fill.svelte-a4vsv2 {height:100%;width:var(--fl-state-progress, 0);}"
 };
 function CanvasNodes($$anchor, $$props) {
 	$.push($$props, true);
-	$.append_styles($$anchor, $$css$9);
+	$.append_styles($$anchor, $$css$10);
 	/** CanvasNodes=节点渲染内部件（票 21 自 CanvasView 抽出守 400 行红线——CanvasLinks
 	* 先例；不出 barrel）。票 22 chrome 统一形：全部节点=标题条+端口标签行+widget 行
 	* 三段可选叠加（退化居中单行形收编——观感统一归本票；零端口零控件=仅标题条）。
@@ -2878,166 +4490,203 @@ function CanvasNodes($$anchor, $$props) {
 	* 形状守卫）+结构位两件（徽章恒渲染纯结构钩/进度条 vars.progress 键在场才渲
 	* 染）——几何不变：两位皆既有盒内 overlay 零高度，nodeSize 不知情。票 50 增
 	* aria 面：节点根 role="group"+aria-label=displayNodeTitle 单源+DOM id
-	* （aria-activedescendant 引用面）；折叠钮两态文案经 labels 覆写贯入。 */
-	let panYield = $.prop($$props, "panYield", 3, false), widgetComponents = $.prop($$props, "widgetComponents", 19, () => ({})), idPrefix = $.prop($$props, "idPrefix", 3, "fl-node"), collapseLabel = $.prop($$props, "collapseLabel", 3, "折叠节点"), expandLabel = $.prop($$props, "expandLabel", 3, "放开节点");
+	* （aria-activedescendant 引用面）；折叠钮两态文案经 labels 覆写贯入。票 13 增
+	* 聚焦/调暗属性钩：focus prop 逐元素自查落节点根 data-fl-focus/data-fl-dim（纯
+	* 呈现零内建视觉）。票 04 增富内容档：词表 chrome:'content' 型恒渲染标题条（节点
+	* 身份优先——用户裁定），标题条以下内容区交 nodeComponents[typeId] 组件填满；无
+	* 端口行/widget 行/折叠钮；未注册组件=空内容区（不回退三段式——内核几何/锚点已
+	* 按 content 算）。默认档 DOM 零变化（无 data-fl-chrome 钩）。票 14 增只读姿态：
+	* readOnly prop 下折叠 chevron 不渲染（标题条抽 NodeHeader 内件）；供件原样收
+	* readOnly（widget 五型 disabled、内容组件加性 prop），DOM/盒契约其余零变化。票 20
+	* 增缩放档（19 §3）：实际档位=基准档∪逐节点回全量集；低配根零子树（只去阴影，
+	* 视觉全宿主 CSS）、中间档=标题条+内容、全量档逐字如旧；行块抽 NodePortRows/
+	* NodeWidgetRows 守 400 行红线。 */
+	let panYield = $.prop($$props, "panYield", 3, false), widgetComponents = $.prop($$props, "widgetComponents", 19, () => ({})), nodeComponents = $.prop($$props, "nodeComponents", 19, () => ({})), idPrefix = $.prop($$props, "idPrefix", 3, "fl-node"), collapseLabel = $.prop($$props, "collapseLabel", 3, "折叠节点"), expandLabel = $.prop($$props, "expandLabel", 3, "放开节点"), readOnly = $.prop($$props, "readOnly", 3, false);
+	/** 实际挂载的节点（票 15 剔除面——`{#each}` 迭代它；缺省/全量=graph.nodes）。
+	* graph 仍供 registry 源与 subgraphs（派生尺寸/端口/子图合成）。 */
 	/** 平移态让位（票 21 R1 直接输入）：true=widget 行不吞 pointer 事件（画布起平移）。 */
 	/** 自定义 widget 注册位（kind→组件）——覆盖内建通用件（PropertiesPanel 同形）。 */
+	/** 富内容节点组件注册位（typeId→组件，票 04）：content 档内容区填满组件；
+	* 未注册=空内容区（不回退三段式）。 */
 	/** 节点状态袋（票 33）：nodeId→NodeState 双轨透传落节点根；活图更新=替换袋对象。 */
 	/** 节点 DOM id 前缀（票 50）：`${idPrefix}-${node.id}`——aria-activedescendant 引用面。 */
 	/** 折叠钮两态 aria-label（票 50 labels 覆写贯入；缺省=票 26 既有中文文案）。 */
+	/** 聚焦/调暗集（票 13）：逐元素自查落属性；缺省=关闭（无标记）。 */
+	/** 只读姿态（票 14）：折叠 chevron 不渲染；供件原样收 readOnly prop。 */
+	/** 缩放档（票 20，19 §3）：缺省=关（全量档、无 data-fl-lod）；开档后逐节点
+	* 基准档 + 覆盖集决定实际档。 */
+	/** 节点过渡参数（票 12）：驱动在过渡开始那刻给出窗口/退场时长；无驱动层=零参数
+	* （DOM 同步、与无动画时逐字相同）。 */
+	function transitionParams(nodeId) {
+		return nodeTransitionParamsOf($$props.controller, nodeId);
+	}
 	/** 派生尺寸查询源（registry+记录集——与端口合成同源）。 */
 	const source = $.derived(() => ({
 		registry: $$props.controller.registry,
 		subgraphs: $$props.graph.subgraphs
 	}));
-	/** 隔离展开面：平移态让位（不吞——转发画布），常态全吞。 */
-	const isolation = $.derived(() => panYield() ? {} : satelliteIsolation);
+	/** 节点实际档位（票 20，19 §4）：回全量集内的节点恒 full，其余跟随基准档；
+	* LOD 关档恒 full（零覆盖计算）。 */
+	function nodeTier(node) {
+		if ($$props.lod?.enabled !== true) return "full";
+		return $$props.lod.fullIds.has(node.id) ? "full" : $$props.lod.baseTier;
+	}
 	/** 节点显示名单源（票 15 kernel displayNodeTitle）。 */
 	function nodeLabel(node) {
 		return displayNodeTitle($$props.controller.registry, $$props.graph.subgraphs, node);
 	}
 	/** 回写缝（票 21）：控件提交=setNodeData 恰一张快照（PropertiesPanel 同款零新
 	* 裁定——命令式口径红线，不进内核输入契约）。 */
-	function commitWidget(nodeId, w, value) {
-		$$props.controller.setNodeData(nodeId, { [w.name]: value });
+	function commitWidget(nodeId, name, value) {
+		$$props.controller.setNodeData(nodeId, { [name]: value });
 	}
 	var fragment = $.comment();
 	var node_1 = $.first_child(fragment);
-	$.each(node_1, 17, () => $$props.graph.nodes, (node) => node.id, ($$anchor, node) => {
+	$.each(node_1, 17, () => $$props.nodes, (node) => node.id, ($$anchor, node) => {
 		const size = $.derived(() => nodeSize($.get(source), $.get(node)));
+		const chrome = $.derived(() => nodeChrome($.get(source), $.get(node)));
+		const contentSize = $.derived(() => nodeContentSize($.get(source), $.get(node)));
+		const Content = $.derived(() => $.get(chrome) === "content" ? nodeComponents()[$.get(node).typeId] : void 0);
 		const widgets = $.derived(() => nodeWidgets($.get(source), $.get(node)));
 		const portRows = $.derived(() => portRowPairs($.get(source), $.get(node)));
 		const category = $.derived(() => nodeCategoryColor($.get(source), $.get(node)));
 		const state = $.derived(() => $$props.nodeStates?.[$.get(node).id]);
-		var div = root_8();
+		const tier = $.derived(() => nodeTier($.get(node)));
+		const showRows = $.derived(() => $.get(tier) === "full" && $.get(chrome) === "default" && $.get(node).collapsed !== true);
+		var div = root_2$5();
 		let classes;
 		let styles;
-		var div_1 = $.child(div);
-		let styles_1;
-		var node_2 = $.child(div_1);
-		var consequent = ($$anchor) => {
-			var button = root$7();
-			var event_handler = () => $$props.controller.toggleNodeCollapsed($.get(node).id);
-			$.attribute_effect(button, () => ({
-				type: "button",
-				class: "fl-node-collapse",
-				"data-fl-collapse": $.get(node).id,
-				"aria-label": $.get(node).collapsed === true ? expandLabel() : collapseLabel(),
-				"aria-expanded": $.get(node).collapsed !== true,
-				...$.get(isolation),
-				onclick: event_handler
-			}), void 0, void 0, void 0, "svelte-a4vsv2");
-			$.append($$anchor, button);
-		};
-		$.if(node_2, ($$render) => {
-			if ($.get(widgets).length > 0) $$render(consequent);
-		});
-		var span = $.sibling(node_2, 2);
-		var text = $.only_child(span, true);
-		$.next(2);
-		$.reset(div_1);
-		var node_3 = $.sibling(div_1, 2);
-		var consequent_3 = ($$anchor) => {
-			var div_2 = root_4$1();
-			$.each(div_2, 21, () => $.get(portRows), $.index, ($$anchor, row) => {
-				var div_3 = root_3$5();
-				let styles_2;
-				var node_4 = $.child(div_3);
-				var consequent_1 = ($$anchor) => {
-					var span_1 = root_1$6();
-					var text_1 = $.only_child(span_1, true);
-					$.template_effect(() => {
-						$.set_attribute(span_1, "data-fl-port-label", `in:${$.get(row).input.portId ?? ""}`);
-						$.set_text(text_1, $.get(row).input.label);
-					});
-					$.append($$anchor, span_1);
-				};
-				$.if(node_4, ($$render) => {
-					if ($.get(row).input !== void 0) $$render(consequent_1);
-				});
-				var node_5 = $.sibling(node_4, 2);
-				var consequent_2 = ($$anchor) => {
-					var span_2 = root_2$5();
-					var text_2 = $.only_child(span_2, true);
-					$.template_effect(() => {
-						$.set_attribute(span_2, "data-fl-port-label", `out:${$.get(row).output.portId ?? ""}`);
-						$.set_text(text_2, $.get(row).output.label);
-					});
-					$.append($$anchor, span_2);
-				};
-				$.if(node_5, ($$render) => {
-					if ($.get(row).output !== void 0) $$render(consequent_2);
-				});
-				$.reset(div_3);
-				$.template_effect(() => styles_2 = $.set_style(div_3, "", styles_2, { height: `${PORT_ROW_HEIGHT ?? ""}px` }));
-				$.append($$anchor, div_3);
-			});
-			$.reset(div_2);
-			$.append($$anchor, div_2);
-		};
-		$.if(node_3, ($$render) => {
-			if ($.get(node).collapsed !== true && $.get(portRows).length > 0) $$render(consequent_3);
-		});
-		var node_6 = $.sibling(node_3, 2);
+		var node_2 = $.child(div);
 		var consequent_4 = ($$anchor) => {
-			var div_4 = root_6();
-			let styles_3;
-			$.each(div_4, 21, () => $.get(widgets), (w) => w.name, ($$anchor, w) => {
-				var div_5 = root_5$1();
-				$.attribute_effect(div_5, ($0) => ({
-					class: "fl-node-widget",
-					"data-fl-widget": $.get(w).name,
-					...$.get(isolation),
-					[$.STYLE]: { height: $0 }
-				}), [() => `${widgetRowHeight($.get(w)) ?? ""}px`], void 0, void 0, "svelte-a4vsv2");
-				var span_3 = $.child(div_5);
-				var text_3 = $.only_child(span_3, true);
-				var span_4 = $.sibling(span_3, 2);
-				WidgetControl($.child(span_4), {
-					get value() {
-						return $.get(node).data[$.get(w).name];
+			var fragment_1 = root_1$6();
+			var node_3 = $.first_child(fragment_1);
+			{
+				let $0 = $.derived(() => nodeLabel($.get(node)));
+				let $1 = $.derived(() => $.get(node).collapsed === true);
+				let $2 = $.derived(() => $.get(tier) === "full" && $.get(chrome) === "default" && $.get(widgets).length > 0 && !readOnly());
+				NodeHeader(node_3, {
+					get nodeId() {
+						return $.get(node).id;
 					},
-					get def() {
-						return $.get(w);
+					get title() {
+						return $.get($0);
+					},
+					get collapsed() {
+						return $.get($1);
+					},
+					get showCollapse() {
+						return $.get($2);
+					},
+					get collapseLabel() {
+						return collapseLabel();
+					},
+					get expandLabel() {
+						return expandLabel();
+					},
+					get panYield() {
+						return panYield();
+					},
+					onToggle: () => $$props.controller.toggleNodeCollapsed($.get(node).id)
+				});
+			}
+			var node_4 = $.sibling(node_3, 2);
+			var consequent = ($$anchor) => {
+				NodePortRows($$anchor, { get rows() {
+					return $.get(portRows);
+				} });
+			};
+			$.if(node_4, ($$render) => {
+				if ($.get(showRows) && $.get(portRows).length > 0) $$render(consequent);
+			});
+			var node_5 = $.sibling(node_4, 2);
+			var consequent_1 = ($$anchor) => {
+				NodeWidgetRows($$anchor, {
+					get widgets() {
+						return $.get(widgets);
+					},
+					get data() {
+						return $.get(node).data;
 					},
 					get components() {
 						return widgetComponents();
 					},
-					onCommit: (v) => commitWidget($.get(node).id, $.get(w), v)
+					get readOnly() {
+						return readOnly();
+					},
+					get panYield() {
+						return panYield();
+					},
+					onChange: (name, value) => commitWidget($.get(node).id, name, value)
 				});
-				$.reset(span_4);
-				$.reset(div_5);
-				$.template_effect(() => $.set_text(text_3, $.get(w).label ?? $.get(w).name));
-				$.append($$anchor, div_5);
+			};
+			$.if(node_5, ($$render) => {
+				if ($.get(showRows) && $.get(widgets).length > 0) $$render(consequent_1);
 			});
-			$.reset(div_4);
-			$.template_effect(() => styles_3 = $.set_style(div_4, "", styles_3, { "padding-bottom": `${WIDGET_BLOCK_TAIL ?? ""}px` }));
-			$.append($$anchor, div_4);
+			var node_6 = $.sibling(node_5, 2);
+			var consequent_2 = ($$anchor) => {
+				{
+					let $0 = $.derived(() => $$props.selected.has($.get(node).id));
+					let $1 = $.derived(() => $.get(tier) === "mid" ? "mid" : "full");
+					NodeContent($$anchor, {
+						get node() {
+							return $.get(node);
+						},
+						get component() {
+							return $.get(Content);
+						},
+						get selected() {
+							return $.get($0);
+						},
+						get width() {
+							return $.get(contentSize).width;
+						},
+						get height() {
+							return $.get(contentSize).height;
+						},
+						get readOnly() {
+							return readOnly();
+						},
+						get lod() {
+							return $.get($1);
+						}
+					});
+				}
+			};
+			$.if(node_6, ($$render) => {
+				if ($.get(chrome) === "content") $$render(consequent_2);
+			});
+			var node_7 = $.sibling(node_6, 2);
+			var consequent_3 = ($$anchor) => {
+				var div_1 = root$8();
+				$.append($$anchor, div_1);
+			};
+			var d = $.derived(() => hasProgressVar($.get(state)));
+			$.if(node_7, ($$render) => {
+				if ($.get(d)) $$render(consequent_3);
+			});
+			$.append($$anchor, fragment_1);
 		};
-		$.if(node_6, ($$render) => {
-			if ($.get(node).collapsed !== true && $.get(widgets).length > 0) $$render(consequent_4);
-		});
-		var node_8 = $.sibling(node_6, 2);
-		var consequent_5 = ($$anchor) => {
-			var div_6 = root_7();
-			$.append($$anchor, div_6);
-		};
-		var d = $.derived(() => hasProgressVar($.get(state)));
-		$.if(node_8, ($$render) => {
-			if ($.get(d)) $$render(consequent_5);
+		$.if(node_2, ($$render) => {
+			if ($.get(tier) !== "low") $$render(consequent_4);
 		});
 		$.reset(div);
 		$.action(div, ($$node, $$action_arg) => nodeStateTransport?.($$node, $$action_arg), () => $.get(state));
-		$.template_effect(($0, $1, $2) => {
+		$.template_effect(($0, $1, $2, $3) => {
 			classes = $.set_class(div, 1, "fl-node svelte-a4vsv2", null, classes, {
-				"fl-node-rich": $.get(widgets).length > 0,
-				"fl-node-collapsed": $.get(node).collapsed === true,
-				"fl-selected": $0
+				"fl-node-rich": $.get(chrome) === "default" && $.get(widgets).length > 0,
+				"fl-node-collapsed": $.get(chrome) === "default" && $.get(node).collapsed === true,
+				"fl-node-content": $.get(chrome) === "content",
+				"fl-selected": $0,
+				"fl-node-lod-low": $.get(tier) === "low"
 			});
 			$.set_attribute(div, "data-fl-node", $.get(node).id);
 			$.set_attribute(div, "data-fl-type", $.get(node).typeId);
+			$.set_attribute(div, "data-fl-chrome", $.get(chrome) === "content" ? "content" : void 0);
+			$.set_attribute(div, "data-fl-lod", $$props.lod?.enabled === true ? $.get(tier) : void 0);
+			$.set_attribute(div, "data-fl-focus", $1);
+			$.set_attribute(div, "data-fl-dim", $2);
 			$.set_attribute(div, "id", `${idPrefix()}-${$.get(node).id}`);
-			$.set_attribute(div, "aria-label", $1);
+			$.set_attribute(div, "aria-label", $3);
 			styles = $.set_style(div, "", styles, {
 				left: `${$.get(node).x ?? ""}px`,
 				top: `${$.get(node).y ?? ""}px`,
@@ -3045,13 +4694,13 @@ function CanvasNodes($$anchor, $$props) {
 				height: `${$.get(size).height ?? ""}px`,
 				"--fl-node-cat": $.get(category)
 			});
-			styles_1 = $.set_style(div_1, "", styles_1, { height: `${NODE_HEADER_HEIGHT ?? ""}px` });
-			$.set_text(text, $2);
 		}, [
 			() => $$props.selected.has($.get(node).id),
-			() => nodeLabel($.get(node)),
+			() => focusMark($$props.focus?.nodes, $.get(node).id),
+			() => focusMark($$props.focus?.dim?.nodes, $.get(node).id),
 			() => nodeLabel($.get(node))
 		]);
+		$.transition(3, div, () => flNodeTransition, () => transitionParams($.get(node).id));
 		$.append($$anchor, div);
 	});
 	$.append($$anchor, fragment);
@@ -3159,19 +4808,19 @@ function createContextMenuDom(deps) {
 }
 //#endregion
 //#region src/svelte/ContextMenuList.svelte
-var root$6 = $.from_html(`<div class="fl-ctx-sep svelte-1e8qffv" role="separator"></div>`);
+var root$7 = $.from_html(`<div class="fl-ctx-sep svelte-1e8qffv" role="separator"></div>`);
 var root_1$5 = $.from_html(`<div class="fl-ctx-submenu svelte-1e8qffv"><!></div>`);
 var root_2$4 = $.from_html(`<div><button type="button" aria-haspopup="menu"><span class="fl-ctx-label svelte-1e8qffv"> </span> <span class="fl-ctx-arrow svelte-1e8qffv" aria-hidden="true">▸</span></button> <!></div>`);
 var root_3$4 = $.from_html(`<span class="fl-ctx-kbd svelte-1e8qffv"> </span>`);
 var root_4 = $.from_html(`<button type="button"><span class="fl-ctx-label svelte-1e8qffv"> </span> <!></button>`);
 var root_5 = $.from_html(`<div class="fl-ctx-list svelte-1e8qffv" role="menu"></div>`);
-var $$css$8 = {
+var $$css$9 = {
 	hash: "svelte-1e8qffv",
 	code: ".fl-ctx-list.svelte-1e8qffv {display:flex;flex-direction:column;padding:var(--fl-panel-space-xs, 4px);min-width:0;}.fl-ctx-cell.svelte-1e8qffv {position:relative; /* 子菜单几何参照（fixed 锚取其矩形） */}.fl-ctx-item.svelte-1e8qffv {display:flex;align-items:center;gap:var(--fl-panel-space, 8px);width:100%;padding:var(--fl-panel-space-xs, 4px) var(--fl-panel-space-sm, 5px);border:none;border-radius:var(--fl-panel-radius, 6px);background:none;font:inherit;color:inherit;text-align:left;cursor:pointer;white-space:nowrap;}.fl-ctx-item.svelte-1e8qffv:hover,\n  .fl-ctx-sub-trigger.svelte-1e8qffv {background:color-mix(in srgb, var(--fl-selection, #2563eb) 10%, transparent);}\n  /* 禁用=降亮+默认光标；监听不挂（onclick undefined）——ComfyUI 同构 */.fl-ctx-item.fl-ctx-disabled.svelte-1e8qffv {color:var(--fl-fg-muted, #94a3b8);cursor:default;}.fl-ctx-item.fl-ctx-disabled.svelte-1e8qffv:hover {background:none;}.fl-ctx-label.svelte-1e8qffv {overflow:hidden;text-overflow:ellipsis;}.fl-ctx-kbd.svelte-1e8qffv {margin-left:auto;flex:none;font:var(--fl-panel-font-size-muted, 11px)/1.4 ui-monospace, monospace;color:var(--fl-fg-muted, #94a3b8);}.fl-ctx-arrow.svelte-1e8qffv {margin-left:auto;flex:none;color:var(--fl-fg-muted, #94a3b8);}.fl-ctx-sep.svelte-1e8qffv {margin:var(--fl-panel-space-xs, 4px) 0;border-top:1px solid var(--fl-panel-border, #e2e8f0);}\n  /* 子菜单=fixed 浮面板（锚父项右缘、右缘放不下向左翻——JS 定位）：菜单根是\n   * overflow 滚动容器，absolute 子树会被裁剪（overflow-x 陪随 auto），fixed 是\n   * 逃逸裁剪的单通道；自带面板 chrome（走出根的边框/底色之外）。 */.fl-ctx-submenu.svelte-1e8qffv {position:fixed;max-width:var(--fl-ctx-width, 220px);border:1px solid var(--fl-panel-border, #e2e8f0);border-radius:var(--fl-panel-radius, 6px);background:var(--fl-panel-bg, #ffffff);box-shadow:var(--fl-panel-shadow, 0 4px 12px rgb(15 23 42 / 12%));}"
 };
 function ContextMenuList_1($$anchor, $$props) {
 	$.push($$props, true);
-	$.append_styles($$anchor, $$css$8);
+	$.append_styles($$anchor, $$css$9);
 	/** 菜单列表内部件（票 31——递归自引用渲染子菜单，Svelte 5 官方递归形：组件
 	* import 自身；不出 barrel，ContextMenu 私有）。渲染面=最小集：分隔线（null
 	* 项）/禁用（降亮+不挂监听——ComfyUI 同构）/子菜单（悬停开+点击切换，锚父
@@ -3217,7 +4866,7 @@ function ContextMenuList_1($$anchor, $$props) {
 		var fragment = $.comment();
 		var node = $.first_child(fragment);
 		var consequent = ($$anchor) => {
-			var div_1 = root$6();
+			var div_1 = root$7();
 			$.append($$anchor, div_1);
 		};
 		var consequent_2 = ($$anchor) => {
@@ -3307,14 +4956,14 @@ function ContextMenuList_1($$anchor, $$props) {
 $.delegate(["click"]);
 //#endregion
 //#region src/svelte/ContextMenu.svelte
-var root$5 = $.from_html(`<div><!></div>`);
-var $$css$7 = {
+var root$6 = $.from_html(`<div><!></div>`);
+var $$css$8 = {
 	hash: "svelte-1q2qn1z",
 	code: ".fl-ctx.svelte-1q2qn1z {position:absolute;z-index:var(--fl-panel-z, 10);width:max-content;max-width:var(--fl-ctx-width, 220px);max-height:var(--fl-ctx-max-height, 320px);overflow-y:auto;border:1px solid var(--fl-panel-border, #e2e8f0);border-radius:var(--fl-panel-radius, 6px);background:var(--fl-panel-bg, #ffffff);box-shadow:var(--fl-panel-shadow, 0 4px 12px rgb(15 23 42 / 12%));font:var(--fl-panel-font-size, 13px)/1.4 system-ui, sans-serif;color:var(--fl-fg, #334155);pointer-events:auto;}"
 };
 function ContextMenu($$anchor, $$props) {
 	$.push($$props, true);
-	$.append_styles($$anchor, $$css$7);
+	$.append_styles($$anchor, $$css$8);
 	/** ContextMenu 右键菜单卫星件（票 31，SelectionToolbox 量级）：共享同一
 	* controller（SelectionToolbox 先例——订阅 getContextMenuState 观察派发环旁挂
 	* 开面态）；items 全宿主注入（getItems 回调为主+静态数组退化糖——库零预置项，
@@ -3363,7 +5012,7 @@ function ContextMenu($$anchor, $$props) {
 	var fragment = $.comment();
 	var node = $.first_child(fragment);
 	var consequent = ($$anchor) => {
-		var div = root$5();
+		var div = root$6();
 		$.attribute_effect(div, () => ({
 			class: "fl-ctx",
 			"data-fl-context-menu": true,
@@ -3490,6 +5139,36 @@ function attachSidecarDecls(controller, decls) {
 	};
 }
 //#endregion
+//#region src/svelte/read-only-view.svelte.ts
+function createReadOnlyView(controller, place, titleEdit) {
+	let active = $.state($.proxy(controller.isReadOnly()));
+	let declared = false;
+	onDestroy(() => {
+		if (declared) controller.setReadOnly(false);
+	});
+	return {
+		get active() {
+			return $.get(active);
+		},
+		bindProp(readOnly) {
+			if (readOnly === void 0) {
+				if (!declared) return;
+				declared = false;
+				controller.setReadOnly(false);
+				return;
+			}
+			declared = true;
+			controller.setReadOnly(!!readOnly);
+		},
+		onNotify() {
+			$.set(active, controller.isReadOnly(), true);
+			if (!$.get(active)) return;
+			place.closeSearch();
+			titleEdit.cancel();
+		}
+	};
+}
+//#endregion
 //#region src/svelte/search.ts
 /** 词表过滤：typeId/label 大小写不敏感子串匹配（票面两命中面）；
 * 空白查询=全量词表（面板初开即浏览）。 */
@@ -3505,17 +5184,17 @@ function wrapIndex(current, step, length) {
 }
 //#endregion
 //#region src/svelte/NodeSearchBox.svelte
-var root$4 = $.from_html(`<div class="fl-search-empty svelte-147pmmm"></div>`);
+var root$5 = $.from_html(`<div class="fl-search-empty svelte-147pmmm"></div>`);
 var root_1$4 = $.from_html(`<button type="button"><span class="fl-search-label svelte-147pmmm"> </span> <span class="fl-search-type svelte-147pmmm"> </span></button>`);
 var root_2$3 = $.from_html(`<div class="fl-search-list svelte-147pmmm"></div>`);
 var root_3$3 = $.from_html(`<div><input class="fl-search-input svelte-147pmmm"/> <!></div>`);
-var $$css$6 = {
+var $$css$7 = {
 	hash: "svelte-147pmmm",
 	code: "\n  /* 面板 token 全部「宿主可定制+缺省」形态（同 --fl-selection 先例）：\n  * 颜色/圆角/宽高/间距（三档 space/space-sm/space-xs）/字号/z-index 皆可宿主覆写。 */.fl-search.svelte-147pmmm {position:absolute;z-index:var(--fl-panel-z, 10);width:var(--fl-panel-width, 240px);max-height:var(--fl-panel-max-height, 320px);display:flex;flex-direction:column;border:1px solid var(--fl-panel-border, #e2e8f0);border-radius:var(--fl-panel-radius, 6px);background:var(--fl-panel-bg, #ffffff);box-shadow:var(--fl-panel-shadow, 0 4px 12px rgb(15 23 42 / 12%));font:var(--fl-panel-font-size, 13px)/1.4 system-ui, sans-serif;color:var(--fl-fg, #334155);}.fl-search-input.svelte-147pmmm {margin:var(--fl-panel-space, 8px);padding:var(--fl-panel-space-sm, 5px) var(--fl-panel-space, 8px);border:1px solid var(--fl-panel-border, #e2e8f0);border-radius:var(--fl-panel-radius, 6px);font:inherit;color:inherit;}.fl-search-input.svelte-147pmmm:focus {outline:2px solid color-mix(in srgb, var(--fl-selection, #2563eb) 45%, transparent);outline-offset:-1px;}.fl-search-list.svelte-147pmmm {overflow-y:auto;padding:0 var(--fl-panel-space-xs, 4px) var(--fl-panel-space-xs, 4px);}.fl-search-item.svelte-147pmmm {display:flex;justify-content:space-between;gap:var(--fl-panel-space, 8px);width:100%;padding:var(--fl-panel-space-sm, 5px) var(--fl-panel-space, 8px);border:none;border-radius:var(--fl-panel-radius, 6px);background:none;font:inherit;text-align:left;cursor:pointer;}.fl-search-item.fl-highlighted.svelte-147pmmm,\n  .fl-search-item.svelte-147pmmm:hover {background:color-mix(in srgb, var(--fl-selection, #2563eb) 10%, transparent);}.fl-search-item.fl-highlighted.svelte-147pmmm .fl-search-type:where(.svelte-147pmmm) {color:var(--fl-selection, #2563eb);}.fl-search-label.svelte-147pmmm {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}.fl-search-type.svelte-147pmmm {flex:none;color:var(--fl-fg-muted, #94a3b8);font-size:var(--fl-panel-font-size-muted, 11px);align-self:center;}.fl-search-empty.svelte-147pmmm {padding:var(--fl-panel-space, 8px)\n      calc(var(--fl-panel-space, 8px) + var(--fl-panel-space-xs, 4px))\n      calc(var(--fl-panel-space, 8px) + var(--fl-panel-space-xs, 4px));color:var(--fl-fg-muted, #94a3b8);}"
 };
 function NodeSearchBox($$anchor, $$props) {
 	$.push($$props, true);
-	$.append_styles($$anchor, $$css$6);
+	$.append_styles($$anchor, $$css$7);
 	/** NodeSearchBox 节点搜索面板（票 02）——首个卫星组件，立「共享同一 controller
 	* 的卫星件」模式：挂载缝测试覆盖交互全链、事件隔离（见上 module 注释）、
 	* 关闭交互（Escape/外点——面板内部事件已被自吞，能冒到 document 的必是外点）。
@@ -3596,7 +5275,7 @@ function NodeSearchBox($$anchor, $$props) {
 	$.bind_this(input, ($$value) => $.set(inputEl, $$value), () => $.get(inputEl));
 	var node = $.sibling(input, 2);
 	var consequent = ($$anchor) => {
-		var div_1 = root$4();
+		var div_1 = root$5();
 		div_1.textContent = "无匹配节点";
 		$.append($$anchor, div_1);
 	};
@@ -3641,14 +5320,14 @@ $.delegate([
 ]);
 //#endregion
 //#region src/svelte/TitleEditor.svelte
-var root$3 = $.from_html(`<input/>`);
-var $$css$5 = {
+var root$4 = $.from_html(`<input/>`);
+var $$css$6 = {
 	hash: "svelte-fkkpyg",
 	code: "\n  /* 无壳：绝对定位由锚位 props 直给（宿主可 CSS 覆写）；token 全部「宿主可定制+\n   * 缺省」形态（--fl-panel-* 系，同 NodeSearchBox/PropertiesPanel）。 */.fl-title-input.svelte-fkkpyg {position:absolute;z-index:var(--fl-panel-z, 10);box-sizing:border-box;padding:var(--fl-panel-space-xs, 4px) var(--fl-panel-space-sm, 5px);border:1px solid var(--fl-selection, #2563eb);border-radius:var(--fl-panel-radius, 6px);font:var(--fl-panel-font-size, 13px)/1.4 system-ui, sans-serif;color:var(--fl-fg, #334155);background:var(--fl-panel-bg, #ffffff);box-shadow:0 0 0 2px color-mix(in srgb, var(--fl-selection, #2563eb) 25%, transparent);outline:none;}"
 };
 function TitleEditor($$anchor, $$props) {
 	$.push($$props, true);
-	$.append_styles($$anchor, $$css$5);
+	$.append_styles($$anchor, $$css$6);
 	/** TitleEditor 原位标题编辑（票 15）——卫星组件（票 02 模式：共享同一
 	* controller、事件隔离经 satelliteIsolation 统裁面）：宿主可自挂，CanvasView
 	* 亦内部接线（双击普通节点开编辑——NodeSearchBox「导出+内部用」同款）。
@@ -3699,7 +5378,7 @@ function TitleEditor($$anchor, $$props) {
 			cancelEdit();
 		}
 	}
-	var input = root$3();
+	var input = root$4();
 	var event_handler = (e) => {
 		e.stopPropagation();
 		onKeydown(e);
@@ -3726,13 +5405,13 @@ function TitleEditor($$anchor, $$props) {
 }
 //#endregion
 //#region src/svelte/Tooltip.svelte
-var root$2 = $.from_html(`<div class="fl-tooltip svelte-1adk6sk" data-fl-tooltip="" role="tooltip"><span class="fl-tooltip-title"> </span> <span class="fl-tooltip-type svelte-1adk6sk"> </span></div>`);
-var $$css$4 = {
+var root$3 = $.from_html(`<div class="fl-tooltip svelte-1adk6sk" data-fl-tooltip="" role="tooltip"><span class="fl-tooltip-title"> </span> <span class="fl-tooltip-type svelte-1adk6sk"> </span></div>`);
+var $$css$5 = {
 	hash: "svelte-1adk6sk",
 	code: "\n  /* 跟随件：纯展示——不吞事件不聚焦；无壳（定位=指针偏移直给）；token「宿主可\n   * 定制+缺省」形态。 */.fl-tooltip.svelte-1adk6sk {position:absolute;z-index:var(--fl-panel-z, 10);display:flex;flex-direction:column;gap:2px;pointer-events:none;padding:var(--fl-panel-space-xs, 4px) var(--fl-panel-space-sm, 5px);border:1px solid var(--fl-panel-border, #e2e8f0);border-radius:var(--fl-panel-radius, 6px);background:var(--fl-panel-bg, #ffffff);box-shadow:var(--fl-panel-shadow, 0 4px 12px rgb(15 23 42 / 12%));font:var(--fl-panel-font-size, 13px)/1.4 system-ui, sans-serif;color:var(--fl-fg, #334155);white-space:nowrap;}.fl-tooltip-type.svelte-1adk6sk {font-family:ui-monospace, monospace;font-size:var(--fl-panel-font-size-muted, 11px);color:var(--fl-fg-muted, #94a3b8);}"
 };
 function Tooltip($$anchor, $$props) {
-	$.append_styles($$anchor, $$css$4);
+	$.append_styles($$anchor, $$css$5);
 	/** Tooltip 节点悬停提示（票 15）——**跟随件**（票内裁定：纯展示无事件面，
 	* pointer-events:none——卫星隔离机制无事可做，故不出 barrel、CanvasView 私有
 	* 内部件，BreadcrumbBar/RerouteDots 先例）。内容两行（票内定）：首行=显示名
@@ -3742,7 +5421,7 @@ function Tooltip($$anchor, $$props) {
 	/** 与 CSS 偏移缺省成对的常量（测试手算同源）。 */
 	const TOOLTIP_OFFSET_X = 12;
 	const TOOLTIP_OFFSET_Y = 16;
-	var div = root$2();
+	var div = root$3();
 	let styles;
 	var span = $.child(div);
 	var text = $.only_child(span, true);
@@ -3811,6 +5490,7 @@ function createNodePlacement(deps) {
 		}, true);
 	}
 	function onDrop(e) {
+		if (deps.controller.isReadOnly()) return;
 		const typeId = draggedTypeId(deps, e);
 		if (typeId === void 0) return;
 		e.preventDefault();
@@ -3826,7 +5506,7 @@ function createNodePlacement(deps) {
 			return $.get(search);
 		},
 		onDblClick,
-		onDragOver: dragOverGuard,
+		onDragOver: (e) => dragOverGuard(deps, e),
 		onDrop,
 		closeSearch,
 		openLinkSearch,
@@ -3864,6 +5544,7 @@ function dblClickSpot(deps, clientX, clientY) {
 		return;
 	}
 	if (hitTestEdgePath(deps.viewport(), linkWorldOf(deps, view), local) !== void 0) return;
+	if (deps.controller.isReadOnly()) return void 0;
 	return {
 		screen: local,
 		graph: screenToGraph(deps.viewport(), local)
@@ -3871,10 +5552,29 @@ function dblClickSpot(deps, clientX, clientY) {
 }
 /** 命中节点的激活路（票 50 双击/Enter 双入口共用——「Enter=双击面完整等效」的
 * 单一实现）：子图占位=进入该子图（票 10）；普通节点=改道钩子优先、缺省回落
-* 原位改名（票 32/票 15）；保留代理=忽略。 */
+* 原位改名（票 32/票 15）；保留代理=忽略。content 档（票 04）不进入原位改名——
+* 内容区归宿主，双击/Enter 先问 onNodeDoubleClick（不吃则 no-op）。 */
 function activateNodeAt(deps, node, local) {
-	if (node.typeId === SUBGRAPH_TYPE_ID) enterHitSubgraph(deps, node.id);
-	else if (!isReservedNode(node)) routeTitleEdit(deps, node, local);
+	if (node.typeId === SUBGRAPH_TYPE_ID) {
+		enterHitSubgraph(deps, node.id);
+		return;
+	}
+	if (isReservedNode(node)) return;
+	if (isContentNode(deps, node)) {
+		if (deps.controller.onNodeDoubleClick?.(node, local) === true) return;
+		deps.liftContent?.(node);
+		return;
+	}
+	routeTitleEdit(deps, node, local);
+}
+/** content 档判定（票 04）：与渲染层同一词表源（kernel nodeChrome），分派不另立口径。 */
+function isContentNode(deps, node) {
+	const view = deps.graph();
+	const source = {
+		registry: deps.controller.registry,
+		subgraphs: view.subgraphs
+	};
+	return nodeChrome(source, node) === "content";
 }
 /** 双击普通节点的改道收口（票 32）：onNodeDoubleClick 钩子在位且非显式拒接
 * （仅返回 false）=宿主吃双击；缺省/false=回落原位改名（票 15 行为不迁）。
@@ -3882,6 +5582,7 @@ function activateNodeAt(deps, node, local) {
 function routeTitleEdit(deps, node, local) {
 	const hook = deps.controller.onNodeDoubleClick;
 	if (hook !== void 0 && hook(node, local) !== false) return;
+	if (deps.controller.isReadOnly()) return;
 	deps.editTitle?.(node, local);
 }
 /** 喂机世界（边路径命中的容器视图投影——dispatch-loop machineWorld 同形，类型
@@ -3904,8 +5605,10 @@ function enterHitSubgraph(deps, id) {
 	deps.controller.enterSubgraph(id, fitSize);
 }
 /** 拖放放行判定：dragover 只按 types 判（此阶段 getData 受保护），命中才
-* preventDefault（否则浏览器按默认处理拖放，drop 不会来）。 */
-function dragOverGuard(e) {
+* preventDefault（否则浏览器按默认处理拖放，drop 不会来）。只读（票 14）:
+* 不放行——落位入口整体不响应。 */
+function dragOverGuard(deps, e) {
+	if (deps.controller.isReadOnly()) return;
 	const dt = e.dataTransfer;
 	if (dt !== null && isNodeDragDataTransfer(dt)) {
 		e.preventDefault();
@@ -4006,10 +5709,638 @@ function createTitleEdit(controller, view) {
 	};
 }
 //#endregion
+//#region src/svelte/cull-pins.ts
+/** 剔除钉住集与节点矩形表（票 15，自 cull.svelte.ts 抽出）：普通 .ts 模块——
+* 这些 Map/Set 每次重算新建、纯一次性容器，不承担响应式职责（放 .svelte.ts 会被
+* svelte/prefer-svelte-reactivity 误报）。钉住口径见 cull.svelte.ts 模块头：
+* 只为正确性钉（读屏锚点/编辑中/手势/动画 run/宿主 pinnedIds）。 */
+/** 钉住集一趟：宿主点名 → 读屏/编辑/手势 → 动画 run（驱动读取面）。 */
+function collectPins(deps, graph, option) {
+	const pins = {
+		nodes: /* @__PURE__ */ new Set(),
+		edges: /* @__PURE__ */ new Set()
+	};
+	for (const id of hostPinnedIds(option)) {
+		pins.nodes.add(id);
+		pins.edges.add(id);
+	}
+	addInteractionPins(pins, deps, graph);
+	addDriverPins(pins, deps.controller.animationDriver);
+	return pins;
+}
+/** 交互正确性钉：aria 锚点/标题编辑目标/连线起点入节点集，reroute 边入边集。 */
+function addInteractionPins(pins, deps, graph) {
+	const anchor = selectionAnchor(graph.nodes, deps.selection());
+	if (anchor !== void 0) pins.nodes.add(anchor.id);
+	addId(pins.nodes, deps.titleEditNodeId());
+	addId(pins.nodes, deps.linkOriginNodeId());
+	addId(pins.edges, deps.rerouteEdgeId());
+}
+/** 动画 run 钉：驱动当前 graph run 的新增+退场节点/边（run 结束即空集）。 */
+function addDriverPins(pins, driver) {
+	const read = driver;
+	for (const id of read?.pinnedNodeIds?.() ?? []) pins.nodes.add(id);
+	for (const id of read?.pinnedEdgeIds?.() ?? []) pins.edges.add(id);
+}
+function hostPinnedIds(option) {
+	return option === true ? [] : option.pinnedIds ?? [];
+}
+function addId(target, id) {
+	if (id !== void 0) target.add(id);
+}
+/** 节点矩形表（id→Rect；全图一遍——长边跨视口时两端矩形也要能度量，09 §3）。 */
+function nodeRectMap(source, nodes) {
+	const rects = /* @__PURE__ */ new Map();
+	for (const node of nodes) rects.set(node.id, nodeRect(source, node));
+	return rects;
+}
+var CULL_MAX_OVERSCAN_PX = 2e3;
+var CULL_OFF = {};
+function createCullView(deps) {
+	const model = $.derived(() => computeCull(deps));
+	return {
+		get nodes() {
+			return $.get(model).nodes;
+		},
+		get groups() {
+			return $.get(model).groups;
+		},
+		get edgeCull() {
+			return $.get(model).edgeCull;
+		}
+	};
+}
+/** 一趟剔除（09 §3 口径表）：rect 不可判定（关档/尺寸未发布/非正）→ CULL_OFF。 */
+function computeCull(deps) {
+	const option = deps.cull();
+	if (option === void 0 || option === false) return CULL_OFF;
+	const size = deps.viewSize();
+	const viewport = deps.viewport();
+	const graph = deps.graph();
+	const rect = size === void 0 ? void 0 : visibleGraphRect(viewport, size, overscanOf(option));
+	if (rect === void 0) return CULL_OFF;
+	const source = {
+		registry: deps.controller.registry,
+		subgraphs: graph.subgraphs
+	};
+	const pins = collectPins(deps, graph, option);
+	return {
+		nodes: visibleNodes(source, graph.nodes, rect, pins.nodes),
+		groups: visibleGroups(graph.groups, rect),
+		edgeCull: {
+			rect,
+			scale: viewport.scale,
+			nodeRects: nodeRectMap(source, graph.nodes),
+			pinnedEdgeIds: pins.edges
+		}
+	};
+}
+/** 保留圈解析：`true`=缺省；对象档读 `overscanPx`（缺省 200，clamp [0,2000]，
+* 非有限值回落缺省）。 */
+function overscanOf(option) {
+	if (option === true) return 200;
+	const raw = option.overscanPx;
+	if (raw === void 0 || !Number.isFinite(raw)) return 200;
+	return Math.min(CULL_MAX_OVERSCAN_PX, Math.max(0, raw));
+}
+//#endregion
+//#region src/svelte/lod-view.svelte.ts
+var LOD_OFF = {
+	enabled: false,
+	baseTier: "full",
+	fullIds: /* @__PURE__ */ new Set()
+};
+function createLodView(deps) {
+	let lifted = $.state($.proxy(liftedIdOf(deps.controller)));
+	const model = $.derived(() => resolveLodView(deps, $.get(lifted)));
+	return {
+		get enabled() {
+			return $.get(model).enabled;
+		},
+		get baseTier() {
+			return $.get(model).baseTier;
+		},
+		get fullIds() {
+			return $.get(model).fullIds;
+		},
+		onNotify() {
+			$.set(lifted, liftedIdOf(deps.controller), true);
+		}
+	};
+}
+/** 一趟解析：关档免费（不碰选区/阈值）；开档归一阈值→基准档→覆盖集。 */
+function resolveLodView(deps, lifted) {
+	const option = deps.lod();
+	if (option === void 0 || option === false) return LOD_OFF;
+	const opts = option === true ? {} : option;
+	return {
+		enabled: true,
+		baseTier: resolveLodTier(deps.scale(), resolveLodThresholds(opts)),
+		fullIds: fullOverrideIds(deps, opts, lifted)
+	};
+}
+/** 逐节点回全量集（去重后一次算成集合；抬升节点豁免选中路——21 §6）。 */
+function fullOverrideIds(deps, opts, lifted) {
+	const ids = new SvelteSet(opts.fullIds ?? []);
+	const editId = deps.titleEditNodeId();
+	if (editId !== void 0) ids.add(editId);
+	if (opts.selectionFull === false) return ids;
+	for (const id of deps.selected()) if (id !== lifted) ids.add(id);
+	return ids;
+}
+/** 抬升侧车读取（22 接线前方法不存在=undefined——不抛）。 */
+function liftedIdOf(controller) {
+	return controller.getLiftedId?.();
+}
+//#endregion
+//#region src/svelte/lift-view.svelte.ts
+var EMPTY_BASELINE = [];
+function createLiftView(deps) {
+	const state = $.proxy({
+		lifted: deps.controller.getLiftedId(),
+		revision: 0,
+		exitModel: void 0,
+		exitMs: 0,
+		epoch: 0,
+		baseline: EMPTY_BASELINE
+	});
+	const runtime = {};
+	const enabled = $.derived(() => liftEnabled(deps));
+	const openModel = $.derived(() => openModelOf(deps, state));
+	const card = $.derived(() => $.get(enabled) ? $.get(openModel) ?? state.exitModel : void 0);
+	$.user_effect(() => subscribeLift(deps, state, runtime));
+	return liftApi(deps, state, () => $.get(enabled), () => $.get(card));
+}
+/** 对外读面与方法（getter 读派生/状态，事件时点新鲜）。 */
+function liftApi(deps, state, enabledOf, cardOf) {
+	return {
+		get enabled() {
+			return enabledOf();
+		},
+		get active() {
+			return cardOf() !== void 0;
+		},
+		get card() {
+			return cardOf();
+		},
+		get exiting() {
+			return state.exitModel !== void 0;
+		},
+		get exitDuration() {
+			return state.exitMs;
+		},
+		get openEpoch() {
+			return state.epoch;
+		},
+		activate: (node) => activateLift(deps, node, enabledOf()),
+		close: () => deps.controller.closeLift()
+	};
+}
+/** 打开态模型（读 state.revision 建立依赖；图/尺寸/内容表/只读均在实时源上读）。 */
+function openModelOf(deps, state) {
+	state.revision;
+	const id = state.lifted;
+	if (id === void 0) return void 0;
+	const graph = deps.controller.getState();
+	const node = graph.nodes.find((candidate) => candidate.id === id);
+	if (node === void 0) return void 0;
+	const source = {
+		registry: deps.controller.registry,
+		subgraphs: graph.subgraphs
+	};
+	const viewSize = deps.controller.viewSize.get() ?? {
+		width: 0,
+		height: 0
+	};
+	return cardModelOf(deps, node, liftCardGeometry(nodeContentSize(source, node), viewSize, resolveLiftOptions(deps.lift())));
+}
+/** 渲染模型装配（标题/类别/类型 label/选区/只读/内容组件）。 */
+function cardModelOf(deps, node, geometry) {
+	const registry = deps.controller.registry;
+	const subgraphs = deps.controller.getState().subgraphs;
+	return {
+		node,
+		title: displayNodeTitle(registry, subgraphs, node),
+		typeLabel: registry.lookup(node.typeId)?.label ?? node.typeId,
+		category: nodeCategoryColor({
+			registry,
+			subgraphs
+		}, node),
+		left: geometry.card.x,
+		top: geometry.card.y,
+		cardWidth: geometry.card.width,
+		cardHeight: geometry.card.height,
+		width: geometry.content.width,
+		height: geometry.content.height,
+		selected: deps.controller.getSelectionState().selected.has(node.id),
+		readOnly: deps.controller.isReadOnly(),
+		component: deps.nodeComponents()[node.typeId]
+	};
+}
+/** controller + viewSize 自订阅：revision 冲刷派生；侧车开/关/切换与选中变化在此收口。 */
+function subscribeLift(deps, state, runtime) {
+	const bump = () => untrack(() => {
+		state.revision += 1;
+	});
+	const offController = deps.controller.subscribe(() => {
+		bump();
+		untrack(() => onNotify(deps, state, runtime));
+	});
+	const offSize = deps.controller.viewSize.subscribe(bump);
+	return () => {
+		offController();
+		offSize();
+		cancelExit(state, runtime);
+	};
+}
+/** 侧车镜像：开/关/切换各恰一次走这里；同值只看选中是否变化（变了关卡片）。 */
+function onNotify(deps, state, runtime) {
+	const next = deps.controller.getLiftedId();
+	if (next === state.lifted) {
+		if (next !== void 0 && selectionChanged(deps, state)) deps.controller.closeLift();
+		return;
+	}
+	if (next === void 0) beginClose(deps, state, runtime);
+	else beginOpen(deps, state, runtime, next);
+}
+/** 选中变化判定（开卡快照 vs 当前选区）。 */
+function selectionChanged(deps, state) {
+	const selected = deps.controller.getSelectionState().selected;
+	return state.baseline.length !== selected.size || !state.baseline.every((id) => selected.has(id));
+}
+function beginOpen(deps, state, runtime, id) {
+	cancelExit(state, runtime);
+	state.lifted = id;
+	state.baseline = [...deps.controller.getSelectionState().selected];
+	state.epoch += 1;
+}
+/** 收起：立即清侧车；有卡且仍可渲染 → 退场窗口（节点消亡/lift 关/关档时为瞬时）。 */
+function beginClose(deps, state, runtime) {
+	const hadOpen = state.lifted !== void 0;
+	const previous = openModelOf(deps, state);
+	state.lifted = void 0;
+	state.baseline = EMPTY_BASELINE;
+	if (!hadOpen) return;
+	restoreFocus(deps.root());
+	if (previous === void 0 || !liftEnabled(deps)) return;
+	const ms = exitDurationOf(deps.animation());
+	if (ms <= 0) return;
+	state.exitMs = ms;
+	state.exitModel = previous;
+	runtime.timer = setTimeout(() => {
+		runtime.timer = void 0;
+		state.exitModel = void 0;
+	}, ms);
+}
+function cancelExit(state, runtime) {
+	if (runtime.timer !== void 0) clearTimeout(runtime.timer);
+	runtime.timer = void 0;
+	state.exitModel = void 0;
+}
+/** 内建触发：只读 + 开档 + content 档（保留型/其它档 false——分派面同词表源）。 */
+function activateLift(deps, node, enabled) {
+	if (!enabled || !deps.controller.isReadOnly()) return false;
+	const graph = deps.controller.getState();
+	const source = {
+		registry: deps.controller.registry,
+		subgraphs: graph.subgraphs
+	};
+	if (isReservedNode(node) || nodeChrome(source, node) !== "content") return false;
+	deps.controller.lift(node.id);
+	return true;
+}
+function liftEnabled(deps) {
+	const option = deps.lift();
+	return option !== void 0 && option !== false;
+}
+/** 退场时长（21 §4）：关档/减动 → 0（不退场）；否则 animation.lift.exitDuration。 */
+function exitDurationOf(animation) {
+	const config = resolveAnimationConfig(animation);
+	return gatedByMode(config) ? 0 : config.lift.exitDuration;
+}
+/** 焦点归还画布根（仅当焦点在卡片内：程序化关闭不抢宿主焦点）。 */
+function restoreFocus(root) {
+	if (root === void 0) return;
+	const card = root.querySelector("[data-fl-lift]");
+	const active = document.activeElement;
+	if (card !== null && active !== null && card.contains(active)) root.focus();
+}
+//#endregion
+//#region src/svelte/LiftOverlay.svelte
+var root$2 = $.from_html(`<div></div> <div><div class="fl-lift-head svelte-1jj63k8" data-fl-lift-head=""><span class="fl-lift-title svelte-1jj63k8"> </span> <span class="fl-lift-type svelte-1jj63k8" aria-hidden="true"> </span></div> <div class="fl-lift-content svelte-1jj63k8" data-fl-lift-content=""><!></div></div>`, 1);
+var $$css$4 = {
+	hash: "svelte-1jj63k8",
+	code: "\n  /* 背板：屏幕空间铺满画布（世界层之上、卡片之下）；缺省透明——压暗/模糊/景深\n   * 全归宿主 CSS（配方见 docs/usage.md 抬升查看节） */.fl-lift-backdrop.svelte-1jj63k8 {position:absolute;inset:0;z-index:var(--fl-lift-backdrop-z, 19);background:transparent;}\n  /* 细节卡：中性皮（可覆写 token）+ 视口居中矩形（left/top/width/height 内联） */.fl-lift-card.svelte-1jj63k8 {position:absolute;display:flex;flex-direction:column;box-sizing:border-box;overflow:hidden;z-index:var(--fl-lift-z, 20);border:1px solid var(--fl-lift-border, var(--fl-panel-border, #e2e8f0));border-radius:var(--fl-lift-radius, var(--fl-panel-radius, 6px));background:var(--fl-lift-bg, var(--fl-panel-bg, #ffffff));color:var(--fl-node-fg, #334155);box-shadow:var(--fl-lift-shadow, 0 18px 50px rgb(15 23 42 / 30%));font:var(--fl-panel-font-size, 13px) / 1.4 system-ui, sans-serif;}\n  /* 标题条 32px：类别染色带（NodeHeader 同款 color-mix —— 浅深两套自适应） */.fl-lift-head.svelte-1jj63k8 {display:flex;flex:none;align-items:center;gap:8px;height:32px;padding:0 12px;overflow:hidden;font-weight:600;background:color-mix(\n      in srgb,\n      var(--fl-node-cat, transparent) var(--fl-node-cat-mix, 40%),\n      transparent\n    );}.fl-lift-title.svelte-1jj63k8 {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}.fl-lift-type.svelte-1jj63k8 {flex:none;margin-left:auto;font-size:var(--fl-panel-font-size-muted, 11px);font-weight:400;color:var(--fl-fg-muted, #64748b);}\n  /* 内容区：无 padding，宿主内容组件填满（第二次挂载，键控换节点卸旧挂新） */.fl-lift-content.svelte-1jj63k8 {display:flex;flex:1;min-height:0;overflow:hidden;}.fl-lift-content.svelte-1jj63k8 > * {flex:1 1 auto;min-width:0;min-height:0;}\n  /* 退场（160ms 缺省；关档/减动由 lift-view 把时长置 0 直接卸载）：以当前视觉\n   * 为起点淡出，手势不再命中 */.fl-lift-backdrop.fl-lift-exiting.svelte-1jj63k8,\n  .fl-lift-card.fl-lift-exiting.svelte-1jj63k8 {pointer-events:none;opacity:0;transition:opacity var(--fl-lift-exit-ms, 160ms) ease-out;}"
+};
+function LiftOverlay($$anchor, $$props) {
+	$.push($$props, true);
+	$.append_styles($$anchor, $$css$4);
+	/** 抬升查看的卫星面（票 22，21 §2/§5/§8）：背板 + 细节卡——住 `.fl-canvas` 内、
+	* `.fl-world` 之外（屏幕空间定位，不随视口缩放/平移）。卡片=32px 标题条（类别
+	* 染色带 + 标题 + 类型 label）+ 内容区（宿主内容组件第二次挂载，`lod:'full'`）。
+	* 无端口行/widget 行/chevron/徽章/进度条。
+	*
+	* 隔离（21 §5）：卡片根与背板走 `satelliteIsolation`（七事件自吞）；Esc/Tab 在
+	* 卡片根捕获处理、其余键冒泡到根即截断——画布命令（Delete/undo…）不穿透；
+	* 背板 pointerdown/click/wheel 关卡片并吞该次手势（不缩放/不平移）。
+	* 焦点（21 §8）：打开（含换节点）焦点进卡片首个可聚焦元素，无则卡片根；Tab/
+	* Shift+Tab 在卡内循环；Esc 关卡片（焦点归还真源在 lift-view，关闭即还）。
+	* 宿主内容组件的可聚焦元素是其自己的责任；shadow DOM 不在焦点收集面。 */
+	const model = $.derived(() => $$props.liftView.card);
+	let cardEl = $.state(void 0);
+	/** 上次聚焦代次（数据更新/几何重算不重聚焦；换节点/重开才进焦点）。 */
+	let focusedEpoch = -1;
+	const FOCUSABLE = [
+		"a[href]",
+		"area[href]",
+		"button:not([disabled])",
+		"input:not([disabled])",
+		"select:not([disabled])",
+		"textarea:not([disabled])",
+		"iframe",
+		"object",
+		"embed",
+		"[contenteditable=\"true\"]",
+		"[tabindex]:not([tabindex=\"-1\"])"
+	].join(",");
+	function focusables() {
+		if ($.get(cardEl) === void 0) return [];
+		return [...$.get(cardEl).querySelectorAll(FOCUSABLE)].filter((el) => el.getAttribute("aria-hidden") !== "true");
+	}
+	$.user_effect(() => {
+		if ($.get(model) === void 0) return;
+		const epoch = $$props.liftView.openEpoch;
+		if (epoch === focusedEpoch) return;
+		focusedEpoch = epoch;
+		(focusables()[0] ?? $.get(cardEl))?.focus();
+	});
+	/** Tab/Shift+Tab 卡内循环（无焦点元素时停在卡片根）。 */
+	function cycleFocus(backwards) {
+		const items = focusables();
+		if (items.length === 0) {
+			$.get(cardEl)?.focus();
+			return;
+		}
+		const index = items.indexOf(document.activeElement);
+		items[backwards ? index <= 0 ? items.length - 1 : index - 1 : index === -1 || index >= items.length - 1 ? 0 : index + 1]?.focus();
+	}
+	function onCardKeyDown(e) {
+		if (e.key === "Escape") {
+			e.preventDefault();
+			$$props.liftView.close();
+			return;
+		}
+		if (e.key === "Tab") {
+			e.preventDefault();
+			cycleFocus(e.shiftKey);
+			return;
+		}
+		e.stopPropagation();
+	}
+	function closeFromBackdrop(e) {
+		e.preventDefault();
+		e.stopPropagation();
+		$$props.liftView.close();
+	}
+	var fragment = $.comment();
+	var node = $.first_child(fragment);
+	var consequent_1 = ($$anchor) => {
+		var fragment_1 = root$2();
+		var div = $.first_child(fragment_1);
+		$.attribute_effect(div, () => ({
+			class: "fl-lift-backdrop",
+			"data-fl-lift-backdrop": true,
+			"data-fl-satellite": true,
+			"aria-hidden": "true",
+			...satelliteIsolation,
+			onpointerdown: closeFromBackdrop,
+			onclick: closeFromBackdrop,
+			onwheel: closeFromBackdrop,
+			[$.CLASS]: { "fl-lift-exiting": $$props.liftView.exiting }
+		}), void 0, void 0, void 0, "svelte-1jj63k8");
+		var div_1 = $.sibling(div, 2);
+		$.attribute_effect(div_1, () => ({
+			class: "fl-lift-card",
+			id: `${$$props.idPrefix}-lift`,
+			role: "dialog",
+			"aria-modal": "true",
+			"aria-labelledby": `${$$props.idPrefix}-lift-title`,
+			tabindex: "-1",
+			"data-fl-lift": true,
+			"data-fl-lift-node": $.get(model).node.id,
+			"data-fl-lift-type": $.get(model).node.typeId,
+			"data-fl-satellite": true,
+			...satelliteIsolation,
+			onkeydown: onCardKeyDown,
+			[$.CLASS]: { "fl-lift-exiting": $$props.liftView.exiting },
+			[$.STYLE]: {
+				left: `${$.get(model).left ?? ""}px`,
+				top: `${$.get(model).top ?? ""}px`,
+				width: `${$.get(model).cardWidth ?? ""}px`,
+				height: `${$.get(model).cardHeight ?? ""}px`,
+				"--fl-node-cat": $.get(model).category,
+				"--fl-lift-exit-ms": `${$$props.liftView.exitDuration ?? ""}ms`
+			}
+		}), void 0, void 0, void 0, "svelte-1jj63k8");
+		var div_2 = $.child(div_1);
+		var span = $.child(div_2);
+		var text = $.only_child(span, true);
+		var span_1 = $.sibling(span, 2);
+		var text_1 = $.only_child(span_1, true);
+		$.reset(div_2);
+		var div_3 = $.sibling(div_2, 2);
+		var node_1 = $.child(div_3);
+		var consequent = ($$anchor) => {
+			var fragment_2 = $.comment();
+			var node_2 = $.first_child(fragment_2);
+			$.key(node_2, () => $.get(model).node.id, ($$anchor) => {
+				const Content = $.derived(() => $.get(model).component);
+				var fragment_3 = $.comment();
+				var node_3 = $.first_child(fragment_3);
+				$.component(node_3, () => $.get(Content), ($$anchor, Content_1) => {
+					Content_1($$anchor, {
+						get id() {
+							return $.get(model).node.id;
+						},
+						get typeId() {
+							return $.get(model).node.typeId;
+						},
+						get data() {
+							return $.get(model).node.data;
+						},
+						get selected() {
+							return $.get(model).selected;
+						},
+						get width() {
+							return $.get(model).width;
+						},
+						get height() {
+							return $.get(model).height;
+						},
+						lod: "full",
+						get readOnly() {
+							return $.get(model).readOnly;
+						}
+					});
+				});
+				$.append($$anchor, fragment_3);
+			});
+			$.append($$anchor, fragment_2);
+		};
+		$.if(node_1, ($$render) => {
+			if ($.get(model).component !== void 0) $$render(consequent);
+		});
+		$.reset(div_3);
+		$.reset(div_1);
+		$.bind_this(div_1, ($$value) => $.set(cardEl, $$value), () => $.get(cardEl));
+		$.template_effect(() => {
+			$.set_attribute(span, "id", `${$$props.idPrefix}-lift-title`);
+			$.set_text(text, $.get(model).title);
+			$.set_text(text_1, $.get(model).typeLabel);
+		});
+		$.append($$anchor, fragment_1);
+	};
+	$.if(node, ($$render) => {
+		if ($.get(model) !== void 0) $$render(consequent_1);
+	});
+	$.append($$anchor, fragment);
+	$.pop();
+}
+//#endregion
+//#region src/svelte/canvas-pointer.ts
+function createCanvasPointer(controller, root) {
+	function dispatchPointer(e) {
+		controller.dispatchInput(normalizePointer(e, elementRect(root())));
+	}
+	/** 平移（镜头手势）/选区手势/连线手势/reroute 手势起拖即捕获：拖出画布仍持续收事件。 */
+	function onPointerDown(e) {
+		if (e.button === 1) e.preventDefault();
+		dispatchPointer(e);
+		if (gestureActive(controller)) try {
+			root()?.setPointerCapture(e.pointerId);
+		} catch {}
+	}
+	/** 指针取消（系统手势接管等）= 交互终止：视同 pointer-up（机内不读坐标）。 */
+	function onPointerCancel() {
+		controller.dispatchInput({
+			type: "pointer-up",
+			x: 0,
+			y: 0,
+			modifiers: []
+		});
+	}
+	return {
+		onPointerDown,
+		onPointerMove: dispatchPointer,
+		onPointerUp: dispatchPointer,
+		onPointerCancel
+	};
+}
+function gestureActive(controller) {
+	return controller.getViewportMachineState().panning || controller.getSelectionState().gesture.kind !== "idle" || controller.getLinkState().gesture.kind !== "idle" || controller.getRerouteState().gesture.kind !== "idle";
+}
+//#endregion
+//#region src/svelte/canvas-state.svelte.ts
+function initialMirror(controller) {
+	return {
+		graph: controller.getState(),
+		viewport: controller.getViewport(),
+		machine: controller.getViewportMachineState(),
+		selection: controller.getSelectionState(),
+		link: controller.getLinkState(),
+		reroute: controller.getRerouteState(),
+		breadcrumb: controller.getBreadcrumb(),
+		viewSize: controller.viewSize.get()
+	};
+}
+/** 订阅回调单点：整袋逐项重读（同引用字段由 Svelte 反应式自去抖）。 */
+function syncMirror(mirror, controller, onNotify) {
+	mirror.graph = controller.getState();
+	mirror.viewport = controller.getViewport();
+	mirror.machine = controller.getViewportMachineState();
+	mirror.selection = controller.getSelectionState();
+	mirror.link = controller.getLinkState();
+	mirror.reroute = controller.getRerouteState();
+	mirror.breadcrumb = controller.getBreadcrumb();
+	onNotify?.();
+}
+function createCanvasViewState(controller) {
+	const mirror = $.proxy(initialMirror(controller));
+	return {
+		get graph() {
+			return mirror.graph;
+		},
+		get viewport() {
+			return mirror.viewport;
+		},
+		get machine() {
+			return mirror.machine;
+		},
+		get selection() {
+			return mirror.selection;
+		},
+		get link() {
+			return mirror.link;
+		},
+		get reroute() {
+			return mirror.reroute;
+		},
+		get breadcrumb() {
+			return mirror.breadcrumb;
+		},
+		get viewSize() {
+			return mirror.viewSize;
+		},
+		subscribe(onNotify) {
+			return controller.subscribe(() => syncMirror(mirror, controller, onNotify));
+		},
+		syncViewSize() {
+			mirror.viewSize = controller.viewSize.get();
+			return controller.viewSize.subscribe(() => mirror.viewSize = controller.viewSize.get());
+		}
+	};
+}
+//#endregion
+//#region src/svelte/canvas-surface.ts
+/** world 层 CSS 变换（屏幕 = (图 − offset) × scale 单源口径）。 */
+function worldTransformOf(viewport) {
+	return `translate(${(-viewport.offsetX * viewport.scale).toFixed(2)}px, ${(-viewport.offsetY * viewport.scale).toFixed(2)}px) scale(${viewport.scale})`;
+}
+/** 画布根 class 串（平移态/空格平移态两枚修饰类）。 */
+function canvasClassOf(machine) {
+	return [
+		"fl-canvas",
+		machine.panning ? "fl-panning" : "",
+		machine.spaceDown ? "fl-pan-mode" : ""
+	].filter(Boolean).join(" ");
+}
+/** 组框选中态（票 09）：组全成员皆在选区=整组被选中（点组框即成员全选的面）。 */
+function groupSelectedOf(memberIds, selected) {
+	return memberIds.length > 0 && memberIds.every((id) => selected.has(id));
+}
+//#endregion
+//#region src/svelte/animation-view.ts
+/** $effect 接线：挂载写槽，返回清理面（卸载 abort('disposed') + 清槽）。 */
+function attachAnimationView(controller, root, config, look) {
+	const driver = createAnimationDriver({
+		controller,
+		root,
+		config,
+		edgeShape: () => look().edgeShape,
+		edgeJump: () => look().edgeJump === true,
+		liftOptions: () => look().lift
+	});
+	controller.animationDriver = driver;
+	return () => {
+		driver.abort("disposed");
+		if (controller.animationDriver === driver) controller.animationDriver = void 0;
+	};
+}
+//#endregion
 //#region src/svelte/CanvasView.svelte
 var root_1$3 = $.from_html(`<div></div>`);
 var root_2$2 = $.from_html(`<div class="fl-selection-box svelte-9mipdc" data-fl-selection-box=""></div>`);
-var root_3$2 = $.from_html(`<div tabindex="0" role="application"><!> <div class="fl-world svelte-9mipdc" data-fl-world=""><!> <!> <!> <!></div> <!> <!> <!> <!></div>`);
+var root_3$2 = $.from_html(`<div tabindex="0" role="application"><!> <div class="fl-world svelte-9mipdc" data-fl-world=""><!> <!> <!> <!></div> <!> <!> <!> <!> <!></div>`);
 var $$css$3 = {
 	hash: "svelte-9mipdc",
 	code: ".fl-canvas.svelte-9mipdc {position:relative;width:100%;height:100%;overflow:hidden;background:var(--fl-canvas-bg, #f6f7f9);\n    /* UA 原生控件随主题（票 22）：范围限画布子树（tokens.css --fl-color-scheme 供值\n     * ——不 import 该表=light 降级）；不在 :root 设 color-scheme 扰动宿主文档 */color-scheme:var(--fl-color-scheme, light);touch-action:none;user-select:none;outline:none;}.fl-canvas.fl-pan-mode.svelte-9mipdc {cursor:grab;}.fl-canvas.fl-panning.svelte-9mipdc {cursor:grabbing;}.fl-world.svelte-9mipdc {position:absolute;top:0;left:0;\n    /* 尺寸=画布（变换容器本无需尺寸，但 .fl-edges svg 的 100% 视口由此取值——\n     * 零尺寸 svg 视口不建圆形子件绘制区的引擎坑，票 19 实验实锤；图坐标越界\n     * 内容经 svg overflow:visible 照常绘制） */width:100%;height:100%;transform-origin:0 0;}\n  /* 帧族 border-box（票 18）：kernel 矩形是命中/端口锚定/包围盒的单一几何源，\n   * 装饰（padding/border）必须含在 kernel width/height 内——DOM 盒=kernel 矩形\n   * （.fl-node 同款规则住 CanvasNodes——节点渲染票 21 起内部件化） */.fl-group.svelte-9mipdc,\n  .fl-selection-box.svelte-9mipdc {box-sizing:border-box;}.fl-group.svelte-9mipdc {position:absolute;border:1px solid var(--fl-group-border, #c6d0dd);border-radius:8px;background:var(--fl-group-bg, rgb(100 116 139 / 6%));\n    /* 命中判定在内核坐标面（点组框=选成员走选区机），DOM 面不吞事件——卫星隔离不破 */pointer-events:none;}.fl-group.fl-group-selected.svelte-9mipdc {border-color:var(--fl-selection, #2563eb);}.fl-selection-box.svelte-9mipdc {position:absolute;border:1px solid var(--fl-selection, #2563eb);background:color-mix(in srgb, var(--fl-selection, #2563eb) 8%, transparent);pointer-events:none;}"
@@ -4021,29 +6352,52 @@ function CanvasView($$anchor, $$props) {
 	* （票 01 起）；视口经 world 层 CSS 变换随动；选区高亮/框选矩形随选区机态渲染（票 04）。
 	* 增量面：02/03 两路落位+连线；09/10 组框/子图；11 reroute；14 命令键（绑定表可查改
 	* 存、量测/系统桥执行体在此覆写）；21 widget；31 右键菜单；33 nodeStates；36 锁单；
-	* 50 a11y；51 校验单；52 边形状；53 跨线桥；56 导出环境发布（皆 props 贯入）。 */
-	let controller = $.prop($$props, "controller", 7), widgetComponents = $.prop($$props, "widgetComponents", 19, () => ({}));
-	/** 自定义 widget 注册位（kind→组件，词表项 kind 指名）——节点体控件覆盖
-	* （票 21；PropertiesPanel 同形贯入——两入口同一覆盖面）。 */
-	/** 右键菜单 items 注入源（票 31）：getItems 回调为主+静态数组糖，库零预置项；未注入=opt-out 原生菜单。 */
-	/** 节点状态袋（票 33）：nodeId→{data,vars} 双轨透传落节点根（零 kernel/undo 污染）。 */
-	/** 结构面锁单（票 36）：谓词+编号集两形取并贯入 controller（旁边声明零快照）。 */
-	/** 连接校验单（票 51）：谓词+矩阵两形 AND 贯入 controller（旁边声明零快照）。 */
-	/** 边形状全局缺省（票 52）：词表 per-type 覆盖优先；缺省 'bezier' 零行为变化。 */
-	/** 跨线桥开关（票 53）：边-边交叉处半圆弧跳过；缺省 false 零行为变化
-	* （纯图面风格约定——不进词表不进 kernel，箭头面同档）。 */
-	/** 库产 aria-label 词表覆写（票 50）：画布根/折叠钮两态——缺省中文零行为变化。 */
+	* 13 focus/dim；50 a11y；51 校验单；52 边形状；53 跨线桥；56 导出环境发布；14 只读
+	* 姿态（readOnly prop→controller 旁挂槽，画布根 data-fl-read-only；皆 props 贯入）；
+	* 15 视口剔除（cull prop→cull.svelte.ts 派生面；挂载计数属性）；20 缩放档（lod prop→
+	* lod-view.svelte.ts 派生面；基准档+逐节点回全量集贯入节点/边渲染）。 */
+	let controller = $.prop($$props, "controller", 7), widgetComponents = $.prop($$props, "widgetComponents", 19, () => ({})), nodeComponents = $.prop($$props, "nodeComponents", 19, () => ({}));
 	let root = $.state(void 0);
 	/** 节点 DOM id 前缀（票 50 aria-activedescendant 引用面）：实例随机前缀保多画布文档级唯一。 */
 	const idPrefix = `fl-${Math.random().toString(36).slice(2, 8)}`;
-	let graph = $.state($.proxy(controller().getState()));
-	let viewport = $.state($.proxy(controller().getViewport()));
-	let machine = $.state($.proxy(controller().getViewportMachineState()));
-	let selection = $.state($.proxy(controller().getSelectionState()));
-	let link = $.state($.proxy(controller().getLinkState()));
-	let reroute = $.state($.proxy(controller().getRerouteState()));
-	let breadcrumb = $.state($.proxy(controller().getBreadcrumb()));
+	const view = createCanvasViewState(controller());
+	const graph = $.derived(() => view.graph);
+	const viewport = $.derived(() => view.viewport);
+	const machine = $.derived(() => view.machine);
+	const selection = $.derived(() => view.selection);
+	const link = $.derived(() => view.link);
+	const reroute = $.derived(() => view.reroute);
+	const breadcrumb = $.derived(() => view.breadcrumb);
+	const viewSize = $.derived(() => view.viewSize);
 	const titleEdit = createTitleEdit(controller(), () => $.get(graph));
+	$.user_effect(() => view.syncViewSize());
+	const culler = createCullView({
+		controller: controller(),
+		cull: () => $$props.cull,
+		graph: () => $.get(graph),
+		viewport: () => $.get(viewport),
+		viewSize: () => $.get(viewSize),
+		selection: () => $.get(selection).selected,
+		titleEditNodeId: () => titleEdit.open?.nodeId,
+		linkOriginNodeId: () => $.get(link).gesture.kind === "drag" ? $.get(link).gesture.origin.nodeId : void 0,
+		rerouteEdgeId: () => $.get(reroute).gesture.kind === "drag" ? $.get(reroute).gesture.edgeId : void 0
+	});
+	const lodView = createLodView({
+		controller: controller(),
+		lod: () => $$props.lod,
+		scale: () => $.get(viewport).scale,
+		selected: () => $.get(selection).selected,
+		titleEditNodeId: () => titleEdit.open?.nodeId
+	});
+	const liftView = createLiftView({
+		controller: controller(),
+		lift: () => $$props.lift,
+		nodeComponents: () => nodeComponents(),
+		animation: () => $$props.animation,
+		root: () => $.get(root),
+		idPrefix
+	});
+	const pointer = createCanvasPointer(controller(), () => $.get(root));
 	const hoverTip = createHoverTooltip({
 		controller: controller(),
 		graph: () => $.get(graph),
@@ -4061,6 +6415,7 @@ function CanvasView($$anchor, $$props) {
 		machine: () => $.get(machine),
 		root: () => $.get(root),
 		selection: () => $.get(selection).selected,
+		liftContent: (node) => liftView.activate(node),
 		editTitle: (node) => {
 			const topLeft = graphToScreen($.get(viewport), {
 				x: node.x,
@@ -4073,23 +6428,18 @@ function CanvasView($$anchor, $$props) {
 			titleEdit.begin(node.id, topLeft, width * $.get(viewport).scale);
 		}
 	});
+	const readOnlyView = createReadOnlyView(controller(), place, titleEdit);
 	const keys = createKeyboardBridge({
 		controller: controller(),
 		machine: () => $.get(machine)
 	});
 	const ariaLabels = $.derived(() => resolveCanvasLabels($$props.labels));
 	const activeDescendant = $.derived(() => activeDescendantId($.get(graph).nodes, $.get(selection).selected, idPrefix));
-	$.user_effect(() => {
-		return controller().subscribe(() => {
-			$.set(graph, controller().getState(), true);
-			$.set(viewport, controller().getViewport(), true);
-			$.set(machine, controller().getViewportMachineState(), true);
-			$.set(selection, controller().getSelectionState(), true);
-			$.set(link, controller().getLinkState(), true);
-			$.set(reroute, controller().getRerouteState(), true);
-			$.set(breadcrumb, controller().getBreadcrumb(), true);
-		});
-	});
+	$.user_effect(() => view.subscribe(() => {
+		readOnlyView.onNotify();
+		lodView.onNotify();
+	}));
+	$.user_effect(() => readOnlyView.bindProp($$props.readOnly));
 	$.user_effect(() => {
 		controller().onLinkEmptyDrop = place.openLinkSearch;
 		return () => {
@@ -4110,43 +6460,22 @@ function CanvasView($$anchor, $$props) {
 	});
 	$.user_effect(() => attachWheelGuard($.get(root), controller()));
 	$.user_effect(() => attachViewSizePublish(controller(), $.get(root)));
+	const animationLook = () => ({
+		edgeShape: $$props.edgeShape,
+		edgeJump: $$props.edgeJump,
+		lift: $$props.lift
+	});
+	$.user_effect(() => attachAnimationView(controller(), () => $.get(root), () => $$props.animation, animationLook));
 	const menu = createContextMenuDom({
 		controller: controller(),
 		items: () => $$props.contextMenuItems,
 		root: () => $.get(root)
 	});
-	function onPointerDown(e) {
-		if (e.button === 1) e.preventDefault();
-		dispatchPointer(e);
-		if (controller().getViewportMachineState().panning || controller().getSelectionState().gesture.kind !== "idle" || controller().getLinkState().gesture.kind !== "idle" || controller().getRerouteState().gesture.kind !== "idle") capturePointer(e);
-	}
-	/** 指针取消（系统手势接管等）= 交互终止：视同 pointer-up（机内 pointer-up 不读坐标），防平移态卡死。 */
-	function onPointerCancel() {
-		controller().dispatchInput({
-			type: "pointer-up",
-			x: 0,
-			y: 0,
-			modifiers: []
-		});
-	}
-	function dispatchPointer(e) {
-		controller().dispatchInput(normalizePointer(e, elementRect($.get(root))));
-	}
-	/** 平移拖拽期间捕获指针：快速拖出画布仍持续收事件（jsdom 无实现，容错跳过）。 */
-	function capturePointer(e) {
-		try {
-			$.get(root)?.setPointerCapture(e.pointerId);
-		} catch {}
-	}
-	const worldTransform = $.derived(() => `translate(${(-$.get(viewport).offsetX * $.get(viewport).scale).toFixed(2)}px, ${(-$.get(viewport).offsetY * $.get(viewport).scale).toFixed(2)}px) scale(${$.get(viewport).scale})`);
-	const canvasClass = $.derived(() => [
-		"fl-canvas",
-		$.get(machine).panning ? "fl-panning" : "",
-		$.get(machine).spaceDown ? "fl-pan-mode" : ""
-	].filter(Boolean).join(" "));
+	const worldTransform = $.derived(() => worldTransformOf($.get(viewport)));
+	const canvasClass = $.derived(() => canvasClassOf($.get(machine)));
 	/** 组框选中态（票 09）：组全成员皆在选区=整组被选中（点组框即成员全选的面）。 */
 	function isGroupSelected(memberIds) {
-		return memberIds.length > 0 && memberIds.every((id) => $.get(selection).selected.has(id));
+		return groupSelectedOf(memberIds, $.get(selection).selected);
 	}
 	/** 面包屑点击：跳到该前缀路径（量自身容器尺寸做适配兜底——无 LRU 记忆时）。 */
 	function crumbTarget(index) {
@@ -4181,7 +6510,7 @@ function CanvasView($$anchor, $$props) {
 	var div_1 = $.sibling(node_1, 2);
 	let styles;
 	var node_2 = $.child(div_1);
-	$.each(node_2, 17, () => $.get(graph).groups, (group) => group.id, ($$anchor, group) => {
+	$.each(node_2, 17, () => culler.groups ?? $.get(graph).groups, (group) => group.id, ($$anchor, group) => {
 		var div_2 = root_1$3();
 		let classes;
 		let styles_1;
@@ -4225,11 +6554,21 @@ function CanvasView($$anchor, $$props) {
 		},
 		get edgeJump() {
 			return $$props.edgeJump;
+		},
+		get focus() {
+			return $$props.focus;
+		},
+		get cull() {
+			return culler.edgeCull;
+		},
+		get lod() {
+			return lodView;
 		}
 	});
 	var node_4 = $.sibling(node_3, 2);
 	{
-		let $0 = $.derived(() => $.get(machine).panning || $.get(machine).spaceDown);
+		let $0 = $.derived(() => culler.nodes ?? $.get(graph).nodes);
+		let $1 = $.derived(() => $.get(machine).panning || $.get(machine).spaceDown);
 		CanvasNodes(node_4, {
 			get controller() {
 				return controller();
@@ -4237,14 +6576,20 @@ function CanvasView($$anchor, $$props) {
 			get graph() {
 				return $.get(graph);
 			},
+			get nodes() {
+				return $.get($0);
+			},
 			get selected() {
 				return $.get(selection).selected;
 			},
 			get panYield() {
-				return $.get($0);
+				return $.get($1);
 			},
 			get widgetComponents() {
 				return widgetComponents();
+			},
+			get nodeComponents() {
+				return nodeComponents();
 			},
 			get nodeStates() {
 				return $$props.nodeStates;
@@ -4257,6 +6602,15 @@ function CanvasView($$anchor, $$props) {
 			},
 			get expandLabel() {
 				return $.get(ariaLabels).expandNode;
+			},
+			get focus() {
+				return $$props.focus;
+			},
+			get readOnly() {
+				return readOnlyView.active;
+			},
+			get lod() {
+				return lodView;
 			}
 		});
 	}
@@ -4278,6 +6632,15 @@ function CanvasView($$anchor, $$props) {
 	});
 	$.reset(div_1);
 	var node_6 = $.sibling(div_1, 2);
+	LiftOverlay(node_6, {
+		get liftView() {
+			return liftView;
+		},
+		get idPrefix() {
+			return idPrefix;
+		}
+	});
+	var node_7 = $.sibling(node_6, 2);
 	var consequent_2 = ($$anchor) => {
 		NodeSearchBox($$anchor, {
 			get controller() {
@@ -4297,10 +6660,10 @@ function CanvasView($$anchor, $$props) {
 			}
 		});
 	};
-	$.if(node_6, ($$render) => {
+	$.if(node_7, ($$render) => {
 		if (place.search !== void 0) $$render(consequent_2);
 	});
-	var node_7 = $.sibling(node_6, 2);
+	var node_8 = $.sibling(node_7, 2);
 	var consequent_3 = ($$anchor) => {
 		TitleEditor($$anchor, {
 			get controller() {
@@ -4326,10 +6689,10 @@ function CanvasView($$anchor, $$props) {
 			}
 		});
 	};
-	$.if(node_7, ($$render) => {
+	$.if(node_8, ($$render) => {
 		if (titleEdit.open !== void 0) $$render(consequent_3);
 	});
-	var node_8 = $.sibling(node_7, 2);
+	var node_9 = $.sibling(node_8, 2);
 	var consequent_4 = ($$anchor) => {
 		ContextMenu($$anchor, {
 			get controller() {
@@ -4340,10 +6703,10 @@ function CanvasView($$anchor, $$props) {
 			}
 		});
 	};
-	$.if(node_8, ($$render) => {
+	$.if(node_9, ($$render) => {
 		if ($$props.contextMenuItems !== void 0) $$render(consequent_4);
 	});
-	var node_9 = $.sibling(node_8, 2);
+	var node_10 = $.sibling(node_9, 2);
 	var consequent_5 = ($$anchor) => {
 		Tooltip($$anchor, {
 			get title() {
@@ -4360,23 +6723,35 @@ function CanvasView($$anchor, $$props) {
 			}
 		});
 	};
-	$.if(node_9, ($$render) => {
+	$.if(node_10, ($$render) => {
 		if ($.get(tooltip) !== void 0) $$render(consequent_5);
 	});
 	$.reset(div);
 	$.bind_this(div, ($$value) => $.set(root, $$value), () => $.get(root));
-	$.template_effect(() => {
+	$.template_effect(($0) => {
 		$.set_class(div, 1, $.clsx($.get(canvasClass)), "svelte-9mipdc");
 		$.set_attribute(div, "aria-label", $.get(ariaLabels).canvas);
 		$.set_attribute(div, "aria-activedescendant", $.get(activeDescendant));
 		$.set_attribute(div, "data-fl-node-count", $.get(graph).nodes.length);
 		$.set_attribute(div, "data-fl-edge-count", $.get(graph).edges.length);
+		$.set_attribute(div, "data-fl-mounted-node-count", culler.nodes?.length ?? $.get(graph).nodes.length);
+		$.set_attribute(div, "data-fl-focus-active", $0);
+		$.set_attribute(div, "data-fl-read-only", readOnlyView.active ? "true" : void 0);
+		$.set_attribute(div, "data-fl-lift-active", liftView.active ? "true" : void 0);
 		styles = $.set_style(div_1, "", styles, { transform: $.get(worldTransform) });
+	}, [() => focusActive($$props.focus)]);
+	$.delegated("pointerdown", div, function(...$$args) {
+		pointer.onPointerDown?.apply(this, $$args);
 	});
-	$.delegated("pointerdown", div, onPointerDown);
-	$.delegated("pointermove", div, dispatchPointer);
-	$.delegated("pointerup", div, dispatchPointer);
-	$.event("pointercancel", div, onPointerCancel);
+	$.delegated("pointermove", div, function(...$$args) {
+		pointer.onPointerMove?.apply(this, $$args);
+	});
+	$.delegated("pointerup", div, function(...$$args) {
+		pointer.onPointerUp?.apply(this, $$args);
+	});
+	$.event("pointercancel", div, function(...$$args) {
+		pointer.onPointerCancel?.apply(this, $$args);
+	});
 	$.event("blur", div, function(...$$args) {
 		keys.onBlur?.apply(this, $$args);
 	});
@@ -4700,17 +7075,20 @@ function PropertiesPanel($$anchor, $$props) {
 	* widget 描述渲染——票 21 起分发链抽内部件 WidgetControl（节点体同源消费）：
 	* widgetComponents 注册位指名覆盖 > 内建通用五型 > 只读 JSON 回退（不炸）。
 	* 提交=命令式（票 07 票内定）：change 一次提交经 controller.setNodeData 恰一张
-	* 快照，控件本地键入态不进 undo。 */
+	* 快照，控件本地键入态不进 undo。票 14 起自订阅 controller 跟随只读姿态（宿主
+	* 可独立挂载面板）：只读下控件 disabled+提交兜底 no-op。 */
 	let widgetComponents = $.prop($$props, "widgetComponents", 19, () => ({}));
 	/** 自定义 widget 注册位（kind→组件，词表项 kind 指名）——覆盖内建通用件。 */
 	const TEXT_NONE = "未选中节点";
 	const TEXT_MULTI = "多选不编辑（选中单个节点后编辑参数）";
 	let graph = $.state($.proxy($$props.controller.getState()));
 	let selection = $.state($.proxy($$props.controller.getSelectionState()));
+	let readOnly = $.state($.proxy($$props.controller.isReadOnly()));
 	$.user_effect(() => {
 		return $$props.controller.subscribe(() => {
 			$.set(graph, $$props.controller.getState(), true);
 			$.set(selection, $$props.controller.getSelectionState(), true);
+			$.set(readOnly, $$props.controller.isReadOnly(), true);
 		});
 	});
 	/** 当前编辑对象：选中集恰一节点（pruneSelection 保证选区⊆图——undo/删点后不悬空）。 */
@@ -4771,7 +7149,10 @@ function PropertiesPanel($$anchor, $$props) {
 					get components() {
 						return widgetComponents();
 					},
-					onCommit: (v) => commit($.get(w), v)
+					onCommit: (v) => commit($.get(w), v),
+					get readOnly() {
+						return $.get(readOnly);
+					}
 				});
 				$.reset(span_1);
 				$.reset(div_2);
@@ -4875,6 +7256,7 @@ function SelectionToolbox($$anchor, $$props) {
 	let link = $.state($.proxy($$props.controller.getLinkState()));
 	let reroute = $.state($.proxy($$props.controller.getRerouteState()));
 	let contextMenu = $.state($.proxy($$props.controller.getContextMenuState()));
+	let readOnly = $.state($.proxy($$props.controller.isReadOnly()));
 	$.user_effect(() => {
 		return $$props.controller.subscribe(() => {
 			$.set(graph, $$props.controller.getState(), true);
@@ -4883,11 +7265,13 @@ function SelectionToolbox($$anchor, $$props) {
 			$.set(link, $$props.controller.getLinkState(), true);
 			$.set(reroute, $$props.controller.getRerouteState(), true);
 			$.set(contextMenu, $$props.controller.getContextMenuState(), true);
+			$.set(readOnly, $$props.controller.isReadOnly(), true);
 		});
 	});
 	const selectedNodes = $.derived(() => $.get(graph).nodes.filter((n) => $.get(selection).selected.has(n.id)));
-	/** 显隐面：非空选区 + 图手势全 idle（见模块头裁定）+ 右键菜单不在场（票 31 让位）。 */
-	const visible = $.derived(() => $.get(selectedNodes).length > 0 && $.get(selection).gesture.kind === "idle" && $.get(link).gesture.kind === "idle" && $.get(reroute).gesture.kind === "idle" && $.get(contextMenu) === void 0);
+	/** 显隐面：非空选区 + 图手势全 idle（见模块头裁定）+ 右键菜单不在场（票 31
+	* 让位）+ 非只读（票 14：工具条全部操作都是写，只读下整条隐藏）。 */
+	const visible = $.derived(() => $.get(selectedNodes).length > 0 && $.get(selection).gesture.kind === "idle" && $.get(link).gesture.kind === "idle" && $.get(reroute).gesture.kind === "idle" && $.get(contextMenu) === void 0 && !$.get(readOnly));
 	/** 锚：选中集包围盒上沿中点上方间隙（屏幕域——随镜头订阅重算；包围盒=派生尺寸）。 */
 	const anchor = $.derived(() => {
 		const bounds = nodesBounding({

@@ -1,6 +1,6 @@
 {
   "name": "flowloom",
-  "version": "1.32.1",
+  "version": "1.33.0",
   "private": true,
   "type": "module",
   "description": "Full-featured node-editor canvas library: framework-agnostic kernel + Svelte 5 rendering layer",

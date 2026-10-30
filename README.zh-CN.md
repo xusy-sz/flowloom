@@ -48,12 +48,15 @@ const controller = createCanvasController({ registry, initialGraph: createGraph(
 | 选区与编辑 | 框选 / Ctrl 点选 / 整体拖动 / Delete；复制粘贴（版本化契约、跨标签页、逐次偏移）；快照式 undo/redo（手势级粒度）；原位改名；节点折叠两态；选区浮动工具条；右键菜单（items 全宿主注入） |
 | 结构组织 | 分组 group（成组/解组/组框适配）；嵌套子图（边界口代理配对+面包屑+每容器视口记忆）；六轴对齐+等间隙分布+分层自动排布（默认 L→R） |
 | 呈现与定制 | 浅深主题 token 表（`data-fl-theme`/跟随系统）；类别色与端口类型色（词表声明+开放集 token）；节点内 widget（内建五型+自定义组件注册位）；属性面板供件；minimap（零接线自量）；节点状态呈现（状态/进度活图，零 undo 污染）；PNG·SVG 导出（自包含、所见即所导） |
+| 富内容节点 | 按 typeId 注册内容组件（`chrome:'content'` + `nodeComponents`）+显式尺寸：标题条保留，以下整块内容区交宿主（图片/网格/自定义 UI）；同图可与默认档节点混用 |
+| 观察窗与直播流 | 聚焦/调暗集（`focus` prop，宿主算谱系，落 `data-fl-focus*`/`data-fl-dim` 钩）；只读姿态（`readOnly` / `controller.setReadOnly`，看与导航保留、用户写操作全锁）；抬升查看（只读下双击浮出细节卡，`controller.lift`/`closeLift`/`getLiftedId`）；增量布局（`ExternalNodeChange.below` + `controller.stackNodes`，流式追加不重排） |
+| 大规模性能 | 视口剔除（`cull` prop，只压 DOM 不动图模型，挂载数读数）；缩放档低配（`lod` prop，按缩放切全量/中间/低配，选中与宿主 `fullIds` 回全量）；入场动画钩子（`animation` 配置 + 外部门 `{ animate }` + `controller.animate` 镜头飞行；默认不播） |
 | 集成面 | 外部静默摄入（变更单+整图两门，快照栈再锚）；结构面锁（谓词+编号集）；命令注册制快捷键（命令/键位分离可换绑存档，画布聚焦域不劫持宿主）；a11y 键盘面+aria 最小集；TS 泛型收窄（判别联合）；多实例隔离；无头内核；UI 格式持久化（语义/布局/视口分键） |
 
 ## 文档
 
 - [使用手册（中文）](docs/usage.md) / [Usage (English)](docs/usage.en.md)：装配基线到全部能力面，含 API 参考全表
-- 在线演示：待部署（本地 `npm run play` 可跑 21 个演示页，`playground/hub.html` 枢纽导览）
+- 在线演示：待部署（本地 `npm run play` 可跑 25 个演示页；`playground/hub.html` 枢纽导览，`playground/observation.html` 为观察窗验收页）
 - [CHANGELOG](CHANGELOG.md)（发版史）
 
 ## 设计原则

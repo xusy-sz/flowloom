@@ -358,10 +358,24 @@ function portRowPairs(source, node) {
 	}));
 }
 function nodeSize(source, node) {
-	const widgets = nodeWidgets(source, node);
-	const rows = portRowCount(source, node);
-	const width = node.width ?? 160;
-	const height = node.height ?? 48;
+	const def = effectiveNodeDef(source.registry, source.subgraphs ?? [], node);
+	if (def?.chrome === "content") return exactSize(node, def.defaultSize);
+	return derivedSize(def, node);
+}
+/** content 档精确尺寸（票 04）：显式 width/height > defaultSize > 默认常量；
+* 高度下限=标题条高。 */
+function exactSize(node, defSize) {
+	const { width, height } = baseSize(node, defSize);
+	return {
+		width,
+		height: Math.max(24, height)
+	};
+}
+/** default 档派生尺寸（票 21/22/26 既有公式零变化）：defaultSize 只作下限基础。 */
+function derivedSize(def, node) {
+	const widgets = def?.widgets ?? [];
+	const rows = def === void 0 ? 0 : Math.max(def.inputs.length, def.outputs.length);
+	const { width, height } = baseSize(node, def?.defaultSize);
 	const derivedWidth = widgets.length > 0 ? Math.max(width, 240) : width;
 	if (node.collapsed === true) return {
 		width: derivedWidth,
@@ -374,6 +388,28 @@ function nodeSize(source, node) {
 	return {
 		width: derivedWidth,
 		height: Math.max(height, 24 + rows * 20 + widgetBlockHeight(widgets))
+	};
+}
+/** 基础尺寸（票 04 单点）：显式 node.width/height > 词表 defaultSize > 默认常量。
+* content 档=精确尺寸来源；default 档=派生公式的下限基础（零变化）。 */
+function baseSize(node, defSize) {
+	return {
+		width: node.width ?? defSize?.width ?? 160,
+		height: node.height ?? defSize?.height ?? 48
+	};
+}
+/** 节点 chrome 档（票 04）：未注册/保留型合成 def/未声明=default——坏值回退安全档
+* （color/edgeShape 同款姿态）。渲染层选内容组件与端口锚点分支共用单源。 */
+function nodeChrome(source, node) {
+	return effectiveNodeDef(source.registry, source.subgraphs ?? [], node)?.chrome === "content" ? "content" : "default";
+}
+/** 内容区尺寸（票 04）：标题条以下整块——渲染层内容组件 props 与 content 端口锚点
+* 共用。高度下限 0（标题条吃掉全部高度时退化空内容区）。仅在 content 档有意义。 */
+function nodeContentSize(source, node) {
+	const size = nodeSize(source, node);
+	return {
+		width: size.width,
+		height: Math.max(0, size.height - 24)
 	};
 }
 function nodeRect(source, node) {
@@ -534,6 +570,139 @@ function fitView(source, nodes, canvas, options = {}) {
 	}, width, height);
 }
 //#endregion
+//#region src/kernel/cull.ts
+/** 边包围盒的屏幕恒定余量（px）：箭头满长 11 + 跨线桥弧半径 7 + 描边半宽 1.5 +
+* 余量 ≈ 20（09 §3 修正 02 的 7.55——那个只覆盖箭头半高，贴边会漏箭头）。 */
+var EDGE_CULL_PAD_PX = 20;
+/** 视口图矩形（含四向 overscan；overscan 为屏幕 px）。size 非正或 scale 非正 →
+* undefined（不可判定＝调用方 fail-open 挂全量——jsdom/首帧/晚布局不炸）。 */
+function visibleGraphRect(viewport, size, overscanPx) {
+	if (size.width <= 0 || size.height <= 0 || viewport.scale <= 0) return void 0;
+	const { scale, offsetX, offsetY } = viewport;
+	const overscan = overscanPx / scale;
+	return {
+		minX: offsetX - overscan,
+		minY: offsetY - overscan,
+		maxX: offsetX + size.width / scale + overscan,
+		maxY: offsetY + size.height / scale + overscan
+	};
+}
+/** 闭区间相交（含贴边——LiteGraph overlapBounding 同向，避免贴边闪一下）。 */
+function rectsIntersect(a, b) {
+	return a.minX <= b.maxX && b.minX <= a.maxX && a.minY <= b.maxY && b.minY <= a.maxY;
+}
+/** 节点矩形（图坐标域 Bounds 形，供本模块内部相交比较）。 */
+function nodeBounds(source, node) {
+	const size = nodeSize(source, node);
+	return {
+		minX: node.x,
+		minY: node.y,
+		maxX: node.x + size.width,
+		maxY: node.y + size.height
+	};
+}
+/** 可见节点（输入序子序列——keyed each 键稳定）；pinned 恒收入。 */
+function visibleNodes(source, nodes, rect, pinned) {
+	return nodes.filter((node) => pinned?.has(node.id) === true || rectsIntersect(nodeBounds(source, node), rect));
+}
+/** 可见组（组框 ∩ 剔除矩形；面包屑在 .fl-world 外，不受影响）。 */
+function visibleGroups(groups, rect) {
+	return groups.filter((group) => rectsIntersect({
+		minX: group.x,
+		minY: group.y,
+		maxX: group.x + group.width,
+		maxY: group.y + group.height
+	}, rect));
+}
+/** 节点矩形表（id→Rect；nodeSize 单一源）。 */
+function nodeRectsOf(source, nodes) {
+	const rects = /* @__PURE__ */ new Map();
+	for (const node of nodes) rects.set(node.id, {
+		x: node.x,
+		y: node.y,
+		...nodeSize(source, node)
+	});
+	return rects;
+}
+/** 边包围盒（两端节点矩形 ∪ reroute 点）——无可度量几何（悬边且无中继点）→
+* undefined（调用方保守挂载）；空白集（有端点但无尺寸？不会）返回 undefined 亦同。 */
+function edgeBounds(edge, rects) {
+	let minX = Infinity;
+	let minY = Infinity;
+	let maxX = -Infinity;
+	let maxY = -Infinity;
+	const take = (x, y, w, h) => {
+		minX = Math.min(minX, x);
+		minY = Math.min(minY, y);
+		maxX = Math.max(maxX, x + w);
+		maxY = Math.max(maxY, y + h);
+	};
+	const from = rects.get(edge.from.nodeId);
+	if (from !== void 0) take(from.x, from.y, from.width, from.height);
+	const to = rects.get(edge.to.nodeId);
+	if (to !== void 0) take(to.x, to.y, to.width, to.height);
+	for (const point of edge.reroutes ?? []) take(point.x, point.y, 0, 0);
+	return minX === Infinity ? void 0 : {
+		minX,
+		minY,
+		maxX,
+		maxY
+	};
+}
+/** 可见边（输入序子序列）：bbox 外扩 padPx/scale 后与剔除矩形相交；pinned 恒收入。
+* 粗筛先于 `edgeWaypoints`/路径串——`link-render` 只在候选边集上算锚点与 d 串。 */
+function visibleEdges(world, edges, rect, opts) {
+	const rects = opts.nodeRects ?? nodeRectsOf(world, world.nodes);
+	const pad = (opts.padPx ?? 20) / (opts.scale > 0 ? opts.scale : 1);
+	return edges.filter((edge) => {
+		if (opts.pinnedEdgeIds?.has(edge.id) === true) return true;
+		const bbox = edgeBounds(edge, rects);
+		if (bbox === void 0) return true;
+		return rectsIntersect(expandBounds(bbox, pad), rect);
+	});
+}
+/** 四向扩张（pad 为图单位）。 */
+function expandBounds(rect, pad) {
+	return {
+		minX: rect.minX - pad,
+		minY: rect.minY - pad,
+		maxX: rect.maxX + pad,
+		maxY: rect.maxY + pad
+	};
+}
+//#endregion
+//#region src/kernel/lod.ts
+/** 低配档缺省阈值（`scale <= 0.3` → low）。 */
+var LOD_DEFAULT_LOW_BELOW_SCALE = .3;
+/** 中间档缺省阈值（`scale <= 0.6` → mid）。 */
+var LOD_DEFAULT_MID_BELOW_SCALE = .6;
+/** 归一阈值（不抛）：非有限/负值回落缺省；mid<=low 关闭中间档。 */
+function resolveLodThresholds(opts) {
+	const low = nonNegativeOr(opts?.lowBelowScale, LOD_DEFAULT_LOW_BELOW_SCALE);
+	const mid = opts?.midBelowScale;
+	if (mid === false) return {
+		lowBelowScale: low,
+		midBelowScale: false
+	};
+	const resolved = nonNegativeOr(mid, LOD_DEFAULT_MID_BELOW_SCALE);
+	return {
+		lowBelowScale: low,
+		midBelowScale: resolved <= low ? false : resolved
+	};
+}
+/** 阈值归一工具：非有限/负值 → 缺省（0 是合法值）。 */
+function nonNegativeOr(value, fallback) {
+	if (value === void 0 || !Number.isFinite(value) || value < 0) return fallback;
+	return value;
+}
+/** 当前缩放落在哪一档（闭区间；scale 不可判定 → full；无回差）。 */
+function resolveLodTier(scale, thresholds) {
+	if (!Number.isFinite(scale) || scale <= 0) return "full";
+	if (scale <= thresholds.lowBelowScale) return "low";
+	if (thresholds.midBelowScale !== false && scale <= thresholds.midBelowScale) return "mid";
+	return "full";
+}
+//#endregion
 //#region src/kernel/hittest.ts
 /** 节点矩形命中：数组后者在上（渲染序=层叠序）。半开区间（含左上、不含右下）。 */
 function hitTestNode(viewport, source, nodes, screen) {
@@ -552,7 +721,7 @@ function topmostFirst(items) {
 * 零面积矩形（原点单击）不选任何节点——退化区间显式短路，不依赖重叠公式的边界行为。 */
 function nodesIntersectingRect(source, nodes, rect) {
 	if (rect.width <= 0 || rect.height <= 0) return [];
-	return nodes.filter((node) => rectsIntersect(nodeRect(source, node), rect));
+	return nodes.filter((node) => rectsIntersect$1(nodeRect(source, node), rect));
 }
 /** 组框命中（票 09）：屏幕点落组框矩形即命中，数组后者在上（渲染序=层叠序，
 * 与 hitTestNode 同规则）；半开区间同节点命中。调用方先测节点（节点画在组框上层）。 */
@@ -560,7 +729,7 @@ function hitTestGroup(viewport, groups, screen) {
 	const p = screenToGraph(viewport, screen);
 	for (const group of topmostFirst(groups)) if (p.x >= group.x && p.x < group.x + group.width && p.y >= group.y && p.y < group.y + group.height) return group;
 }
-function rectsIntersect(a, b) {
+function rectsIntersect$1(a, b) {
 	return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 /** 端口几何（图坐标）：入在左缘、出在右缘，**行心锚定**（票 22 chrome 行化——第 i
@@ -570,7 +739,9 @@ function rectsIntersect(a, b) {
 * 表、边界代理=typeId 定侧+data.portId 定口）。行自顶起算与总高无关——存储形下限
 * 胜出时余量成底部留白，锚点不漂移。折叠分支（票 26）：端口沿折叠高 (i+1)/(n+1)
 * 均分（每侧按自家口数）——行心式在 32px 折叠条内行数>1 会溢出，均分保端口全可达
-* （ComfyUI node.collapsed 同构）。 */
+* （ComfyUI node.collapsed 同构）。content 档（票 04）：标题条保留，端口沿**内容区**
+* 左右缘垂直均分（单口=内容区垂直中心）——行心式锚在标题条下会贴顶，内容区高度
+* 才是内容组件的可视面。 */
 function portPositions(source, node) {
 	const { inputs, outputs } = nodePorts(source, node);
 	const spots = (defs, side, x) => defs.map((p, i) => ({
@@ -580,6 +751,18 @@ function portPositions(source, node) {
 		y: node.y + 24 + i * 20 + 10,
 		typeId: p.typeId
 	}));
+	if (nodeChrome(source, node) === "content") {
+		const { width, height } = nodeContentSize(source, node);
+		const top = node.y + 24;
+		const spread = (defs, side, x) => defs.map((p, i) => ({
+			portId: p.portId,
+			side,
+			x,
+			y: top + (i + 1) / (defs.length + 1) * height,
+			typeId: p.typeId
+		}));
+		return [...spread(inputs, "input", node.x), ...spread(outputs, "output", node.x + width)];
+	}
 	if (node.collapsed === true) {
 		const { width, height } = nodeSize(source, node);
 		const spread = (defs, side, x) => defs.map((p, i) => ({
@@ -620,9 +803,11 @@ function hitTestPort(viewport, world, screen, radius = 8) {
 }
 /** 端口锚点（图坐标）：portPositions 单一几何源；未注册型/词表漂移（端口已不存在）
 * 回退节点中心——旧数据遇上新词表不炸（spec story 9 同源姿态）。边端点锚定
-* （渲染层连线渲染）与 reroute 边路径命中（票 11）共用本单点。 */
+* （渲染层连线渲染）与 reroute 边路径命中（票 11）共用本单点。节点查找优先走
+* `PortWorld.nodeIndex`（票 15 裁定 B：渲染层每趟建一次索引，避免 O(E×N)），
+* 未传/未命中回退线性 find。 */
 function portAnchor(world, ref, side) {
-	const node = world.nodes.find((n) => n.id === ref.nodeId);
+	const node = world.nodeIndex?.get(ref.nodeId) ?? world.nodes.find((n) => n.id === ref.nodeId);
 	if (node === void 0) return {
 		x: 0,
 		y: 0
@@ -1284,14 +1469,22 @@ function pointerDown$2(state, world, event) {
 		additive: event.modifiers.includes("ctrl") || event.modifiers.includes("shift"),
 		hitId: hitTestNode(viewport, world, graph.nodes, event)?.id
 	};
-	if (spot.hitId !== void 0) return downOnNode(state, graph, spot, spot.hitId);
+	if (spot.hitId !== void 0) return downOnNode(state, world, spot, spot.hitId);
+	const port = world.readOnly ? hitTestPort(viewport, {
+		registry: world.registry,
+		nodes: graph.nodes,
+		subgraphs: world.subgraphs
+	}, event) : void 0;
+	if (port !== void 0) return downOnNode(state, world, spot, port.nodeId);
 	const group = hitTestGroup(viewport, graph.groups, event);
-	if (group !== void 0) return downOnGroup(state, graph, spot, group);
+	if (group !== void 0) return downOnGroup(state, world, spot, group);
 	return downOnEmpty(state, graph, spot);
 }
 /** 点组框（票 09）：普通=成员全选+起整组拖动（复用选区拖动路——moveNodes 的组面
-* 不变量使组框随成员刚性平移）；增选键=成员并入现选不起拖（与点节点增选同构）。 */
-function downOnGroup(state, graph, spot, group) {
+* 不变量使组框随成员刚性平移）；增选键=成员并入现选不起拖（与点节点增选同构）。
+* 只读（票 14）：成员照常选中，手势落 idle——按压选中、不起拖动。 */
+function downOnGroup(state, world, spot, group) {
+	const graph = world.graph;
 	if (spot.additive) {
 		const next = new Set(state.selected);
 		for (const id of group.memberIds) next.add(id);
@@ -1308,18 +1501,16 @@ function downOnGroup(state, graph, spot, group) {
 	return {
 		state: {
 			selected,
-			gesture: {
-				kind: "drag",
-				last: spot.point,
-				ids: selected
-			}
+			gesture: world.readOnly ? { kind: "idle" } : dragAt(spot, selected)
 		},
 		graph,
 		commit: false
 	};
 }
-/** 点节点：增选键=切换成员（不起拖）；普通=未选中先独选、已选中保留整集——均起拖动。 */
-function downOnNode(state, graph, spot, nodeId) {
+/** 点节点：增选键=切换成员（不起拖）；普通=未选中先独选、已选中保留整集——均起拖动。
+* 只读（票 14）：选中语义照旧，手势落 idle（不写图）。 */
+function downOnNode(state, world, spot, nodeId) {
+	const graph = world.graph;
 	if (spot.additive) {
 		const next = new Set(state.selected);
 		if (next.has(nodeId)) next.delete(nodeId);
@@ -1337,14 +1528,18 @@ function downOnNode(state, graph, spot, nodeId) {
 	return {
 		state: {
 			selected,
-			gesture: {
-				kind: "drag",
-				last: spot.point,
-				ids: selected
-			}
+			gesture: world.readOnly ? { kind: "idle" } : dragAt(spot, selected)
 		},
 		graph,
 		commit: false
+	};
+}
+/** 选区拖动起手（节点/组两路同形收口）。 */
+function dragAt(spot, ids) {
+	return {
+		kind: "drag",
+		last: spot.point,
+		ids
 	};
 }
 /** 点空白：普通=即清现选（单击空白=清场），增选键=现选保留为并集基底；均起框选。 */
@@ -1382,6 +1577,7 @@ function pointerMove$2(state, world, event) {
 		};
 	}
 	if (gesture.kind !== "drag") return noOp$2(state, graph);
+	if (world.readOnly) return noOp$2(state, graph);
 	const p = screenToGraph(viewport, event);
 	const dx = p.x - gesture.last.x;
 	const dy = p.y - gesture.last.y;
@@ -1432,6 +1628,7 @@ function pointerUp$2(state, world) {
 function keyDown$2(state, world, key) {
 	const graph = world.graph;
 	if (key === ESCAPE_KEY$2) return escapeGesture(state, graph);
+	if (key === DELETE_KEY && world.readOnly) return noOp$2(state, graph);
 	if (key === DELETE_KEY && state.selected.size > 0) {
 		const doomed = deletableIds(world.locks, graph, state.selected);
 		if (doomed.size === 0) return noOp$2(state, graph);
@@ -1675,6 +1872,7 @@ function linkStartBlocked(locks, graph, hit) {
 function pointerDown$1(state, world, event) {
 	const graph = world.graph;
 	if (event.button !== LEFT_BUTTON$1 || state.gesture.kind !== "idle") return noOp$1(state, graph);
+	if (world.readOnly) return noOp$1(state, graph);
 	const hit = portHit(world, event);
 	if (hit === void 0) return noOp$1(state, graph);
 	if (linkStartBlocked(world.locks, graph, hit)) return noOp$1(state, graph);
@@ -2330,7 +2528,19 @@ function pointerDown(state, world, event) {
 	if (event.button !== LEFT_BUTTON || state.gesture.kind !== "idle") return noOp(state, world.graph);
 	if (hitTestNode(world.viewport, world, world.graph.nodes, event) !== void 0) return noOp(state, world.graph);
 	if (hitTestPort(world.viewport, portWorldOf$1(world), event) !== void 0) return noOp(state, world.graph);
+	if (world.readOnly) return consumeIfOnEdge(state, world, event);
 	return grabOrInsert(state, world, event);
+}
+/** 只读按压命中判定：边路径或中继点热区→consumed（零动作零图变）；空白=沿用
+* no-op（事件落选区机起框选——框选是保留面）。 */
+function consumeIfOnEdge(state, world, event) {
+	if (!(hitTestReroutePoint(world.viewport, world, event) !== void 0 || hitTestEdgePath(world.viewport, world, event) !== void 0)) return noOp(state, world.graph);
+	return {
+		state,
+		graph: world.graph,
+		commit: false,
+		consumed: true
+	};
 }
 /** 让位后的起拖分岔：中继点热区=抓起既有（点击删点候态）；边路径=原位插点并抓起
 * （点击留点候态）；空白=放手（选区机落框选）。 */
@@ -2719,6 +2929,40 @@ function autoLayoutNodes(source, graph, scope, options) {
 	const ids = new Set(nodes.map((n) => n.id));
 	const involved = graph.edges.filter((e) => ids.has(e.from.nodeId) && ids.has(e.to.nodeId));
 	return clearReroutes(applyMoves(source, graph, rowTargets(source, nodes, layeredRows(nodes, involved), options?.direction ?? "lr")), new Set(involved));
+}
+/** 既有节点局部重码一列（票 16）：名单序即列序（绝不按图数组序）；首节点落
+* (left ?? 首.x, top ?? 首.y)，其后 x 全员同点、y_i = y_{i-1} + 前驱实际高 +
+* AUTO_LAYOUT_GAP_Y（与 below/autoLayout 同一份间隙与尺寸派生）。走 applyMoves
+* （组框重适配随动）、不清 reroute（不同于 autoLayout 的分层清点）。死 id 跳过、
+* 重复 id 去重保首见（external aliveMembers 同口径）；全在目标位=同引用 no-op，
+* 空名单（含 options）=同引用。 */
+function stackNodes(source, graph, ids, options) {
+	const members = aliveInOrder(graph, ids);
+	if (members.length === 0) return graph;
+	const first = members[0];
+	const x = options?.left ?? first.x;
+	let y = options?.top ?? first.y;
+	const targets = /* @__PURE__ */ new Map();
+	for (const node of members) {
+		if (x !== node.x || y !== node.y) targets.set(node.id, {
+			x,
+			y
+		});
+		y += nodeSize(source, node).height + 80;
+	}
+	return applyMoves(source, graph, targets);
+}
+/** 名单→活节点（死 id 跳过、重复去重保首见——aliveMembers 同口径）。 */
+function aliveInOrder(graph, ids) {
+	const seen = /* @__PURE__ */ new Set();
+	const out = [];
+	for (const id of ids) {
+		if (seen.has(id)) continue;
+		seen.add(id);
+		const node = nodeById(graph, id);
+		if (node !== void 0) out.push(node);
+	}
+	return out;
 }
 /** 所涉边（两端点皆在排布域内——autoLayoutNodes 单点已滤，边身份集传入免二次
 * 谓词）中继点清空（票 23 owner 裁定）：排布后边随新分层直接走新路径，排版后再
@@ -3382,12 +3626,9 @@ function assertCollection(raw, name, assertEntry) {
 		for (const id of raw.remove) assertId(id, `${name}.remove 项`);
 	}
 }
-/** 节点项呈现派生字段（票 58 定向提示）：宽高/折叠由词表+几何单源派生，不由外部门写入。 */
-var NODE_DERIVED_FIELDS = /* @__PURE__ */ new Set([
-	"width",
-	"height",
-	"collapsed"
-]);
+/** 节点项呈现派生字段（票 58 定向提示；票 04 收窄）：宽高已对 content 档开放
+* （形状层合法、类型裁决在应用路），折叠仍由词表/视图派生，不由外部门写入。 */
+var NODE_DERIVED_FIELDS = /* @__PURE__ */ new Set(["collapsed"]);
 function assertNodeChange(raw, at) {
 	if (!isPlainObject(raw)) throw new Error(`变更单形状坏：${at} 须为对象（改递条目对象）`);
 	assertKnownKeys(raw, at, [
@@ -3396,14 +3637,32 @@ function assertNodeChange(raw, at) {
 		"data",
 		"x",
 		"y",
-		"near"
+		"width",
+		"height",
+		"near",
+		"below"
 	], NODE_DERIVED_FIELDS);
 	assertId(raw.id, `${at}.id`);
 	if (raw.typeId !== void 0) assertString(raw.typeId, `${at}.typeId`);
 	if (raw.data !== void 0 && !isPlainObject(raw.data)) throw new Error(`变更单形状坏：${at}.data 须为对象（改递键值对象——data 是整包替换语义）`);
 	if (raw.x !== void 0) assertFinite(raw.x, `${at}.x`);
 	if (raw.y !== void 0) assertFinite(raw.y, `${at}.y`);
+	assertSizeFields(raw, at);
 	if (raw.near !== void 0) assertString(raw.near, `${at}.near`);
+	if (raw.below !== void 0) assertId(raw.below, `${at}.below`);
+	assertPlacementExclusive(raw, at);
+}
+/** 宽高形状（票 04）：正有限数——类型档位裁决在应用路（default 档携宽高由
+* external.ts 抛教学错），守卫只验几何形状。 */
+function assertSizeFields(raw, at) {
+	if (raw.width !== void 0) assertPositive(raw.width, `${at}.width`);
+	if (raw.height !== void 0) assertPositive(raw.height, `${at}.height`);
+}
+/** 落位提示互斥（票 16 §2）：near×below 与 y×below 同递=宿主矛盾——below 的 y 恒
+* 从锚底算、near 是另一档提示，同时给出说明宿主以为两条路能叠加。 */
+function assertPlacementExclusive(raw, at) {
+	if (raw.near !== void 0 && raw.below !== void 0) throw new Error(`变更单形状坏：${at} near 与 below 互斥（落位提示二选一：near=锚右缘一步、below=锚正下方）——请去掉其一`);
+	if (raw.y !== void 0 && raw.below !== void 0) throw new Error(`变更单形状坏：${at} y 与 below 互斥（below 的 y 恒从锚底算）——要钉 y 请 x+y 走坐标档，否则去掉 y`);
 }
 function assertEdgeChange(raw, at) {
 	if (!isPlainObject(raw)) throw new Error(`变更单形状坏：${at} 须为对象（改递条目对象）`);
@@ -3430,11 +3689,11 @@ function assertPortRef(raw, at) {
 	assertString(raw.portId, `${at}.portId`);
 }
 /** 未知字段拒绝（笔误面）：已知键集外的字段大声报错——静默吞=猜着修。命中呈现
-* 派生字段名单（width/height/collapsed）时给定向指引（票 58——尺寸由词表派生不外摄）。 */
+* 派生字段名单（collapsed）时给定向指引（票 58——折叠由词表/视图派生不外摄）。 */
 function assertKnownKeys(raw, at, allowed, derivedFields) {
 	for (const key of Object.keys(raw)) {
 		if (allowed.includes(key)) continue;
-		if (derivedFields?.has(key)) throw new Error(`变更单形状坏：${at} 未知字段「${key}」（宽高/折叠是词表派生的呈现字段不由外摄——字段∈${allowed.join("/")}）`);
+		if (derivedFields?.has(key)) throw new Error(`变更单形状坏：${at} 未知字段「${key}」（折叠是词表派生的呈现字段不由外摄——字段∈${allowed.join("/")}）`);
 		throw new Error(`变更单形状坏：${at} 未知字段「${key}」（字段∈${allowed.join("/")}；多余字段请剥离）`);
 	}
 }
@@ -3447,6 +3706,11 @@ function assertString(raw, at) {
 function assertFinite(raw, at) {
 	if (typeof raw !== "number" || !Number.isFinite(raw)) throw new Error(`变更单形状坏：${at} 须为有限数（改递有限数值）`);
 }
+/** 宽高形状（票 04）：正有限数——零/负数宽高是坏几何，不猜着修（类型档位裁决在
+* 应用路：default 档携宽高由 external.ts 抛教学错）。 */
+function assertPositive(raw, at) {
+	if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) throw new Error(`变更单形状坏：${at} 须为正有限数（改递 >0 的数——宽高是节点几何）`);
+}
 function isPlainObject(raw) {
 	return typeof raw === "object" && raw !== null && !Array.isArray(raw);
 }
@@ -3454,38 +3718,72 @@ function isPlainObject(raw) {
 //#region src/kernel/external-place.ts
 /** 近旁/默认档的「一步」间距（图坐标 px——与 AUTO_LAYOUT_GAP_X 同值的横向呼吸位）。 */
 var EXTERNAL_PLACE_GAP = 60;
-/** 三级阶梯造节点：坐标照用（存储坐标=左上角）→近旁→确定性默认。 */
+/** 四级阶梯造节点：坐标照用（存储坐标=左上角）→below→近旁→确定性默认。width/
+* height（票 04 content 档）=新客自带尺寸：落存储形并作阶梯候选尺寸（重叠检查/
+* 垂直居中按该尺寸算——未递的一侧走词表缺省）。below 档只吃锚尺寸（既有算法）。 */
 function externalNode(source, graph, entry, typeId) {
+	const size = sizeFields(entry);
 	if (entry.x !== void 0 && entry.y !== void 0) return {
 		id: entry.id,
 		typeId,
 		x: entry.x,
 		y: entry.y,
+		...size,
 		data: { ...entry.data ?? {} }
 	};
+	const below = entry.below === void 0 ? void 0 : nodeById(graph, entry.below);
+	if (below !== void 0) {
+		const spot = belowSpot(source, below, entry.x);
+		return {
+			id: entry.id,
+			typeId,
+			x: spot.x,
+			y: spot.y,
+			...size,
+			data: { ...entry.data ?? {} }
+		};
+	}
 	const anchor = entry.near === void 0 ? void 0 : nodeById(graph, entry.near);
-	const spot = anchor === void 0 ? defaultSpot(source, graph, typeId) : nearSpot(source, graph, anchor, typeId);
+	const candidate = candidateSize(source, typeId, size);
+	const spot = anchor === void 0 ? defaultSpot(source, graph, candidate) : nearSpot(source, graph, anchor, candidate);
 	return {
 		id: entry.id,
 		typeId,
 		x: spot.x,
 		y: spot.y,
+		...size,
 		data: { ...entry.data ?? {} }
 	};
 }
-/** 候选新客的派生尺寸（注册表驱动——未注册型走缺省尺寸同放置路）。 */
-function candidateSize(source, typeId) {
+/** 节点单宽高键投影（只取递单字段——未递的一侧走词表缺省/常量）。 */
+function sizeFields(entry) {
+	const size = {};
+	if (entry.width !== void 0) size.width = entry.width;
+	if (entry.height !== void 0) size.height = entry.height;
+	return size;
+}
+/** 阶梯第 2 档：锚正下方一档——x=宿主 x ?? 锚左缘、y=锚底+纵向间隙；不扫占用
+* （重叠=宿主把两客挂同锚的可见 bug，不报错）。 */
+function belowSpot(source, anchor, hostX) {
+	const rect = nodeRect(source, anchor);
+	return {
+		x: hostX ?? rect.x,
+		y: rect.y + rect.height + 80
+	};
+}
+/** 候选新客尺寸（注册表+递单尺寸驱动——未注册型/未递尺寸走词表缺省同放置路）。 */
+function candidateSize(source, typeId, size) {
 	return nodeSize(source, {
 		id: "",
 		typeId,
 		x: 0,
 		y: 0,
+		...size,
 		data: {}
 	});
 }
-/** 阶梯第 2 档：锚右缘一步、垂直居中锚心；落点被占沿 +x 步进（步幅=新宽+一步）。 */
-function nearSpot(source, graph, anchor, typeId) {
-	const size = candidateSize(source, typeId);
+/** 阶梯第 3 档：锚右缘一步、垂直居中锚心；落点被占沿 +x 步进（步幅=新宽+一步）。 */
+function nearSpot(source, graph, anchor, size) {
 	const rect = nodeRect(source, anchor);
 	let x = rect.x + rect.width + 60;
 	const y = rect.y + rect.height / 2 - size.height / 2;
@@ -3500,15 +3798,14 @@ function nearSpot(source, graph, anchor, typeId) {
 		y
 	};
 }
-/** 阶梯第 3 档：内容包围盒右外缘一步、垂直居中（右缘之外无客必空免占检查）；空图
+/** 阶梯第 4 档：内容包围盒右外缘一步、垂直居中（右缘之外无客必空免占检查）；空图
 * 落原点。确定性：只吃图内容不吃镜头/时间——同态同单重放恒同。 */
-function defaultSpot(source, graph, typeId) {
+function defaultSpot(source, graph, size) {
 	if (graph.nodes.length === 0) return {
 		x: 0,
 		y: 0
 	};
 	const bounds = nodesBounding(source, graph.nodes);
-	const size = candidateSize(source, typeId);
 	return {
 		x: bounds.x + bounds.width + 60,
 		y: bounds.y + bounds.height / 2 - size.height / 2
@@ -3518,20 +3815,65 @@ function rectsOverlap(a, b) {
 	return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 //#endregion
-//#region src/kernel/external.ts
-/** 应用变更单（纯函数）：先 remove 后 upsert（节点→边→组）；no-op 同引用。 */
-function applyExternalChangeSet(source, graph, changes, options) {
-	assertChangeSet(changes);
-	const resilient = options?.resilient === true;
-	let next = removeExternal(graph, changes, resilient);
-	next = upsertNodes(source, next, changes.nodes?.upsert ?? [], resilient);
-	next = upsertEdges(next, changes.edges?.upsert ?? [], resilient);
-	return upsertGroups(source, next, changes.groups?.upsert ?? [], resilient);
+//#region src/kernel/data-equal.ts
+/** 深比较（data 幂等判定——票 04 自 external.ts 分出守 400 行红线）：对象键序无关
+* 递归、数组保序。external-diff 对账与既有节点写入裁决共用单源。 */
+function dataEquals(a, b) {
+	if (a === b) return true;
+	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+	if (Array.isArray(a) || Array.isArray(b)) return arrayEquals(a, b);
+	return recordEquals(a, b);
 }
-/** 删除列先行（节点级联边/组面——graph.ts 单实现；边/组删除列叠在级联结果上）；
-* 缺位=静默 no-op（真源销账幂等）；保留型占位与挂其上的机器边不得经外部门销账
-* （真源不识画布机器面——静默级联毁子图组织不可撤销）：严格路 fail-loud、
-* resilient 路剔出该 id 余照删。 */
+function arrayEquals(a, b) {
+	if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+	return a.every((item, i) => dataEquals(item, b[i]));
+}
+function recordEquals(a, b) {
+	const keys = Object.keys(a);
+	if (keys.length !== Object.keys(b).length) return false;
+	return keys.every((key) => key in b && dataEquals(a[key], b[key]));
+}
+//#endregion
+//#region src/kernel/external-node-patch.ts
+/** 既有节点写入裁决（票 04）：content 档可写宽高；default 档严格路抛教学错、
+* resilient 路跳尺寸仍应用 data。返回新节点或原引用（全同值 no-op）。 */
+function patchExistingNode(source, existing, entry, resilient) {
+	return patchedNode(existing, entry, sizeWritable(source, existing, entry, resilient));
+}
+/** 宽高写入裁决（票 04 §6）：content 档=富节点几何归宿主；default 档仍词表派生
+* （严格路 fail-loud，resilient 栈再锚路跳过尺寸）。 */
+function sizeWritable(source, node, entry, resilient) {
+	if (entry.width === void 0 && entry.height === void 0) return false;
+	if (nodeChrome(source, node) === "content") return true;
+	if (resilient) return false;
+	throw new Error(`变更单 nodes.upsert「${entry.id}」：宽高只对 content 档节点开放（「${node.typeId}」是 default 档，尺寸由词表派生）——改词表项声明 chrome:'content'，或改用 defaultSize 表达缺省尺寸`);
+}
+/** data 与/或宽高的最小差分写入（data 浅拷贝防宿主对象别名——不可变值语义）。 */
+function patchedNode(existing, entry, writeSizes) {
+	const data = { ...entry.data ?? {} };
+	const patched = dataEquals(existing.data, data) ? existing : {
+		...existing,
+		data
+	};
+	if (!writeSizes) return patched;
+	const width = entry.width ?? existing.width;
+	const height = entry.height ?? existing.height;
+	if (width === existing.width && height === existing.height) return patched;
+	const next = { ...patched };
+	if (entry.width !== void 0) next.width = entry.width;
+	if (entry.height !== void 0) next.height = entry.height;
+	return next;
+}
+/** 同引用图返回（写入无命中——no-op 契约的单点收口，供调用方无需再判）。 */
+function withPatchedNode(graph, existing, patched) {
+	if (patched === existing) return graph;
+	return {
+		...graph,
+		nodes: graph.nodes.map((n) => n.id === existing.id ? patched : n)
+	};
+}
+//#endregion
+//#region src/kernel/external-remove.ts
 function removeExternal(graph, changes, resilient) {
 	const nodeIds = filterRemovable(changes.nodes?.remove ?? [], (id) => isReservedMember(graph, id), "nodes.remove", resilient);
 	const base = nodeIds.size > 0 ? removeNodes(graph, nodeIds) : graph;
@@ -3565,7 +3907,24 @@ function withoutIds(items, ids, idOf) {
 	if (!items.some((item) => ids.has(idOf(item)))) return items;
 	return items.filter((item) => !ids.has(idOf(item)));
 }
-/** 节点 upsert：既有=纯 data 整包替换（同值保引用），保留型拒绝涂写；新客=阶梯落位。 */
+/** 保留型成员判定（图上查节点——节点/边/组三面守卫共用）。 */
+function isReservedMember(graph, nodeId) {
+	const node = graph.nodes.find((n) => n.id === nodeId);
+	return node !== void 0 && isReservedNode(node);
+}
+//#endregion
+//#region src/kernel/external.ts
+/** 应用变更单（纯函数）：先 remove 后 upsert（节点→边→组）；no-op 同引用。 */
+function applyExternalChangeSet(source, graph, changes, options) {
+	assertChangeSet(changes);
+	const resilient = options?.resilient === true;
+	let next = removeExternal(graph, changes, resilient);
+	next = upsertNodes(source, next, changes.nodes?.upsert ?? [], resilient);
+	next = upsertEdges(next, changes.edges?.upsert ?? [], resilient);
+	return upsertGroups(source, next, changes.groups?.upsert ?? [], resilient);
+}
+/** 节点 upsert：既有=data 整包替换+content 档宽高写入（同值保引用）；保留型拒绝
+* 涂写；新客=阶梯落位（external-node-patch.ts 分持既有写入裁决）。 */
 function upsertNodes(source, graph, entries, resilient) {
 	let next = graph;
 	for (const entry of entries) {
@@ -3575,19 +3934,23 @@ function upsertNodes(source, graph, entries, resilient) {
 			continue;
 		}
 		if (isReservedNode(existing)) {
-			if (resilient) continue;
-			throw new Error(`变更单 nodes.upsert「${entry.id}」：保留型节点不得经外部门涂写（${existing.typeId}）——真源请勿混入画布生成的占位/代理 id`);
+			next = rejectReservedWrite(next, existing, entry, resilient);
+			continue;
 		}
-		const data = { ...entry.data ?? {} };
-		if (dataEquals(existing.data, data)) continue;
-		next = {
-			...next,
-			nodes: next.nodes.map((n) => n.id === entry.id ? {
-				...n,
-				data
-			} : n)
-		};
+		next = withPatchedNode(next, existing, patchExistingNode(source, existing, entry, resilient));
 	}
+	return next;
+}
+/** 保留型节点写入拒绝（严格路 fail-loud；resilient 栈再锚路跳过该条）。 */
+function rejectReservedWrite(graph, existing, entry, resilient) {
+	if (resilient) return graph;
+	throw new Error(`变更单 nodes.upsert「${entry.id}」：保留型节点不得经外部门涂写（${existing.typeId}）——真源请勿混入画布生成的占位/代理 id`);
+}
+/** 剥宽高（resilient 路 default 档新客照落——尺寸不设信）。 */
+function withoutSize(entry) {
+	const next = { ...entry };
+	delete next.width;
+	delete next.height;
 	return next;
 }
 /** 新客落位（三重 fail-loud 守卫：typeId 缺位/子图辖域冲突/保留型铸造）+阶梯几何
@@ -3605,7 +3968,14 @@ function addExternalNode(source, graph, entry, resilient) {
 		if (resilient) return graph;
 		throw new Error(`变更单 nodes.upsert「${entry.id}」：保留型 typeId 不得经外部门铸造（${entry.typeId}）——fl: 前缀归画布，请用宿主词表 typeId`);
 	}
-	return addNode(graph, externalNode(source, graph, entry, entry.typeId));
+	return addNode(graph, externalNode(source, graph, newSizeEntry(source, entry, entry.typeId, resilient), entry.typeId));
+}
+/** 新客尺寸裁决（票 04 §6）：content 档=尺寸入存储形；default 档严格路抛教学错、
+* resilient 路剥尺寸仍落节点与 data。形状（正有限数）由守卫先行。 */
+function newSizeEntry(source, entry, typeId, resilient) {
+	if (!(entry.width !== void 0 || entry.height !== void 0) || source.registry.lookup(typeId)?.chrome === "content") return entry;
+	if (!resilient) throw new Error(`变更单 nodes.upsert「${entry.id}」：新建节点携宽高但类型「${typeId}」不是 content 档——宽高只对富内容节点开放；改词表项声明 chrome:'content'，或改用 defaultSize`);
+	return withoutSize(entry);
 }
 /** 边 upsert：既有同端点=同引用；换端点=替换且旧拐点消亡；新边端点须在根容器。
 * 平行边（同 from→to 异 id）放行——真源权威（重复边防第二条是手势护栏非不变量）。 */
@@ -3642,10 +4012,6 @@ function edgeApplicable(graph, entry, existing, resilient) {
 }
 function rootNodeExists(graph, nodeId) {
 	return graph.nodes.some((n) => n.id === nodeId);
-}
-function isReservedMember(graph, nodeId) {
-	const node = nodeById(graph, nodeId);
-	return node !== void 0 && isReservedNode(node);
 }
 /** 组 upsert：名单过滤（死 id 剔除+保留型随旧籍保留）→真源名单空=组空即散（新组
 * 不立、既有组拆散——机器面成员不撑组）→名单集合同值=同引用→偷员写入+框自适应。 */
@@ -3714,22 +4080,6 @@ function withoutGroup(graph, groupId) {
 		groups: graph.groups.filter((g) => g.id !== groupId)
 	};
 }
-/** 深比较（data 幂等判定）：对象键序无关递归、数组保序。 */
-function dataEquals(a, b) {
-	if (a === b) return true;
-	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-	if (Array.isArray(a) || Array.isArray(b)) return arrayEquals(a, b);
-	return recordEquals(a, b);
-}
-function arrayEquals(a, b) {
-	if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-	return a.every((item, i) => dataEquals(item, b[i]));
-}
-function recordEquals(a, b) {
-	const keys = Object.keys(a);
-	if (keys.length !== Object.keys(b).length) return false;
-	return keys.every((key) => key in b && dataEquals(a[key], b[key]));
-}
 //#endregion
 //#region src/kernel/external-diff.ts
 function diffExternalGraph(graph, incoming) {
@@ -3773,6 +4123,8 @@ function newNodeChange(node) {
 		entry.x = node.x;
 		entry.y = node.y;
 	}
+	if (node.width !== void 0) entry.width = node.width;
+	if (node.height !== void 0) entry.height = node.height;
 	return entry;
 }
 function diffEdges(graph, incoming, reserved) {
@@ -3859,4 +4211,328 @@ function assertExternalGraph(graph) {
 	graph.groups.forEach((group, i) => assertGroupChange(group, `groups[${i}]`));
 }
 //#endregion
-export { AUTO_LAYOUT_GAP_X, AUTO_LAYOUT_GAP_Y, CLIPBOARD_FORMAT_VERSION, COLLECTION_KEYS, DEFAULT_EDGE_SHAPE, DEFAULT_KEY_BINDINGS, DEFAULT_VIEWPORT_LIMITS, EDGE_SHAPES, EXTERNAL_PLACE_GAP, FIT_VIEW_MARGIN, GROUP_ID_PREFIX, GROUP_PADDING, INPUT_EVENT_CONTRACT_VERSION, KEYBINDINGS_DOC_VERSION, KEYBOARD_PAN_STEP_PX, LINK_EDGE_ID_PREFIX, NODE_DEFAULT_HEIGHT, NODE_DEFAULT_WIDTH, NODE_HEADER_HEIGHT, PASTE_OFFSET_PX, PORT_HIT_RADIUS, PORT_ROW_HEIGHT, REROUTE_HIT_RADIUS, SUBGRAPH_ID_PREFIX, SUBGRAPH_INPUT_TYPE_ID, SUBGRAPH_OUTPUT_TYPE_ID, SUBGRAPH_PORT_ROW, SUBGRAPH_TYPE_ID, TITLE_DATA_KEY, VIEWPORT_MEMORY_CAPACITY, WHEEL_ZOOM_RATE, WIDGET_BLOCK_TAIL, WIDGET_COLLAPSED_HEIGHT, WIDGET_MIN_WIDTH, WIDGET_ROW_HEIGHT, WIDGET_TEXTAREA_ROWS, addEdge, addNode, alignNodes, applyExternalChangeSet, assertChangeSet, assertEdgeChange, assertGroupChange, assertNodeChange, autoLayoutNodes, bezierPointAt, boxRect, centerViewportOn, clampNavPath, clipboardFromSelection, compatiblePortOn, containerViewAt, convertSelectionToSubgraph, createCommandTable, createGraph, createNodeRegistry, createSnapshotStore, createViewportMemory, dataEquals, deletableIds, diffExternalGraph, displayNodeTitle, distributeNodes, edgeArrowDirection, edgeById, edgeIdOf, edgeShapeOf, edgeWaypoints, effectiveNodeDef, exportBounds, externalNode, firstAllowedPortOn, fitGroupToContents, fitSelectedGroupsToContents, fitView, fromUiFormat, globalEdgeIds, globalNodeIds, graphBounds, graphToScreen, groupById, groupContainingAll, groupIdOf, groupNodes, hasEdgeBetween, hitTestEdgePath, hitTestGroup, hitTestNode, hitTestPort, hitTestReroutePoint, initialLinkMachineState, initialRerouteMachineState, initialSelectionMachineState, initialViewportMachineState, insertReroute, isEdgeFrozen, isEdgeShape, isNodeLocked, isNodeLockedById, isPlainObject, isReservedNode, keyComboFrom, linkControlPoints, linkDropAllowed, linkDropCompatible, moveNode, moveNodes, moveNodesTo, moveReroute, nextEdgeSeq, nextGroupSeq, nodeById, nodeCategoryColor, nodeCustomTitle, nodePorts, nodeRect, nodeSize, nodeWidgets, nodesBounding, nodesIntersectingRect, panBy, parseClipboard, parseKeyBindings, pasteClipboard, pastedAt, portAnchor, portPositions, portRefOf, portRowCount, portRowPairs, pruneBoundaryPorts, pruneSelection, pruneSubgraphCascades, pruneSubgraphs, reduceLinkEvent, reduceRerouteEvent, reduceSelectionEvent, reduceViewportEvent, removeEdge, removeNode, removeNodes, removeReroute, resolveConnectionRules, resolveContextHit, resolveEdgeShape, resolveNodeLocks, sameMemberSet, samePortRef, screenToGraph, selectedNodes, selectionAnchor, semanticEdge, semanticHash, serializeClipboard, serializeKeyBindings, shapePolyline, stepCorners, subgraphById, subgraphConversionLocked, subgraphDefaultName, subgraphIdOf, toUiFormat, toggleGroup, toggleNodeCollapse, topmostFirst, traverseSelection, ungroup, updateNodeData, widgetBlockHeight, widgetRowHeight, withContainer, withoutMembers, zoomAt };
+//#region src/kernel/animation-config.ts
+/** 缓动词表值域（枚举守卫用）。 */
+var EASE_NAMES = [
+	"linear",
+	"outCubic",
+	"inOutCubic",
+	"spring"
+];
+var MODES = [
+	"full",
+	"none",
+	"system"
+];
+var REVEALS = ["endpoint", "dash"];
+var ENTRY_STYLES = ["opacity", "offset"];
+var CAMERA_DELAYS = [
+	"parallel",
+	"afterEdges",
+	"afterNodes"
+];
+var CAMERA_WHENS = ["always", "ifNeeded"];
+var CAMERA_MODES = ["pan", "zoom"];
+var LIFT_SHAPES = [
+	"flip",
+	"grow",
+	"center"
+];
+var ANIMATION_CONFIG_VERSION = 2;
+/** 缺省 == 06 定稿 params（逐字）+ 21 lift 缺省。 */
+var ANIMATION_DEFAULTS = {
+	version: 2,
+	mode: "full",
+	entryDelay: 320,
+	edge: {
+		duration: 600,
+		reveal: "endpoint",
+		easing: "outCubic",
+		arrowFade: .12
+	},
+	node: {
+		duration: 340,
+		style: "opacity",
+		offset: 14,
+		easing: "linear",
+		overlap: .35,
+		stagger: 0,
+		exitDuration: 340
+	},
+	camera: {
+		enabled: true,
+		when: "always",
+		mode: "zoom",
+		scale: .86,
+		anchor: .5,
+		duration: 1e3,
+		easing: "outCubic",
+		delay: "parallel",
+		focusDuration: 460
+	},
+	lift: {
+		shape: "flip",
+		duration: 640,
+		easing: "spring",
+		exitDuration: 160,
+		fromScale: .94
+	}
+};
+/** 有限负值归零（NaN/Infinity/非数回落缺省——坏值不设信）。 */
+function nonNegative(value, fallback) {
+	return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : fallback;
+}
+/** 比例 clamp [0,1]（坏值回落缺省）。 */
+function ratio(value, fallback) {
+	return typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
+}
+/** 枚举守卫（坏字面量/缺位回落缺省）。 */
+function pick(value, allowed, fallback) {
+	return typeof value === "string" && allowed.includes(value) ? value : fallback;
+}
+function bool(value, fallback) {
+	return typeof value === "boolean" ? value : fallback;
+}
+function resolveEdge(config) {
+	const d = ANIMATION_DEFAULTS.edge;
+	return {
+		duration: nonNegative(config?.duration, d.duration),
+		reveal: pick(config?.reveal, REVEALS, d.reveal),
+		easing: pick(config?.easing, EASE_NAMES, d.easing),
+		arrowFade: ratio(config?.arrowFade, d.arrowFade)
+	};
+}
+function resolveNode(config) {
+	const d = ANIMATION_DEFAULTS.node;
+	const duration = nonNegative(config?.duration, d.duration);
+	return {
+		duration,
+		style: pick(config?.style, ENTRY_STYLES, d.style),
+		offset: nonNegative(config?.offset, d.offset),
+		easing: pick(config?.easing, EASE_NAMES, d.easing),
+		overlap: ratio(config?.overlap, d.overlap),
+		stagger: nonNegative(config?.stagger, d.stagger),
+		exitDuration: nonNegative(config?.exitDuration, duration)
+	};
+}
+function resolveCamera(config) {
+	const d = ANIMATION_DEFAULTS.camera;
+	return {
+		enabled: bool(config?.enabled, d.enabled),
+		when: pick(config?.when, CAMERA_WHENS, d.when),
+		mode: pick(config?.mode, CAMERA_MODES, d.mode),
+		scale: nonNegative(config?.scale, d.scale),
+		anchor: ratio(config?.anchor, d.anchor),
+		duration: nonNegative(config?.duration, d.duration),
+		easing: pick(config?.easing, EASE_NAMES, d.easing),
+		delay: pick(config?.delay, CAMERA_DELAYS, d.delay),
+		focusDuration: nonNegative(config?.focusDuration, d.focusDuration)
+	};
+}
+/** lift 组归一（duration/exit 负数 clamp 0；fromScale 夹 [0.05,1]）。 */
+function resolveLift(config) {
+	const d = ANIMATION_DEFAULTS.lift;
+	const fromScale = config?.fromScale;
+	return {
+		shape: pick(config?.shape, LIFT_SHAPES, d.shape),
+		duration: nonNegative(config?.duration, d.duration),
+		easing: pick(config?.easing, EASE_NAMES, d.easing),
+		exitDuration: nonNegative(config?.exitDuration, d.exitDuration),
+		fromScale: typeof fromScale === "number" && Number.isFinite(fromScale) ? Math.min(1, Math.max(.05, fromScale)) : d.fromScale
+	};
+}
+/** 缺省合并 + 枚举守卫 + 数值 clamp。不读 matchMedia；`version` 旧值照收（v2 是
+* 加性扩展），归一结果恒 v2。 */
+function resolveAnimationConfig(config) {
+	return {
+		version: 2,
+		mode: pick(config?.mode, MODES, ANIMATION_DEFAULTS.mode),
+		entryDelay: nonNegative(config?.entryDelay, ANIMATION_DEFAULTS.entryDelay),
+		edge: resolveEdge(config?.edge),
+		node: resolveNode(config?.node),
+		camera: resolveCamera(config?.camera),
+		lift: resolveLift(config?.lift)
+	};
+}
+//#endregion
+//#region src/kernel/animation.ts
+/** 镜头轨起点（三档：与边并行 / 边收尾后 / 节点收尾后）。 */
+function cameraStart(delay, edgeStart, edgeEnd, nodeEnd) {
+	if (delay === "afterEdges") return edgeEnd;
+	if (delay === "afterNodes") return nodeEnd;
+	return edgeStart;
+}
+/** 时间线编译（纯算术，05 §4 逐式）：`n = max(0, nodeCount)`——零新增节点时节点轨
+* 仍占一个窗口（不产生负延迟；总长由边/镜头决定）。 */
+function compileEntryTimeline(config, nodeCount) {
+	const edgeStart = config.entryDelay;
+	const edgeEnd = edgeStart + config.edge.duration;
+	const nodeStart = edgeStart + config.edge.duration * config.node.overlap;
+	const spacing = config.node.stagger;
+	const nodeEnd = nodeStart + spacing * Math.max(0, nodeCount - 1) + config.node.duration;
+	const camStart = cameraStart(config.camera.delay, edgeStart, edgeEnd, nodeEnd);
+	const camEnd = camStart + config.camera.duration;
+	return {
+		edgeStart,
+		edgeEnd,
+		nodeStart,
+		nodeSpacing: spacing,
+		nodeEnd,
+		camStart,
+		camEnd,
+		total: Math.max(edgeEnd, nodeEnd, camEnd)
+	};
+}
+/** 缓动表（ANIM_EASING.spring == 06 原型公式：阻尼比约 0.7、约 4% 过冲）。 */
+var ANIM_EASING = {
+	linear: (t) => t,
+	outCubic: (t) => 1 - (1 - t) ** 3,
+	inOutCubic: (t) => t < .5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2,
+	spring: (t) => 1 - Math.exp(-6.3 * t) * (Math.cos(6.42 * t) + .98 * Math.sin(6.42 * t))
+};
+/** 缩放夹取（镜头目标恒在视口限内——与 zoomAt/fitView 同源）。 */
+function clampScale(scale, limits) {
+	return Math.min(limits.maxScale, Math.max(limits.minScale, scale));
+}
+/** 矩形是否完整可见（when:'ifNeeded' 的判据：四边皆在容器内——不校验缩放档）。 */
+function rectVisible(rect, current, size) {
+	const left = (rect.minX - current.offsetX) * current.scale;
+	const top = (rect.minY - current.offsetY) * current.scale;
+	const right = (rect.maxX - current.offsetX) * current.scale;
+	const bottom = (rect.maxY - current.offsetY) * current.scale;
+	return left >= 0 && top >= 0 && right <= size.width && bottom <= size.height;
+}
+/** 定心落点：包围盒中心放到屏幕 (anchor × 宽, 0.5 × 高)；offset = 中心 − 落点屏幕/scale
+* （视口变换单点约定见 viewport.ts 文件头）。 */
+function focusViewport(rect, scale, anchor, size) {
+	const center = {
+		x: (rect.minX + rect.maxX) / 2,
+		y: (rect.minY + rect.maxY) / 2
+	};
+	return {
+		scale,
+		offsetX: center.x - size.width * anchor / scale,
+		offsetY: center.y - size.height / 2 / scale
+	};
+}
+/** 入场镜头目标（05 §2）：mode='zoom' 吃**绝对** camera.scale，'pan' 保持当前缩放；
+* 结果夹 viewportLimits；`when:'ifNeeded'` 且目标已完整可见 → undefined（不立镜头轨）。 */
+function entryCameraViewport(input) {
+	const { rect, size, current, config, limits } = input;
+	if (size.width <= 0 || size.height <= 0) return void 0;
+	if (config.camera.when === "ifNeeded" && rectVisible(rect, current, size)) return void 0;
+	return focusViewport(rect, clampScale(config.camera.mode === "pan" ? current.scale : config.camera.scale, limits), config.camera.anchor, size);
+}
+/** 任意飞行的目标视口（点/矩形/并集矩形同一条路）：scale 缺省=保持当前（纯平移，Q7），
+* anchor 缺省=camera.anchor；结果夹 limits；零容器 undefined。 */
+function viewportFocus(input) {
+	const { rect, size, current, config, limits } = input;
+	if (size.width <= 0 || size.height <= 0) return void 0;
+	return focusViewport(rect, clampScale(input.scale ?? current.scale, limits), input.anchor ?? config.camera.anchor, size);
+}
+/** 视口插值（屏幕平移空间 cam = −offset × scale 线性——与 06 原型同一条路径；
+* **不是** offset 空间插值：那个在有缩放差时会走出弧线）。端点精确回原值。 */
+function tweenViewport(from, to, t) {
+	if (t <= 0) return { ...from };
+	if (t >= 1) return { ...to };
+	const camFromX = -from.offsetX * from.scale;
+	const camFromY = -from.offsetY * from.scale;
+	const camToX = -to.offsetX * to.scale;
+	const camToY = -to.offsetY * to.scale;
+	const scale = from.scale + (to.scale - from.scale) * t;
+	const camX = camFromX + (camToX - camFromX) * t;
+	const camY = camFromY + (camToY - camFromY) * t;
+	return {
+		scale,
+		offsetX: -camX / scale,
+		offsetY: -camY / scale
+	};
+}
+/** 矩形中心（位移向量的原/目标点）。 */
+function rectCenter(rect) {
+	return {
+		x: rect.x + rect.width / 2,
+		y: rect.y + rect.height / 2
+	};
+}
+/** offset 档出发方向（05 §2）：本批入边的邻居节点中心质心 → 本节点中心的方向
+* 单位向量；无入边/质心与中心重合 → (-1,0)（向左飞入的确定性兜底）。边端点按
+* 当前容器边的 to.nodeId 认；邻居缺位（孤儿边）跳过。 */
+function entryOffsetVector(node, graph, source) {
+	const center = rectCenter(nodeRect(source, node));
+	let sumX = 0;
+	let sumY = 0;
+	let count = 0;
+	for (const edge of graph.edges) {
+		if (edge.to.nodeId !== node.id) continue;
+		const neighbour = graph.nodes.find((n) => n.id === edge.from.nodeId);
+		if (neighbour === void 0) continue;
+		const point = rectCenter(nodeRect(source, neighbour));
+		sumX += point.x;
+		sumY += point.y;
+		count += 1;
+	}
+	if (count === 0) return {
+		x: -1,
+		y: 0
+	};
+	const dx = sumX / count - center.x;
+	const dy = sumY / count - center.y;
+	const length = Math.hypot(dx, dy);
+	return length === 0 ? {
+		x: -1,
+		y: 0
+	} : {
+		x: dx / length,
+		y: dy / length
+	};
+}
+/** 贝塞尔前缀采样段数（06 原型 96 点折线的库侧档：64 段在本仓缩放档下已无棱）。 */
+var PARTIAL_BEZIER_SAMPLES = 64;
+/** 折线累计长度（前缀计算）。 */
+function walkedLength(points, count) {
+	let total = 0;
+	for (let i = 1; i < count; i++) total += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+	return total;
+}
+/** 段内插值尾点（比例 r；零长段返回起点）。 */
+function segmentTail(a, b, r) {
+	return {
+		x: a.x + (b.x - a.x) * r,
+		y: a.y + (b.y - a.y) * r
+	};
+}
+/** 折线按弧长比例取前缀：尾点落在目标长度的段内（线性插值），逐点累计。
+* `ratio ≤ 0` 单点、`ratio ≥ 1` 全点；零长折线返回首点。 */
+function prefixPolyline(points, ratio) {
+	const first = points[0];
+	if (ratio <= 0 || points.length < 2) return [first];
+	if (ratio >= 1) return [...points];
+	const total = walkedLength(points, points.length);
+	if (total === 0) return [first];
+	const target = total * ratio;
+	const out = [first];
+	let walked = 0;
+	for (let i = 1; i < points.length; i++) {
+		const previous = points[i - 1];
+		const next = points[i];
+		const segment = Math.hypot(next.x - previous.x, next.y - previous.y);
+		if (walked + segment < target) {
+			walked += segment;
+			out.push(next);
+			continue;
+		}
+		const r = segment === 0 ? 0 : (target - walked) / segment;
+		out.push(segmentTail(previous, next, r));
+		return out;
+	}
+	return out;
+}
+/** 边生长端点档（05 §5）：按弧长取折线前缀（bezier 采样 64 段，折线族原样）；
+* t=0 单点、t=1 全点、前缀长度/点数随 t 不减。渲染层用 `M/L` 拼接前缀串——
+* 逐帧重写 `d`，终态写回整条 `d`。 */
+function partialEdgePoints(a, b, shape, t) {
+	return prefixPolyline(shapePolyline(a, b, shape, PARTIAL_BEZIER_SAMPLES), t);
+}
+//#endregion
+export { ANIMATION_CONFIG_VERSION, ANIMATION_DEFAULTS, ANIM_EASING, AUTO_LAYOUT_GAP_X, AUTO_LAYOUT_GAP_Y, CLIPBOARD_FORMAT_VERSION, COLLECTION_KEYS, DEFAULT_EDGE_SHAPE, DEFAULT_KEY_BINDINGS, DEFAULT_VIEWPORT_LIMITS, EDGE_CULL_PAD_PX, EDGE_SHAPES, EXTERNAL_PLACE_GAP, FIT_VIEW_MARGIN, GROUP_ID_PREFIX, GROUP_PADDING, INPUT_EVENT_CONTRACT_VERSION, KEYBINDINGS_DOC_VERSION, KEYBOARD_PAN_STEP_PX, LINK_EDGE_ID_PREFIX, LOD_DEFAULT_LOW_BELOW_SCALE, LOD_DEFAULT_MID_BELOW_SCALE, NODE_DEFAULT_HEIGHT, NODE_DEFAULT_WIDTH, NODE_HEADER_HEIGHT, PASTE_OFFSET_PX, PORT_HIT_RADIUS, PORT_ROW_HEIGHT, REROUTE_HIT_RADIUS, SUBGRAPH_ID_PREFIX, SUBGRAPH_INPUT_TYPE_ID, SUBGRAPH_OUTPUT_TYPE_ID, SUBGRAPH_PORT_ROW, SUBGRAPH_TYPE_ID, TITLE_DATA_KEY, VIEWPORT_MEMORY_CAPACITY, WHEEL_ZOOM_RATE, WIDGET_BLOCK_TAIL, WIDGET_COLLAPSED_HEIGHT, WIDGET_MIN_WIDTH, WIDGET_ROW_HEIGHT, WIDGET_TEXTAREA_ROWS, addEdge, addNode, alignNodes, applyExternalChangeSet, assertChangeSet, assertEdgeChange, assertGroupChange, assertNodeChange, autoLayoutNodes, bezierPointAt, boxRect, centerViewportOn, clampNavPath, clipboardFromSelection, compatiblePortOn, compileEntryTimeline, containerViewAt, convertSelectionToSubgraph, createCommandTable, createGraph, createNodeRegistry, createSnapshotStore, createViewportMemory, dataEquals, deletableIds, diffExternalGraph, displayNodeTitle, distributeNodes, edgeArrowDirection, edgeById, edgeIdOf, edgeShapeOf, edgeWaypoints, effectiveNodeDef, entryCameraViewport, entryOffsetVector, exportBounds, externalNode, firstAllowedPortOn, fitGroupToContents, fitSelectedGroupsToContents, fitView, fromUiFormat, globalEdgeIds, globalNodeIds, graphBounds, graphToScreen, groupById, groupContainingAll, groupIdOf, groupNodes, hasEdgeBetween, hitTestEdgePath, hitTestGroup, hitTestNode, hitTestPort, hitTestReroutePoint, initialLinkMachineState, initialRerouteMachineState, initialSelectionMachineState, initialViewportMachineState, insertReroute, isEdgeFrozen, isEdgeShape, isNodeLocked, isNodeLockedById, isPlainObject, isReservedNode, keyComboFrom, linkControlPoints, linkDropAllowed, linkDropCompatible, moveNode, moveNodes, moveNodesTo, moveReroute, nextEdgeSeq, nextGroupSeq, nodeById, nodeCategoryColor, nodeChrome, nodeContentSize, nodeCustomTitle, nodePorts, nodeRect, nodeSize, nodeWidgets, nodesBounding, nodesIntersectingRect, panBy, parseClipboard, parseKeyBindings, partialEdgePoints, pasteClipboard, pastedAt, portAnchor, portPositions, portRefOf, portRowCount, portRowPairs, pruneBoundaryPorts, pruneSelection, pruneSubgraphCascades, pruneSubgraphs, rectsIntersect, reduceLinkEvent, reduceRerouteEvent, reduceSelectionEvent, reduceViewportEvent, removeEdge, removeNode, removeNodes, removeReroute, resolveAnimationConfig, resolveConnectionRules, resolveContextHit, resolveEdgeShape, resolveLodThresholds, resolveLodTier, resolveNodeLocks, sameMemberSet, samePortRef, screenToGraph, selectedNodes, selectionAnchor, semanticEdge, semanticHash, serializeClipboard, serializeKeyBindings, shapePolyline, stackNodes, stepCorners, subgraphById, subgraphConversionLocked, subgraphDefaultName, subgraphIdOf, toUiFormat, toggleGroup, toggleNodeCollapse, topmostFirst, traverseSelection, tweenViewport, ungroup, updateNodeData, viewportFocus, visibleEdges, visibleGraphRect, visibleGroups, visibleNodes, widgetBlockHeight, widgetRowHeight, withContainer, withoutMembers, zoomAt };
