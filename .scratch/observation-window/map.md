@@ -61,3 +61,12 @@ flowloom 发布一版（semver minor）具备八项通用能力——**富内容
 - 调参台产品化（常驻 playground 台 + 一键回贴 config）——用户 2026-10-29 提议，发布后 DX 方向；本 effort 只保留原型资产与词表，不实装。
 - 入场动画的点名重播（对已挂载元素再播一次）——05 裁定 v1 不背：已挂载态是另一条渲染路径，观察窗只播新批；要重播另立 effort。
 - 库内卫星件（G5 左右跳转箭头/面包屑）——07 定稿：focus prop 通道 + animate 组合下宿主自绘成本足够低，不进库。（抬升查看为 2026-10-30 用户裁定的唯一例外，见 Notes。）
+
+## Delivery（2026-10-30 收口）
+
+- **版本**：`flowloom@1.33.0`（semver minor；八项能力全部默认关闭、加性 API），integration branch `feat/observation-window`。
+- **票**：04/05/06/07/08/09/10/19/21 决策已 resolved；11/12/13/14/15/16/17/18/20/22 实装/验收/发版全部 resolved（各票 `## Answer` 为交付记录）。
+- **门禁**：`npm run check` 全绿——125 test files / **1174 tests**；code_limits 0 违规；`npm run dist:build` 四件套已重建提交（`kernel.js` 零 import、`svelte.js` 仅 bare svelte）。
+- **验收载体**：`playground/observation.html`（挂 `hub.html`）；`window.flObservation` 取证句柄。真浏览器（Playwright 自带 Chromium 148 + CDP 直驱）跑过：启动 6/6、剔除往返、只读四入口、全貌档低配、抬升开/关往返，合计 19/19 断言全过、零 JS 异常；浅深实拍 `spikes/observation-light.png` / `observation-dark.png`（未走票 45/46 的 Edge+puppeteer 脚本口径，环境无该二进制）。
+- **下游交接**：`.scratch/observation-window/handoff-1.33.0.md`（钉版本、公共面清单、vendor 姿势、demo、G1–G9 索引）。
+- **终审**：两轴 code-review 后修掉三项实质问题——抬升中途关闭的退场改为「从当前视觉淡出」、剔除钉住随动画 run 结束即时解除、卡片 DOM id 改用独立随机前缀；其余为去重/陈旧注释/补文档（review-fixes commit）。
