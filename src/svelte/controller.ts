@@ -13,8 +13,6 @@ import type {
   EdgeShape,
   DefSource,
   DistributeAxis,
-  ExternalChangeSet,
-  ExternalGraph,
   KernelInputEvent,
   NodeLockInput,
   NodeRegistry,
@@ -24,7 +22,11 @@ import type {
   StackNodesOptions,
   ViewportLimits,
 } from '../kernel/index';
-import type { CanvasController, CanvasControllerOptions } from './controller-types';
+import type {
+  AnimationDriver,
+  CanvasController,
+  CanvasControllerOptions,
+} from './controller-types';
 import type { DispatchLoop } from './dispatch-loop';
 import { createGraphIdSource } from './ids';
 import type { LayoutCommands } from './layout-actions';
@@ -36,6 +38,7 @@ import { CommandActions } from './command-actions';
 import { wiringHostOf, wireCommands, wireController } from './controller-wiring';
 import { createViewSizeSlot } from './view-size';
 import { ReadOnlySlot } from './read-only-slot';
+import { AnimationFacade } from './animation-gate';
 import { ExportActions, createExportEnvSlot, exportHostOf } from './export-actions';
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
 import { SubgraphNavigation, breadcrumbOf, type FitSize } from './subgraph-navigation';
@@ -60,7 +63,7 @@ import {
   withContainer,
 } from '../kernel/index';
 
-class CanvasControllerImpl implements CanvasController {
+class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   readonly registry: NodeRegistry;
   /** 根态（快照/序列化/记录集持有面）。装配面公开（ControllerInternals 内部缝——类不出模块）。 */
   root: CanvasGraphState;
@@ -77,7 +80,7 @@ class CanvasControllerImpl implements CanvasController {
   private readonly placement: Placement;
   private readonly layout: LayoutCommands;
   private readonly subgraph: SubgraphCommands;
-  private readonly external: ExternalGate;
+  protected readonly external: ExternalGate;
   /** 票 14 起命令注册制面（命令表+绑定表+内建命令执行体——command-actions.ts）。 */
   readonly commands: CommandActions;
   readonly viewSize = createViewSizeSlot();
@@ -94,9 +97,12 @@ class CanvasControllerImpl implements CanvasController {
   readonly exportEnv = createExportEnvSlot();
   private readonly exports: ExportActions;
   onLinkEmptyDrop: ((origin: PortHit, at: Point) => void) | undefined;
+  /** 动画驱动缝（票 12；渲染层挂/卸赋值/清空——语义见 controller-types）。 */
+  animationDriver: AnimationDriver | undefined;
   onNodeDoubleClick: ((node: CanvasNode, screen: Point) => boolean | void) | undefined;
 
   constructor(options: CanvasControllerOptions) {
+    super();
     this.registry = options.registry;
     // subgraphs 缺省归一：JS 宿主的 initialGraph 可能缺第四键（TS 面类型必填）
     const initial = options.initialGraph;
@@ -154,14 +160,6 @@ class CanvasControllerImpl implements CanvasController {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-  applyExternal(changes: ExternalChangeSet): void {
-    this.external.apply(changes);
-  }
-  applyExternalGraph(graph: ExternalGraph): void {
-    this.external.applyGraph(graph);
-  }
-  /** 别名（票 58）：applyGraph ≡ applyExternalGraph——语义见 controller-types 同名 JSDoc。 */
-  applyGraph = (graph: ExternalGraph) => this.applyExternalGraph(graph);
 
   addNode(node: CanvasNode): void {
     this.mutate(addNode(this.graph, node));

@@ -27,3 +27,4 @@ export * from './external-diff';
 export * from './external-guard';
 export * from './external-place';
 export * from './locks';
+export * from './animation';

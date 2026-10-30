@@ -38,3 +38,11 @@ export type { NodeState } from './node-states';
 export type { FocusSet } from './focus-props';
 export type { CanvasLabels } from './labels';
 export type { ExportImageOptions, ExportPngOptions, ExportTheme } from './export-image';
+export type {
+  AnimatedApplyOptions,
+  AnimationDriver,
+  EntryRunOptions,
+  EntryTargets,
+  FlyPlan,
+  FlyTarget,
+} from './animation-types';

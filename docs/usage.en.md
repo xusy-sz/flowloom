@@ -17,6 +17,7 @@ Documentation map: the pitch and feature overview live in the [README](../README
 - [Accessibility (keyboard and aria)](#accessibility-keyboard-and-aria)
 - [Presentation customization](#presentation-customization)
 - [Rich content nodes](#rich-content-nodes)
+- [Animation (entry and camera)](#animation-entry-and-camera)
 - [Satellite components](#satellite-components)
 - [External data sources and AI agent integration](#external-data-sources-and-ai-agent-integration)
 - [Persistence](#persistence)
@@ -562,6 +563,101 @@ mount(CanvasView, { target: el, props: { controller, nodeComponents } });
 
 **Boundaries**: content chrome does not collapse — no chevron, stored `collapsed` is ignored by geometry, `toggleNodeCollapsed` is a no-op returning false (zero snapshots); double-click/Enter never enter in-place rename (the `onNodeDoubleClick` hook is asked first; if the host does not consume it the event is a no-op) — rename through the API or a context menu; the content wrapper does not swallow pointer events by default (canvas drag / box selection keep working); interactive content isolates itself with `satelliteIsolation` and images set `draggable=false`; an unregistered content type renders an empty content area (no fallback to the three-band shape, no throw); reserved `fl:` synthetic defs are always default chrome.
 
+## Animation (entry and camera)
+
+Animation is a **pure presentation sidecar**: the kernel only produces geometry/timeline plans; DOM transitions and rAF live in the rendering layer. It writes no `node.data`, never enters snapshots/undo/serialization/`semanticHash`. **Nothing plays by default** — without an `{ animate }` option or a `controller.animate` call there is no animation run (history hydration / first paint stay silent).
+
+### Configuration (`CanvasView` prop `animation`)
+
+The config is plain data, serializable, versioned; omitting the prop = the full 06 prototype defaults (`applyExternal(g, { animate: true })` just works). `version: 1 | 2` are both accepted (v1 documents are filled with the `lift` group). Changing the prop affects **only the next run**: transition params are evaluated and cached when an animation starts.
+
+| Path | Default | Meaning |
+|---|---|---|
+| `mode` | `'full'` | `'full'` on; `'none'` off switch; `'system'` follows `prefers-reduced-motion` (lazy probe at run start, jsdom-safe) |
+| `entryDelay` | `320` | entry pre-roll (ms) |
+| `edge.duration` | `600` | edge growth duration |
+| `edge.reveal` | `'endpoint'` | reveal style: `'endpoint'` endpoint interpolation / `'dash'` dash reveal |
+| `edge.easing` | `'outCubic'` | edge easing |
+| `edge.arrowFade` | `0.12` | arrow fade-in window over the trailing visual progress |
+| `node.duration` | `340` | node entry duration |
+| `node.style` | `'opacity'` | `'opacity'` plain fade / `'offset'` offset from in-edge neighbour direction |
+| `node.offset` | `14` | offset start distance (px); ignored by the opacity style |
+| `node.easing` | `'linear'` | node easing |
+| `node.overlap` | `0.35` | node start as a fraction of **edge duration** (at 0.35 the edge is visually ~72% grown — the measure is not switched to visual progress) |
+| `node.stagger` | `0` | per-node entry delay within a batch (ms); order = (y, x, id) ascending |
+| `node.exitDuration` | = `node.duration` | exit fade duration; **not awaited** by the entry promise |
+| `camera.enabled` | `true` | whether the entry follows with the camera |
+| `camera.when` | `'always'` | `'ifNeeded'`: target already fully visible → no camera track |
+| `camera.mode` | `'zoom'` | `'zoom'` uses the absolute `camera.scale`; `'pan'` keeps the current scale (pure pan) |
+| `camera.scale` | `0.86` | **absolute** target scale (not a factor), clamped to `controller.viewportLimits` |
+| `camera.anchor` | `0.5` | target centre as a fraction of screen width; y is always centred |
+| `camera.duration` | `1000` | entry camera duration |
+| `camera.easing` | `'outCubic'` | camera easing |
+| `camera.delay` | `'parallel'` | camera start: `'parallel'` with edges / `'afterEdges'` / `'afterNodes'` |
+| `camera.focusDuration` | `460` | default duration of `controller.animate(plan)` |
+| `lift.shape` | `'flip'` | detail-card opening shape (v2 additive group; the effect lands in a later ticket, this release ships the config surface) |
+| `lift.duration` / `lift.easing` | `640` / `'spring'` | detail-card opening rhythm |
+| `lift.exitDuration` | `160` | detail-card exit fade |
+| `lift.fromScale` | `0.94` | `'center'` starting scale |
+
+Bad enum literals fall back to defaults, negative durations clamp to 0, `overlap`/`anchor`/`arrowFade` clamp to [0,1] (host vocabulary data is never trusted). Easing vocabulary: `linear` / `outCubic` / `inOutCubic` / `spring` (`spring` = the 06 prototype formula, ~4% overshoot).
+
+### Two entry points
+
+**Entry (the only playback trigger)**: pass `{ animate: true }` (or `{ animate: { camera: false } }` to skip this batch's camera) to `applyExternal` / `applyExternalGraph` / `applyGraph`. It returns one `Promise<AnimationResult>` ("this batch's visual tracks finished"; **never rejects**):
+
+```ts
+const result = await controller.applyExternalGraph(nextGraph, { animate: true });
+// { completed: true }
+// | { completed: false, reason: 'aborted' | 'superseded' | 'disposed' | 'noop' }
+// | { completed: true, instant: true } (off / reduced motion / no targets / no renderer / zero durations)
+```
+
+- Targets = the id diff of the absorbed root state (after cascade pruning); reserved nodes (subgraph placeholders/proxies) and machine edges never participate.
+- Omitting `{ animate }` = silent ingestion (no run, zero change); local edits (`addNode`/`placeNode`/paste/group/subgraph conversion) **do not play**.
+- `signal` cancellation → the graph is still applied and the promise resolves `reason:'aborted'`; a newer entry/fly supersedes the old run (old resolves `superseded`).
+- Exit fades only apply to this run's removal list and are **not awaited**; a removal-only batch resolves `instant` immediately (the DOM fade still plays).
+
+**Flight (moves the camera only, never the graph)**:
+
+```ts
+await controller.animate({ to: { kind: 'ids', ids: ['n1', 'n2'] }, scale: 1.4, duration: 600 });
+// to: { kind:'ids', ids } node union bounding box | { kind:'point', x, y } | { kind:'rect', x, y, width, height }
+```
+
+`scale` is absolute (omitted = keep current, pure pan), `anchor` defaults to `camera.anchor`, `duration` to `camera.focusDuration`, `easing` to `camera.easing`; the result is clamped to `controller.viewportLimits`. Any external viewport write — wheel, drag, `fitView`, `navigateTo` — takes the camera over: the viewport keeps the user value and the run resolves `{ completed: true, cameraInterrupted: true }`.
+
+### Timeline (entry)
+
+```
+edgeStart = entryDelay                                  320
+edgeEnd   = edgeStart + edge.duration                   920
+nodeStart = edgeStart + edge.duration × node.overlap    530   ← fraction of edge duration
+lastStart = nodeStart + node.stagger × (n − 1)          n = nodes added in this batch
+nodeEnd   = lastStart + node.duration                   870
+camStart  = parallel→edgeStart | afterEdges→edgeEnd | afterNodes→nodeEnd
+camEnd    = camStart + camera.duration                  1320
+```
+
+The three tracks are **three offsets on one timeline** (parallel), not three awaits; the promise resolves when all existing tracks settle (a missing camera track does not wait for `camStart + camera.duration`; a removal-only batch resolves instant). `camFrom` is the viewport at run arm time; `camTo` = anchor landing + absolute scale (kernel `entryCameraViewport`); interpolation is cam-space linear (not offset-space — that would trace an arc).
+
+### Off switch and reduced motion
+
+- `mode:'none'`: equal to the off switch — DOM updates synchronously, zero WAAPI calls, `instant`; `controller.animate(plan)` still lands on the target viewport (navigation keeps working).
+- `mode:'system'`: reads `matchMedia('(prefers-reduced-motion: reduce)')` once at run start (falsy / unavailable = no reduction); a hit behaves like the off switch. Nothing reads it at module scope, no `svelte/motion` import.
+- All-zero durations → instant; unmounting the view → in-flight run resolves `disposed` (viewport stays).
+
+### Seams and boundaries
+
+- **Read-only**: animation is unrelated to graph writes — a read-only canvas still plays (the host passes `{ animate }`); no switch.
+- **focus/dim**: the entry fade briefly overrides the host's opacity classes (acceptable); at the end Svelte cancels the WAAPI animations and the library removes its own edge/arrow inline overrides, so host CSS is never permanently overridden.
+- **Culling**: during a run the `run.nodes` / removal ids must be pinned (the renderer reads them via `controller.animationDriver.pinnedNodeIds()`); both sides live in the rendering layer, no public API added.
+- **Export**: animation does not affect export (export reads the current graph/viewport — exporting mid-flight captures that viewport).
+- **Cross-over bridges**: with `edgeJump` on, the endpoint style degrades to dash (a prefix would break bridge arcs; the combination with `edge.reveal:'endpoint'` is documented); arrows are separate paths fading in over the trailing `arrowFade`.
+- **No renderer** (headless/jsdom): both entry points resolve `{ completed: true, instant: true }` and still apply the graph — headless/test environments work.
+- **Multiple CanvasViews on one controller**: the driver slot is single, last mount wins (the existing multi-instance isolation convention; no broadcast).
+- Not provided: a timeline editor, replaying entries by node id, graph re-layout animations during a run, group animations, `alt`/`auto` modes, `|global` transitions.
+
 ## Satellite components
 
 **Properties panel `PropertiesPanel`**: a shell-free satellite (bring your own panel container). With exactly one node selected it renders parameter controls from the registry's widget declarations; edits write data with exactly one snapshot; unregistered types / widget-less nodes fall back to read-only JSON display.
@@ -790,7 +886,8 @@ The full public surface of controller and CanvasView props (verified against the
 | Subscribe | `subscribe(listener) → unsubscribe fn` |
 | Graph writes (exactly one snapshot) | `addNode(node)` / `removeNode(id)` / `addEdge(edge)` / `moveNode(id,x,y)` / `setNodeData(id,patch)` / `toggleNodeCollapsed(id)` |
 | Placement | `placeNode(typeId,x,y)` / `placeNodeConnected(typeId,x,y,origin)` (seeded when registry `initialData` is present) |
-| External ingestion (always zero snapshots) | `applyExternal(changes)` changeset primary name / `applyExternalGraph(graph)` whole-graph primary name / `applyGraph(graph)` whole-graph alias (≡applyExternalGraph) |
+| External ingestion (always zero snapshots) | `applyExternal(changes)` changeset primary name / `applyExternalGraph(graph)` whole-graph primary name / `applyGraph(graph)` whole-graph alias (≡applyExternalGraph); both gates accept an `{ animate }` overload returning the entry promise |
+| Animation | `animate(plan, opts?) → Promise<AnimationResult>` (camera flight); `viewportLimits` (read-only viewport limits); `animationDriver` (renderer driver seam, hosts normally need not touch it) |
 | Clipboard | `copySelection()` / `paste(text?)` |
 | Groups & layout | `toggleGroupSelection()` / `fitGroupsToContents()` / `alignSelection(axis)` / `distributeSelection(axis)` / `autoLayout(options?)` / `autoLayoutSelection(options?)` / `stackNodes(ids, options?)` |
 | Subgraphs | `convertSelectionToSubgraph()` / `enterSubgraph(id,fitSize?)` / `exitSubgraph(fitSize?)` / `navigateTo(path,fitSize?)` / `navigateBack()` |
@@ -817,6 +914,7 @@ The full public surface of controller and CanvasView props (verified against the
 | `labels` | library-produced aria-label overrides |
 | `focus` | focus/dim set (`FocusSet` attribute hooks, pure presentation; absent = off) |
 | `readOnly` | read-only posture (undefined = don't touch the slot; true/false = declarative binding, reset false on unmount) |
+| `animation` | animation config (plain data / serializable / versioned; omitted = the full 06 defaults; turn off with `mode:'none'`) |
 
 ### Consumption guides
 

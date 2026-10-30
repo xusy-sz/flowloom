@@ -27,6 +27,8 @@ import type {
   ViewportLimits,
   ViewportMachineState,
 } from '../kernel/index';
+import type { AnimationResult } from '../kernel/index';
+import type { AnimatedApplyOptions, AnimationDriver, FlyPlan } from './animation-types';
 import type { FitSize } from './subgraph-navigation';
 import type { ViewSizeSlot } from './view-size';
 import type { ExportEnvSlot } from './export-actions';
@@ -55,6 +57,13 @@ export interface CanvasControllerOptions {
  * 形 data 宿主改 type alias 入槽）。 */
 export interface CanvasController<TNode extends CanvasNode<unknown, string> = CanvasNode> {
   readonly registry: NodeRegistry;
+  /** 视口缩放上下限的只读公共面（票 12，05 §2：镜头目标夹取用；impl 既有 limits
+   * 字段的开放面——写入面不开放，构造期 options.viewportLimits 定值）。 */
+  readonly viewportLimits: ViewportLimits;
+  /** 动画驱动缝（票 12，onLinkEmptyDrop 先例）：**渲染层内部面**——CanvasView 挂载
+   * 时赋值、卸载时清空（仅仍是自己时）；多视图共享 controller 时最后挂载者生效
+   * （多实例隔离沿用现约定，不做广播）。宿主一般不需要读写本字段。 */
+  animationDriver: AnimationDriver | undefined;
   /** 命令注册制面（票 14，story 27/28）：内建九命令已注册（撤销/重做/复制/粘贴/
    * 删除选中/取消手势/适配全图/成组解组/转子图——量测与系统桥类执行体由 CanvasView
    * 挂载时覆写）+默认键位表在册；宿主 register 注册自家命令、bind/unbind 换键位、
@@ -116,6 +125,15 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
    * 确定性重放恒同）。辖域=根容器（导航无关）；子图容器居民 id 冲突与保留型铸造/
    * 涂写 fail-loud；形状坏抛错指明字段（抛错零副作用）。 */
   applyExternal(changes: ExternalChangeSet): void;
+  /** 入场动画糖（票 12，05 §2 入口一）：应用同一批变更并**同步武装**入场 run，返回
+   * 「本批视觉轨道走完」的一条 Promise（永不 reject——失败路径皆 resolve + reason）。
+   * 目标=吸收后根态 id 差集（含级联 prune；保留型/机器边剔除）；空目标/关档/减动/
+   * 无驱动层 → `{completed:true, instant:true}`；`signal` 取消 → 图照应用、resolve
+   * `reason:'aborted'`。不传 options 的重载保持 void（存量零变化）。 */
+  applyExternal(
+    changes: ExternalChangeSet,
+    options: AnimatedApplyOptions,
+  ): Promise<AnimationResult>;
   /** 外部静默摄入·整图门（糖）：incoming 全量对根容器按编号对账差分成变更单，再走
    * applyExternal 同一条执行路（两门一道语义一份）。「册上没有=删除」——残缺全量按
    * 删除清场（三集列皆必填：不镜像的集显式 []，或按数据源完整度改走变更单门）；保
@@ -123,12 +141,23 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
    * 重放零通知零状态变）。undo/快照/三态语义同 applyExternal。短名别名 `applyGraph`
    * 同参同效（票 58——JSDoc 互指，本名恒主名）。 */
   applyExternalGraph(graph: ExternalGraph): void;
+  /** 入场动画糖（整图门同款）：差集取整图差分后的同一批变更；语义同
+   * `applyExternal(changes, options)` 重载。 */
+  applyExternalGraph(graph: ExternalGraph, options: AnimatedApplyOptions): Promise<AnimationResult>;
   /** applyExternalGraph 的别名（票 58，AI 可发现性）：同参同效同门（恒零快照/栈再
    * 锚/三集契约全随行），**applyExternalGraph 恒主名**。缘由：JS 宿主（尤其 agent）
    * 自然猜 applyGraph——方法不存在是裸 TypeError，任何报错机制都拦不到库代码运行
    * 之前，猜错的 catch 吞错即静默死腿（两处消费者实测）；别名让合理猜测直接命
    * 中，对吞错误的宿主也有效。 */
   applyGraph(graph: ExternalGraph): void;
+  /** 别名同款的入场动画糖（票 12）：`applyGraph(graph, { animate })` ≡
+   * `applyExternalGraph(graph, { animate })`。 */
+  applyGraph(graph: ExternalGraph, options: AnimatedApplyOptions): Promise<AnimationResult>;
+  /** 镜头飞行（票 12 入口二，05 §2）：只移动视口不动图；无驱动层 → instant；
+   * `signal` 取消 → resolve `reason:'aborted'`（永不 reject）。plan.to 支持节点 id
+   * 并集/图坐标点/矩形；scale 绝对（缺省保持当前=纯平移）、anchor 缺省
+   * camera.anchor、duration 缺省 camera.focusDuration、easing 缺省 camera.easing。 */
+  animate(plan: FlyPlan, opts?: { signal?: AbortSignal }): Promise<AnimationResult>;
   /** widget 编辑回写（票 07）：浅合并 patch 进节点 data（kernel updateNodeData），
    * 恰一张快照可撤销。提交粒度=命令式（票 07 票内定）：控件「值已定」的提交
    * （change 语义）一次一张快照，控件本地键入态不进 undo；未知节点/空 patch
@@ -321,3 +350,14 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
    * canvas 实现（jsdom）即拒；exportSVG headless 全可用。 */
   exportPNG(options?: ExportPngOptions): Promise<Blob>;
 }
+
+/** 动画触发面类型（票 12）：外置 animation-types.ts 守 400 行红线，此处 re-export
+ * 保持 `controller-types` 的既有引用面（宿主 type-only 引用不断）。 */
+export type {
+  AnimatedApplyOptions,
+  AnimationDriver,
+  EntryRunOptions,
+  EntryTargets,
+  FlyPlan,
+  FlyTarget,
+} from './animation-types';

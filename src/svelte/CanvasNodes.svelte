@@ -45,6 +45,8 @@
     widgetRowHeight,
   } from '../kernel/index';
   import { hasProgressVar, nodeStateTransport, type NodeState } from './node-states';
+  import { flNodeTransition, type NodeTransitionParams } from './animation-props';
+  import { nodeTransitionParamsOf } from './animation-driver';
   import { focusMark, type FocusSet } from './focus-props';
   import NodeContent from './NodeContent.svelte';
   import NodeHeader from './NodeHeader.svelte';
@@ -90,6 +92,12 @@
     readOnly?: boolean;
   } = $props();
 
+  /** 节点过渡参数（票 12）：驱动在过渡开始那刻给出窗口/退场时长；无驱动层=零参数
+   * （DOM 同步、与无动画时逐字相同）。 */
+  function transitionParams(nodeId: string): NodeTransitionParams {
+    return nodeTransitionParamsOf(controller, nodeId);
+  }
+
   /** 派生尺寸查询源（registry+记录集——与端口合成同源）。 */
   const source = $derived({ registry: controller.registry, subgraphs: graph.subgraphs });
 
@@ -132,6 +140,7 @@
     role="group"
     aria-label={nodeLabel(node)}
     use:nodeStateTransport={state}
+    transition:flNodeTransition={transitionParams(node.id)}
     style:left="{node.x}px"
     style:top="{node.y}px"
     style:width="{size.width}px"

@@ -17,6 +17,7 @@
 - [无障碍（键盘与 aria）](#无障碍键盘与-aria)
 - [节点呈现定制](#节点呈现定制)
 - [富内容节点](#富内容节点)
+- [动画（入场与镜头）](#动画入场与镜头)
 - [卫星组件](#卫星组件)
 - [外部数据源与 AI agent 接入](#外部数据源与-ai-agent-接入)
 - [持久化](#持久化)
@@ -552,6 +553,101 @@ mount(CanvasView, { target: el, props: { controller, nodeComponents } });
 
 **边界**：content 档不支持折叠——无 chevron、存储 `collapsed` 被几何忽略、`toggleNodeCollapsed` no-op 返回 false（零快照）；双击/Enter 不进入原位改名（先问 `onNodeDoubleClick`，宿主不吃即 no-op），改名走 API/右键菜单；内容包裹默认不吞 pointer（拖动/框选照常），需要交互的内容用 `satelliteIsolation` 自断、图片自设 `draggable=false`；未注册组件的 content 型=空内容区（不回退三段形，不抛错）；保留型 `fl:` 合成 def 恒为默认档。
 
+## 动画（入场与镜头）
+
+动画是**纯呈现旁挂**：kernel 只出几何/时间线计划，DOM 过渡与 rAF 全在渲染层；不写 `node.data`、不进快照/undo/序列化/`semanticHash`。**默认不播**——不传 `{ animate }` 也不调 `controller.animate` 就没有动画运行（历史灌入/首屏恒静默）。
+
+### 配置（`CanvasView` prop `animation`）
+
+配置是纯数据、可序列化、带版本；不传 prop = 06 原型定稿的全套缺省（`applyExternal(g, { animate: true })` 直接可跑）。`version: 1 | 2` 皆收（v1 旧档自动补 `lift` 组）。改 prop **只影响下一次 run**：过渡参数在动画开始那刻求值并缓存。
+
+| 配置路径 | 缺省 | 语义 |
+|---|---|---|
+| `mode` | `'full'` | `'full'` 常开；`'none'` 关档；`'system'` 跟 `prefers-reduced-motion`（run 开始时惰性探针，jsdom 安全） |
+| `entryDelay` | `320` | 入场预备拍（ms） |
+| `edge.duration` | `600` | 边生长时长 |
+| `edge.reveal` | `'endpoint'` | 揭示方式：`'endpoint'` 端点插值 / `'dash'` dash 揭示 |
+| `edge.easing` | `'outCubic'` | 边缓动 |
+| `edge.arrowFade` | `0.12` | 箭头在边轨道末段的淡入窗口（视觉进度比例） |
+| `node.duration` | `340` | 节点进场时长 |
+| `node.style` | `'opacity'` | `'opacity'` 纯淡入 / `'offset'` 从入边邻居方向位移 |
+| `node.offset` | `14` | offset 档起始位移（px）；opacity 档不生效 |
+| `node.easing` | `'linear'` | 节点缓动 |
+| `node.overlap` | `0.35` | 节点起点相对**边时长**的比例（例：0.35 时边视觉上已长出约 72%——口径不改成视觉进度） |
+| `node.stagger` | `0` | 同批新增节点逐个延迟（ms）；次序 = (y, x, id) 升序 |
+| `node.exitDuration` | = `node.duration` | 退场淡出时长；**不计入**入场 Promise |
+| `camera.enabled` | `true` | 入场是否跟镜头 |
+| `camera.when` | `'always'` | `'ifNeeded'`：目标已完整可见 → 不立镜头轨 |
+| `camera.mode` | `'zoom'` | `'zoom'` 用绝对 `camera.scale`；`'pan'` 保持当前缩放纯平移 |
+| `camera.scale` | `0.86` | **绝对**目标缩放（非倍数），夹 `controller.viewportLimits` |
+| `camera.anchor` | `0.5` | 目标中心落在屏幕宽度的比例；y 恒居中 |
+| `camera.duration` | `1000` | 入场镜头时长 |
+| `camera.easing` | `'outCubic'` | 镜头缓动 |
+| `camera.delay` | `'parallel'` | 镜头起点：`'parallel'` 与边并行 / `'afterEdges'` / `'afterNodes'` |
+| `camera.focusDuration` | `460` | `controller.animate(plan)` 的缺省时长 |
+| `lift.shape` | `'flip'` | 细节卡开场形（v2 加性组；效果实装归后续票，本版只出配置面） |
+| `lift.duration` / `lift.easing` | `640` / `'spring'` | 细节卡开场节奏 |
+| `lift.exitDuration` | `160` | 细节卡退场淡出 |
+| `lift.fromScale` | `0.94` | `'center'` 档起始缩放 |
+
+枚举坏字面量回落缺省、负时长归零、`overlap`/`anchor`/`arrowFade` 夹 [0,1]（词表宿主数据不设信）。缓动词表：`linear` / `outCubic` / `inOutCubic` / `spring`（`spring` = 06 原型公式，约 4% 过冲）。
+
+### 两个入口
+
+**入场（唯一的播放触发点）**：外部门 `applyExternal` / `applyExternalGraph` / `applyGraph` 传 `{ animate: true }`（或 `{ animate: { camera: false } }` 关本批镜头），返回一条 `Promise<AnimationResult>`（「本批视觉轨道走完」；**永不 reject**）：
+
+```ts
+const result = await controller.applyExternalGraph(nextGraph, { animate: true });
+// { completed: true }
+// | { completed: false, reason: 'aborted' | 'superseded' | 'disposed' | 'noop' }
+// | { completed: true, instant: true }（关档/减动/空目标/无渲染层/全零时长）
+```
+
+- 目标 = 吸收后根态（含级联 prune）的 id 差集；保留型节点（子图占位/代理）与机器边恒不参与。
+- 不传 `{ animate }` = 静默入库（零 run，存量零变化）；本地编辑（`addNode`/`placeNode`/粘贴/成组/转子图）**不播**。
+- `signal` 取消 → 图照应用、resolve `reason:'aborted'`；新的入场/飞行顶替旧 run（旧 resolve `superseded`）。
+- 退场淡出只在本批 run 期间对退场名单生效、**不 await**；纯退场批 Promise 立刻 `instant`（DOM 淡出照播）。
+
+**飞行（只动镜头不动图）**：
+
+```ts
+await controller.animate({ to: { kind: 'ids', ids: ['n1', 'n2'] }, scale: 1.4, duration: 600 });
+// to: { kind:'ids', ids } 节点并集包围盒 | { kind:'point', x, y } | { kind:'rect', x, y, width, height }
+```
+
+`scale` 绝对（缺省保持当前=纯平移）、`anchor` 缺省 `camera.anchor`、`duration` 缺省 `camera.focusDuration`、`easing` 缺省 `camera.easing`；结果夹 `controller.viewportLimits`。滚轮/拖拽/`fitView`/`navigateTo` 等任何外部视口写入都会接管镜头轨：视口留在用户值，run resolve `{ completed: true, cameraInterrupted: true }`。
+
+### 时间线（入场）
+
+```
+edgeStart = entryDelay                                  320
+edgeEnd   = edgeStart + edge.duration                   920
+nodeStart = edgeStart + edge.duration × node.overlap    530   ← 按边时长比例
+lastStart = nodeStart + node.stagger × (n − 1)          n = 本批新增节点数
+nodeEnd   = lastStart + node.duration                   870
+camStart  = parallel→edgeStart | afterEdges→edgeEnd | afterNodes→nodeEnd
+camEnd    = camStart + camera.duration                  1320
+```
+
+三段是**同一条时间线的三个偏移**（并行），宿主不编排分段；Promise 在存在的轨道全部收尾时 resolve（镜头轨不立时不等 `camStart + camera.duration`；纯退场批直接 instant）。镜头 `camFrom` 取 run 武装那一刻的视口，`camTo` = anchor 落点 + 绝对缩放（kernel `entryCameraViewport`），插值走 cam 空间线性（不是 offset 空间——那个会走出弧线）。
+
+### 关档与减动
+
+- `mode:'none'`：等同关档——DOM 同步增删、零 WAAPI 调用、`instant`；`controller.animate(plan)` 仍会落到目标视口（导航不失效）。
+- `mode:'system'`：run 开始时读一次 `matchMedia('(prefers-reduced-motion: reduce)')`（假值/无实现=不减动）；命中即等同关档。模块顶层不读、不 import `svelte/motion`。
+- 全零时长 → instant；视图卸载 → 在途 run `disposed`（视口保持）。
+
+### 接缝与边界
+
+- **只读**：动画与写操作无关——只读画布照常可播（宿主调 `{ animate }` 即可），不加开关。
+- **focus/dim**：进场淡入期间会短暂压过宿主的 opacity 类属（可接受）；动画收尾由 Svelte 撤销 WAAPI、库自写的边/箭头 inline 覆写收尾撤净，宿主 CSS 不被常驻覆盖。
+- **剔除**：run 期间 `run.nodes` / 退场名单的节点应钉住（驱动 `controller.animationDriver.pinnedNodeIds()` 是渲染层读取面）；两边同住渲染层，不加公共 API。
+- **导出**：动画不影响导出（导出取当前图/视口——飞行途中导出取当时视口）。
+- **跨线桥**：`edgeJump` 开启时端点档自动退化为 dash（前缀会破桥形，与 `edge.reveal:'endpoint'` 的组合记档）；箭头是独立 path，按 `arrowFade` 末段淡入。
+- **无渲染层**（无头/jsdom）：两个入口照常解析 `{ completed: true, instant: true }`、图照应用——无头/测试环境可跑。
+- **多 CanvasView 共享 controller**：驱动缝单槽，最后挂载者生效（多实例隔离沿用现约定，不做广播）。
+- 不做：动画时间轴编辑器、点名重播入场、入场期间的图变重排动画、组框动画、`alt`/`auto` 自动档、`|global` 过渡。
+
 ## 卫星组件
 
 **属性面板 `PropertiesPanel`**：无壳卫星组件（不带容器壳，宿主嵌自有面板槽）。选中恰一节点即按词表 widget 描述渲染参数控件，编辑回写 data 恰一张快照；未注册 typeId / 无 widgets 的节点回退只读 data JSON 展示不炸。
@@ -775,7 +871,8 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | 订阅 | `subscribe(listener) → 退订函数` |
 | 图写（恰一张快照） | `addNode(node)` / `removeNode(id)` / `addEdge(edge)` / `moveNode(id,x,y)` / `setNodeData(id,patch)` / `toggleNodeCollapsed(id)` |
 | 落位 | `placeNode(typeId,x,y)` / `placeNodeConnected(typeId,x,y,origin)`（词表 `initialData` 在场则播种） |
-| 外部摄入（恒零快照） | `applyExternal(changes)` 变更单主名 / `applyExternalGraph(graph)` 整图主名 / `applyGraph(graph)` 整图别名（≡applyExternalGraph） |
+| 外部摄入（恒零快照） | `applyExternal(changes)` 变更单主名 / `applyExternalGraph(graph)` 整图主名 / `applyGraph(graph)` 整图别名（≡applyExternalGraph）；两门皆可传 `{ animate }` 重载取入场 Promise |
+| 动画 | `animate(plan, opts?) → Promise<AnimationResult>`（镜头飞行）；`viewportLimits`（只读视口限）；`animationDriver`（渲染层驱动缝，宿主一般不必读写） |
 | 剪贴板 | `copySelection()` / `paste(text?)` |
 | 组与排布 | `toggleGroupSelection()` / `fitGroupsToContents()` / `alignSelection(axis)` / `distributeSelection(axis)` / `autoLayout(options?)` / `autoLayoutSelection(options?)` / `stackNodes(ids, options?)` |
 | 子图 | `convertSelectionToSubgraph()` / `enterSubgraph(id,fitSize?)` / `exitSubgraph(fitSize?)` / `navigateTo(path,fitSize?)` / `navigateBack()` |
@@ -803,6 +900,7 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | `labels` | 库产 aria-label 词表覆写 |
 | `focus` | 聚焦/调暗集（`FocusSet`，属性钩纯呈现；不传=关闭） |
 | `readOnly` | 只读姿态（undefined=不碰槽；true/false=声明式绑定槽，卸载复位 false） |
+| `animation` | 动画配置（纯数据/可序列化/带版本；不传=06 全套缺省；关档用 `mode:'none'`） |
 
 ### 消费指引
 
