@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>flowloom 观察窗验收载体</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./observation.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="obs-bar">
+        <a class="fl-hub-link" href="./hub.html">⌂ 枢纽</a>
+        <strong>观察窗验收</strong>
+        <span class="obs-sep"></span>
+        <button id="fl-play" type="button" aria-pressed="false">▶ 自动</button>
+        <button id="fl-next" type="button">新事件 +1</button>
+        <button id="fl-insert" type="button">插入中间帧</button>
+        <button id="fl-drop" type="button">删列首</button>
+        <span class="obs-sep"></span>
+        <button id="fl-fit" type="button">适配</button>
+        <button id="fl-overview" type="button">全貌档（低配）</button>
+        <button id="fl-cull" type="button" aria-pressed="true">剔除：开</button>
+        <button id="fl-lod" type="button" aria-pressed="true">缩放档：开</button>
+        <span class="obs-sep"></span>
+        <button id="fl-readonly-probe" type="button">只读探针</button>
+        <button id="fl-cull-probe" type="button">剔除往返</button>
+        <button id="fl-lift-probe" type="button">抬升往返</button>
+        <button id="fl-close-lift" type="button">收卡</button>
+        <button id="fl-theme" type="button">主题：自动</button>
+      </header>
+
+      <main class="obs-main">
+        <section class="obs-stage">
+          <div id="fl-canvas"></div>
+          <nav class="obs-flight" aria-label="列导航">
+            <button id="fl-prev" type="button" title="跳到当前视角的根帧">← 列首</button>
+            <button id="fl-next-frame" type="button" title="跳到最新帧">最新 →</button>
+          </nav>
+          <div class="obs-status" id="fl-action">载入中…</div>
+        </section>
+
+        <aside class="obs-side">
+          <div class="obs-crumb-row">
+            <span class="obs-kicker">视角</span>
+            <span id="fl-crumb">直播全貌</span>
+            <button id="fl-breadcrumb-root" class="obs-link" type="button">回到直播</button>
+          </div>
+
+          <figure class="obs-preview">
+            <img id="fl-preview-img" alt="结果预览" hidden />
+            <figcaption id="fl-preview-meta">结果预览 · 点击节点切换</figcaption>
+          </figure>
+
+          <section class="obs-block">
+            <h2>读数</h2>
+            <pre id="fl-readout">载入中…</pre>
+          </section>
+
+          <section class="obs-block">
+            <h2>断言 <span id="fl-assert-summary">—</span></h2>
+            <pre id="fl-assertions">—</pre>
+          </section>
+
+          <p class="obs-hint">
+            点节点 = 置中放大 + 谱系聚焦 + 预览；<kbd>←</kbd>/<kbd>→</kbd> 钮跳列首/最新；
+            右键节点「从这里开始看」切换视角根并写面包屑。双击低配块或选中后按
+            <kbd>Enter</kbd> 开细节卡，<kbd>Esc</kbd> / 点背板收起。
+          </p>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="./observation.js"></script>
+  </body>
+</html>

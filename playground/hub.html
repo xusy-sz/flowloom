@@ -358,6 +358,33 @@
       </section>
 
       <section>
+        <h2><a href="./observation.html">观察窗验收载体</a> <code>observation.html</code></h2>
+        <p class="hub-note">
+          八项能力同场收口：假 manifest 流（视频 → 抽帧 → 帧图片列 → 每帧网格视图 →
+          更新结果）一次性灌入历史、新事件带入场动画与
+          <code>controller.animate</code> 镜头；列内插入/删头用
+          <code>stackNodes</code> 收列。只读姿态下选择/聚焦/缩放/
+          平移照常，编辑入口全锁；点节点置中并聚焦谱系，右键「从这里开始看」切视角根；
+          剔除/缩放档/抬升查看各有页内探针与断言读数。
+        </p>
+        <ul>
+          <li>
+            增量布局不变量：既有坐标零变化、reroute 零清空、<code>applyExternal</code>
+            快照零增长、<code>stackNodes</code> 恰 +1（页内断言 +
+            <code>window.flObservation</code>）
+          </li>
+          <li>
+            全貌档双击/Enter 低配块开细节卡；<code>lod.selectionFull:false</code> 下底层保持
+            <code>data-fl-lod='low'</code>，挂载数不变、卡片内容挂/卸回基线
+          </li>
+          <li>
+            剔除读数（<code>data-fl-mounted-node-count</code>）、逐档计数、内容组件实例、
+            快照栈深/动画结果/抬升 id/只读状态齐全（票 17）
+          </li>
+        </ul>
+      </section>
+
+      <section>
         <h2><a href="./export.html">PNG·SVG 导出</a> <code>export.html</code></h2>
         <p class="hub-note">
           全图导出为自包含 SVG 串/PNG Blob（<code>controller.exportSVG()/exportPNG()</code>
