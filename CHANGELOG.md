@@ -2,6 +2,18 @@
 
 semver；每里程碑发版。
 
+## 未发布 — 票 16：增量布局（`below` + `stackNodes`）（2026-10-30）
+
+流式追加不重排的两个布局原语（semver minor——新公共 API）。库不认「列」：不加 `column` 概念、不加 `appendToColumn`（G1 列坐标宿主钉死）；`autoLayout` 原样保留为整图/选区的初始摆位，两条路径共享同一份间隙与尺寸派生（接缝不可见）。
+
+- **`ExternalNodeChange.below?: string`**：落位阶梯插入第 2 档——`x = 宿主 x ?? 锚左缘`、`y = 锚底 + AUTO_LAYOUT_GAP_Y`（80，从 `layout.ts` import 不新造常量）；尺寸吃 `nodeSize` 实际高（折叠态/widget 行自动同源），允许重叠、不做占用扫描（同锚挂两节点重叠=可见宿主 bug，不报错），缺锚退 `near`/默认档不抛错（resilient 重放不丢节点）；批内顺序解析（后项可 `below` 前项）。**不自动连边**：`below` 无端口语义，边恒由宿主 `edges.upsert` 递。
+- **变更单守卫**：白名单加 `below`（非空字符串）；新增 `near`×`below`、`y`×`below` 两条互斥（三要素报错：病因+二选一/坐标档出路+恢复动词）；既有单边 `x`/`y` 静默忽略行为零变（不收紧）。
+- **`stackNodes(source, graph, ids, options?)`**（kernel 纯函数，`flowloom/kernel` 导出；`StackNodesOptions = { top?, left? }`）：名单序即列序（绝不按图数组序）；首节点落 `(left ?? 首.x, top ?? 首.y)`，其后 `x` 全员同点、`y_i = y_{i-1} + nodeSize(前驱).height + AUTO_LAYOUT_GAP_Y`；走 `moveNodesTo`（涉及组框随动）、**不清 reroute**（不同于 autoLayout 的分层清点）；死 id 跳过、重复 id 去重保首见、全在目标位同引用 no-op、空名单/单枚无 options 同引用。
+- **`controller.stackNodes(ids, options?) → boolean`**：命令面透传（`LayoutCommands.stack` 走既有 `commit` 收口：no-op 同引用、零快照、返回 boolean）；不注册内建命令 id，因此无只读拦截——程序化面恒放行（只读姿态归后续实装票，宿主的手不受只读管）。
+- **边界**：列 x 与列宽宿主自管（G1——`below` 的 x 可覆写，库不量列宽、不做列间碰撞）；gap v1 不可覆写（覆写会让 autoLayout 与 below/stackNodes 两条路径的间距漂开）；列内插队=两步（`below` 落位后对整列 `stackNodes` 收干净）；删中间/头部留洞由 `stackNodes` 显式收列；`below`/`stackNodes` 只在根容器/当前容器视图（与 align/distribute 同口径）。
+- **文档**：`docs/usage.md` + `docs/usage.en.md` 新增「增量布局」节（样例+两条边界）+ 外部摄入阶梯改四级 + API 参考表补 `stackNodes`。
+- **测试面**：新测 22 面 865/865（kernel 18：below 精确落点/宿主 x 覆写/折叠与 widget 行尺寸/重叠/批内顺序/缺锚降档 6 面 + 守卫互斥与非空字符串 3 面 + stackNodes 九面；门面 4：stack 命令恰一张快照/`{top,left}`/no-op 零订阅 3 面 + 1000 节点 100 批 × 10 混合高度流式追加三条不变量 1 面）。dist 本票不重建（发版票统一）。
+
 ## 1.32.1 — 票 60：README 卖点页与 usage 手册拆分（对外文档重写）（2026-10-08）
 
 对外文档从单文件 786 行 README 拆为四件：`README.md`（英文主面卖点页）+ `README.zh-CN.md`（中文卖点页镜像，顶部互链）+ `docs/usage.md`（中文手册源面：使用章+API 参考+本地演示节）+ `docs/usage.en.md`（英文手册镜像）。中文为源、英文为镜像，同一票内同步。

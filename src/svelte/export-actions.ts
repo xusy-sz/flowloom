@@ -62,6 +62,28 @@ export interface ExportHost {
   readonly env: ExportEnvSlot;
 }
 
+/** 门面实现侧的最小缝构造（wiringHostOf 同款先例）：闭包惰性求值——调用时点读当前
+ * 图/锁单/边形状（成员初始化序不敏感）。 */
+export interface ExportHostSource {
+  readonly registry: NodeRegistry;
+  readonly graph: CanvasGraphState;
+  readonly loop: {
+    readonly locks: NodeLocks | undefined;
+    readonly edgeShape: EdgeShape | undefined;
+  };
+  readonly exportEnv: ExportEnvSlot;
+}
+
+export function exportHostOf(source: ExportHostSource): ExportHost {
+  return {
+    registry: source.registry,
+    view: () => source.graph,
+    locks: () => source.loop.locks,
+    edgeShape: () => source.loop.edgeShape,
+    env: source.exportEnv,
+  };
+}
+
 export class ExportActions {
   constructor(private readonly host: ExportHost) {}
 

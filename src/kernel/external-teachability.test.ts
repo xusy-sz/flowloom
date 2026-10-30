@@ -57,4 +57,38 @@ describe('错误可教性（票 58：公开门 throw 三要素——病因+合�
       }),
     ).toThrow(/同时在 upsert 与 remove.*拆两张单/);
   });
+
+  it('near 与 below 互斥：病因+二选一合法选项+恢复动词（票 16）', () => {
+    const g = graphWith(node('a'));
+    expect(() =>
+      applyExternalChangeSet(source, g, {
+        nodes: { upsert: [{ id: 'b', typeId: 'task', near: 'a', below: 'a' }] },
+      }),
+    ).toThrow(/near 与 below 互斥.*二选一.*去掉其一/);
+  });
+
+  it('y 与 below 互斥：below 的 y 恒从锚底算（要钉 y 走坐标档）（票 16）', () => {
+    const g = graphWith(node('a'));
+    expect(() =>
+      applyExternalChangeSet(source, g, {
+        nodes: { upsert: [{ id: 'b', typeId: 'task', y: 10, below: 'a' }] },
+      }),
+    ).toThrow(/y 与 below 互斥.*坐标档.*去掉 y/);
+  });
+
+  it('below 须为非空字符串（空串/非 string 都拒）；x+below 放行（宿主覆写列左缘）', () => {
+    const g = graphWith(node('a'));
+    const empty = { nodes: { upsert: [{ id: 'b', typeId: 'task', below: '' }] } };
+    expect(() => applyExternalChangeSet(source, g, empty as ExternalChangeSet)).toThrow(
+      /below.*非空字符串/,
+    );
+    const nonString = { nodes: { upsert: [{ id: 'b', typeId: 'task', below: 3 }] } };
+    expect(() =>
+      applyExternalChangeSet(source, g, nonString as unknown as ExternalChangeSet),
+    ).toThrow(/below.*非空字符串/);
+    const withX = applyExternalChangeSet(source, g, {
+      nodes: { upsert: [{ id: 'b', typeId: 'task', below: 'a', x: 40 }] },
+    });
+    expect(withX.nodes.find((n) => n.id === 'b')!).toMatchObject({ x: 40, y: 128 });
+  });
 });

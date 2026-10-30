@@ -10,12 +10,14 @@ import type {
   CanvasGraphState,
   DefSource,
   DistributeAxis,
+  StackNodesOptions,
 } from '../kernel/index';
 import {
   alignNodes,
   autoLayoutNodes,
   distributeNodes,
   fitSelectedGroupsToContents,
+  stackNodes,
   toggleGroup,
 } from '../kernel/index';
 
@@ -61,6 +63,12 @@ export class LayoutCommands {
     return this.commit(
       autoLayoutNodes(this.host.source(), this.host.view(), this.host.selected(), options),
     );
+  }
+
+  /** 既有节点局部重码一列（票 16）：名单序即列序、只动名单内、不清 reroute；
+   * 命令式收口同 align/distribute（no-op 同引用、零快照返回 false）。 */
+  stack(ids: readonly string[], options?: StackNodesOptions): boolean {
+    return this.commit(stackNodes(this.host.source(), this.host.view(), ids, options));
   }
 
   /** Ctrl+G 分岔（选中集 ⊆ 某组=解组；否则非空成组偷员）；空选区 false 零快照。 */

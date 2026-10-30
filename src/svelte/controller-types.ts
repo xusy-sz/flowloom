@@ -23,6 +23,7 @@ import type {
   PortHit,
   RerouteMachineState,
   SelectionMachineState,
+  StackNodesOptions,
   ViewportLimits,
   ViewportMachineState,
 } from '../kernel/index';
@@ -111,7 +112,7 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
    * prune 收缩（选中票被同步删即剔出）/在途手势终止（票 04 已知边界——拖拽中同步
    * 撞入这一下白拖不炸）。字段政策：data 整包替换（缺省读 {}）、typeId/几何视图字
    * 段既有节点恒不写、边连通可写拐点不写（换端点旧拐点消亡）、组名单可写框自适应；
-   * 新节点落位三级阶梯=坐标照用→near 近旁提示→内容包围盒右外缘一步（空图原点，
+   * 新节点落位四级阶梯=坐标照用→below 正下方→near 近旁提示→内容包围盒右外缘一步（空图原点，
    * 确定性重放恒同）。辖域=根容器（导航无关）；子图容器居民 id 冲突与保留型铸造/
    * 涂写 fail-loud；形状坏抛错指明字段（抛错零副作用）。 */
   applyExternal(changes: ExternalChangeSet): void;
@@ -177,6 +178,13 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
    * 域外节点不动、跨界边不参与分层（其中继点也保留）。方向/快照语义同 autoLayout。
    * 空选区 no-op 返回 false。 */
   autoLayoutSelection(options?: AutoLayoutOptions): boolean;
+  /** 既有节点局部重码一列（票 16，增量布局原语）：ids 名单序即列序（绝不按图数组
+   * 序）；首节点落 (left ?? 首.x, top ?? 首.y)，其后 x 全员同点、y 按前驱实际高
+   * （nodeSize——折叠/widget 行随动）+ AUTO_LAYOUT_GAP_Y 递进。只动名单内、不清
+   * reroute、涉及组框随动；恰一张快照可撤销，no-op 返回 false 零快照。**列 x 与列宽
+   * 宿主自管、gap 不可覆写（v1 有意——与 autoLayout/below 同源）**。程序化面恒
+   * 放行：不注册内建命令 id，只读姿态（票 14）不拦。 */
+  stackNodes(ids: readonly string[], options?: StackNodesOptions): boolean;
   /** 选中集→子图（票 10，Ctrl+Shift+E 的图效果）：成员+内边迁入新记录、边界边拆
    * 占位口/代理配对、组员 ⊆ 选中集的组随迁；恰一张快照可撤销（undo 即回平图）；
    * 转换后选区=占位（不自动进入）。空选区 no-op 零快照返回 false。 */
