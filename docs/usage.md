@@ -430,6 +430,57 @@ mount(CanvasView, { target: el, props: { controller, edgeJump: true } });
 
 跳边=边 id 字典序大者（稳定裁定，拖动时弧随交叉出现/消失而跳边不换侧不闪）；同端口扇出边的近锚交叉不画弧；弧半径屏幕恒定 7px。与绕障正交：本件只处理边-边交叉（不改道），边-节点穿越的绕障路由不在库内；minimap 无连带。
 
+**聚焦与调暗**（`focus`）：观察/回放场景「只亮一条线、其余压暗」的呈现通道——宿主把算好的成员名单经画布级 prop `focus` 声明式贯入，库逐元素查表落属性：零内建视觉、零 `--fl-*` 变量、零 controller 入口、零快照/undo/`semanticHash` 污染（`nodeStates` 同款纪律）。谱系/同列/该亮谁由宿主持有真源并计算（G1 延伸：库不认树语义）。类型 `FocusSet` 从 `flowloom/svelte` type-only 导出：
+
+| 面 | 类型 | 语义 |
+|---|---|---|
+| `focus` | `FocusSet \| null` | CanvasView prop；不传/`null`=关闭（无旗标无成员属性）；空集=旗标亮零标记 |
+| `FocusSet.nodes` | `readonly string[]` | 聚焦节点 id。集合不是单点——一条线谱多个节点一起亮是本意 |
+| `FocusSet.edges` | `readonly string[]?` | 聚焦边 id（箭头随边同标） |
+| `FocusSet.dim` | `{ nodes?; edges? }?` | 点名调暗袋：与聚焦成员互不影响；不给就没有 `data-fl-dim` |
+
+呈现契约（属性名是公共契约，宿主 CSS 依赖——改名=破坏性变更）：
+
+| 落点 | 属性 | 何时在 |
+|---|---|---|
+| 节点根 | `data-fl-focus` | id ∈ `nodes` |
+| 边轨道 path + 箭头 path | `data-fl-focus` | id ∈ `edges` |
+| 节点根 / 边两 path | `data-fl-dim` | id ∈ `dim.nodes` / `dim.edges` |
+| 画布根 | `data-fl-focus-active` | prop ≠ null/undefined（空集也亮） |
+
+```js
+const focus = { nodes: ['n3', 'n4'], edges: ['e2'], dim: { nodes: ['n1'] } };
+// mount(CanvasView, { target: el, props: { controller, focus } })
+// 活图更新=换对象引用（新数组实例）；原地改数组不触发
+```
+
+宿主 CSS 单源（「全场其余调暗」一行补集；点名档用 `data-fl-dim`）：
+
+```css
+/* 补集档：聚焦激活时，所有未标记成员压暗（节点与边/箭头各一行） */
+[data-fl-focus-active] .fl-node:not([data-fl-focus]) { opacity: 0.25; }
+[data-fl-focus-active] path:not([data-fl-focus]) { opacity: 0.15; }
+/* 点名档：宿主自己决定暗谁（与聚焦成员可叠加，库不仲裁） */
+.fl-node[data-fl-dim] { opacity: 0.2; }
+.fl-node[data-fl-focus] { outline: 2px solid var(--fl-selection, #2563eb); }
+```
+
+逐元素自查的三个天然边界：图里不存在的 id 静默无效；集合先到、节点后到（`applyExternal` 新增）挂载即命中；被聚焦节点删除后元素与标记一起消失。空集 `{nodes: []}`=旗标亮零标记——配合补集 CSS 即「全场调暗」，是否使用由宿主数据决定。
+
+**镜头组合（目标范式；`controller.animate` 由 12 号票交付，当前版本尚未提供）**：聚焦与飞行是两个独立动作——库不自动飞、不提供 `focusNode` 糖或跟随模式，宿主按产品语义组合：
+
+```js
+const chain = lineageOf(clickedId);               // 宿主 util，读 sidecar 真源
+view.focus = { nodes: chain, edges: chainEdges }; // ① 视觉：亮线暗其余
+// ② 怼脸那一个（12 号票落地后可用）：
+await controller.animate({ to: { kind: 'ids', ids: [clickedId] } });
+// ……或 ids: chain——整条线取景。两种产品语义宿主自选，库不猜
+```
+
+飞行是每次一次性动作；用户滚轮/拖拽即接管镜头（飞行停止、视口留用户值），「跟播」由宿主在流事件里决定是否再调一次 `animate`。
+
+边界：无 `controller.setFocus`/双入口（宿主从外面注入的呈现态走 prop）；无自动飞、`focusNode` 糖、跟随模式；不出遍历助手（谱系推导在宿主 sidecar，未来形态=单跳邻接原语）；组框/端口点/小地图不参与；视口剔除（后续票）不 pin 聚焦 id；selected 与 focus 独立通道可叠加（同一节点可既选中又聚焦）；只读画布照常可用（纯呈现零写路径）；导出不识 focus/dim，取中性态（要带调暗的图走 `nodeStates` 或截活动 DOM）。
+
 ## 卫星组件
 
 **属性面板 `PropertiesPanel`**：无壳卫星组件（不带容器壳，宿主嵌自有面板槽）。选中恰一节点即按词表 widget 描述渲染参数控件，编辑回写 data 恰一张快照；未注册 typeId / 无 widgets 的节点回退只读 data JSON 展示不炸。
@@ -664,6 +715,7 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | `edgeShape` | 边形状全局缺省 |
 | `edgeJump` | 跨线桥开关 |
 | `labels` | 库产 aria-label 词表覆写 |
+| `focus` | 聚焦/调暗集（`FocusSet`，属性钩纯呈现；不传=关闭） |
 
 ### 消费指引
 
