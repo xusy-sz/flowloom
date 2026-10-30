@@ -35,6 +35,7 @@ import type { ExternalGate } from './external-actions';
 import { CommandActions } from './command-actions';
 import { wiringHostOf, wireCommands, wireController } from './controller-wiring';
 import { createViewSizeSlot } from './view-size';
+import { ReadOnlySlot } from './read-only-slot';
 import { ExportActions, createExportEnvSlot, exportHostOf } from './export-actions';
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
 import { SubgraphNavigation, breadcrumbOf, type FitSize } from './subgraph-navigation';
@@ -80,6 +81,11 @@ class CanvasControllerImpl implements CanvasController {
   /** 票 14 起命令注册制面（命令表+绑定表+内建命令执行体——command-actions.ts）。 */
   readonly commands: CommandActions;
   readonly viewSize = createViewSizeSlot();
+  /** 只读姿态旁挂槽（票 14）：真源住本槽，派发环与命令面只读镜像。 */
+  private readonly readOnlySlot = new ReadOnlySlot(
+    () => this.loop,
+    () => this.notify(),
+  );
   /** 三机派发环（视口机+连线机+选区机状态与 dispatchInput 织入——dispatch-loop.ts）。 */
   readonly loop: DispatchLoop;
   /** 票 05 粘贴状态对（票 21 起 Pasteboard 承载——clipboard.ts）。 */
@@ -202,21 +208,10 @@ class CanvasControllerImpl implements CanvasController {
     return true;
   }
 
-  copySelection(): string | undefined {
-    return this.pasteboard.copy();
-  }
-
-  paste(text?: string): ReadonlySet<string> | undefined {
-    return this.pasteboard.paste(text);
-  }
-
-  toggleGroupSelection(): boolean {
-    return this.layout.toggleGroup();
-  }
-
-  fitGroupsToContents(): number {
-    return this.layout.fitGroups();
-  }
+  copySelection = (): string | undefined => this.pasteboard.copy();
+  paste = (text?: string): ReadonlySet<string> | undefined => this.pasteboard.paste(text);
+  toggleGroupSelection = (): boolean => this.layout.toggleGroup();
+  fitGroupsToContents = (): number => this.layout.fitGroups();
 
   alignSelection(axis: AlignAxis): boolean {
     return this.layout.align(axis);
@@ -301,6 +296,11 @@ class CanvasControllerImpl implements CanvasController {
   dispatchInput(event: KernelInputEvent): void {
     this.loop.dispatch(event);
   }
+  /** 只读姿态（票 14）：旁挂开关/查询——语义见 controller-types 同名 JSDoc。 */
+  setReadOnly(readOnly: boolean): void {
+    this.readOnlySlot.set(readOnly);
+  }
+  isReadOnly = (): boolean => this.readOnlySlot.value;
   setNodeLocks(locks: NodeLockInput | undefined): void {
     this.loop.setLocks(locks);
   }

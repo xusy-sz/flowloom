@@ -13,6 +13,7 @@
     selected,
     width,
     height,
+    readOnly = false,
   }: {
     node: CanvasNode;
     component: NodeComponent | undefined;
@@ -21,6 +22,8 @@
     width: number;
     /** 内容区高（= max(0, nodeSize.height - NODE_HEADER_HEIGHT)）。 */
     height: number;
+    /** 只读姿态（票 14 加性）：原样透传给宿主内容组件自决只读脸。 */
+    readOnly?: boolean;
   } = $props();
 </script>
 
@@ -34,6 +37,7 @@
       {selected}
       {width}
       {height}
+      {readOnly}
     />
   {/if}
 </div>

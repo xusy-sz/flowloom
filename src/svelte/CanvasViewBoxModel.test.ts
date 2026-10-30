@@ -40,7 +40,8 @@ describe('渲染盒几何对齐（票 18——DOM 盒=kernel 矩形）', () => {
 
   it('三段形几何单源（票 21/22）：标题条/端口行/行高/块尾自 kernel 常量内联，CSS 不立第二源', () => {
     const nodes = componentSource('CanvasNodes.svelte');
-    expect(nodes).toContain('style:height="{NODE_HEADER_HEIGHT}px"');
+    const header = componentSource('NodeHeader.svelte'); // 票 14 标题条抽件
+    expect(header).toContain('style:height="{NODE_HEADER_HEIGHT}px"');
     expect(nodes).toContain('style:height="{PORT_ROW_HEIGHT}px"');
     expect(nodes).toContain('style:height="{widgetRowHeight(w)}px"');
     expect(nodes).toContain('style:padding-bottom="{WIDGET_BLOCK_TAIL}px"');
@@ -53,7 +54,7 @@ describe('渲染盒几何对齐（票 18——DOM 盒=kernel 矩形）', () => {
       '.fl-node-widget',
       '.fl-node-widgets',
     ]);
-    for (const [selectors, body] of styleRules(nodes)) {
+    for (const [selectors, body] of [...styleRules(nodes), ...styleRules(header)]) {
       const hit = selectors
         .split(',')
         .map((s) => s.trim())

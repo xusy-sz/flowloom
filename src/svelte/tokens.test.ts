@@ -100,17 +100,19 @@ describe('主题 token 集中表（票 22）', () => {
     }
   });
 
-  it('节点体 token 化钉死：CanvasNodes 样式零裸色值（var() 回退通道除外）', () => {
-    const style =
-      readFileSync(join(dir, 'CanvasNodes.svelte'), 'utf-8').match(
-        /<style>([\S\s]*)<\/style>/,
-      )?.[1] ?? '';
+  it('节点体 token 化钉死：CanvasNodes/NodeHeader 样式零裸色值（var() 回退通道除外）', () => {
+    const styleOf = (file: string) =>
+      readFileSync(join(dir, file), 'utf-8').match(/<style>([\S\s]*)<\/style>/)?.[1] ?? '';
+    const style = styleOf('CanvasNodes.svelte');
+    const header = styleOf('NodeHeader.svelte'); // 票 14 标题条抽件
     // 剥掉 var(...) 链（回退值是降级通道的合法 hex 载体）后不得再出现裸色值
-    const withoutVarChains = style.replace(/var\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '');
-    expect(withoutVarChains, '色值全走 var(--fl-*)——回退值除外').not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    const stripVars = (css: string) => css.replace(/var\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '');
+    for (const css of [style, header]) {
+      expect(stripVars(css), '色值全走 var(--fl-*)——回退值除外').not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    }
     expect(style).toContain('var(--fl-node-bg');
     expect(style).toContain('var(--fl-node-border');
     // 类别色 tint 档（原型裁定；owner 过目返工=比例 token 化浅 40%/深 30% 降浊）
-    expect(style).toContain('var(--fl-node-cat, transparent) var(--fl-node-cat-mix, 40%)');
+    expect(header).toContain('var(--fl-node-cat, transparent) var(--fl-node-cat-mix, 40%)');
   });
 });

@@ -6,7 +6,8 @@
    * 失焦或 Enter、布尔/枚举即点即提交、长文本失焦提交——Enter 是插行不是提交），
    * 调用方接 controller.setNodeData（恰一张快照可撤销）；控件本地键入态不进 undo。
    * 事件隔离归调用方包裹层（面板=satelliteIsolation、节点体=widget 行隔离+标记
-   * 分名 data-fl-widget——机制复用票内裁定）。 */
+   * 分名 data-fl-widget——机制复用票内裁定）。票 14 增只读姿态：内建五型 disabled
+ * （值可见、盒高不变）+onCommit 兜底 no-op；自定义组件收加性 readOnly prop。 */
   import type { WidgetDef } from '../kernel/index';
   import { parseWidgetNumber, widgetTextValue, type WidgetComponent } from './widgets';
 
@@ -15,6 +16,7 @@
     def,
     onCommit,
     components = {},
+    readOnly = false,
   }: {
     /** 当前值（节点 data 键现值）。 */
     value: unknown;
@@ -24,13 +26,22 @@
     onCommit: (value: unknown) => void;
     /** 自定义 widget 注册位（kind→组件）——覆盖内建通用件（PropertiesPanel 同形）。 */
     components?: Record<string, WidgetComponent>;
+    /** 只读姿态（票 14）：内建五型 disabled（值可见、盒高不变）；onCommit 兜底
+     * no-op；自定义组件从 WidgetComponentProps 收 readOnly prop 自决只读脸。 */
+    readOnly?: boolean;
   } = $props();
 
   const label = $derived(def.label ?? def.name);
   const Custom = $derived(components[def.kind]);
 
+  /** 提交兜底（只读下恒 no-op——disabled 原生拦之外的第二道；自定义组件同路）。 */
+  function commit(v: unknown): void {
+    if (readOnly) return;
+    onCommit(v);
+  }
+
   function commitText(e: Event & { currentTarget: HTMLInputElement | HTMLTextAreaElement }) {
-    onCommit(e.currentTarget.value);
+    commit(e.currentTarget.value);
   }
 
   /** number 提交：空/非法不写不炸、控件回显现值（DOM 值已被改而 data 未动）。 */
@@ -40,11 +51,11 @@
       e.currentTarget.value = widgetTextValue(value);
       return;
     }
-    onCommit(parsed);
+    commit(parsed);
   }
 
   function commitChecked(e: Event & { currentTarget: HTMLInputElement }) {
-    onCommit(e.currentTarget.checked);
+    commit(e.currentTarget.checked);
   }
 
   /** enum 提交面=描述 options 值域（宿主数据不设信）：现值离群时 select 空显不炸，
@@ -52,18 +63,19 @@
   function commitSelected(e: Event & { currentTarget: HTMLSelectElement }) {
     const next = e.currentTarget.value;
     if (!def.options?.includes(next)) return;
-    onCommit(next);
+    commit(next);
   }
 </script>
 
 {#if Custom}
-  <Custom {value} {def} {onCommit} />
+  <Custom {value} {def} onCommit={commit} {readOnly} />
 {:else if def.kind === 'text'}
   <input
     class="fl-widget-input"
     type="text"
     aria-label={label}
     value={widgetTextValue(value)}
+    disabled={readOnly}
     onchange={commitText}
   />
 {:else if def.kind === 'number'}
@@ -75,6 +87,7 @@
     min={def.min}
     max={def.max}
     step={def.step}
+    disabled={readOnly}
     onchange={commitNumber}
   />
 {:else if def.kind === 'boolean'}
@@ -83,6 +96,7 @@
     type="checkbox"
     aria-label={label}
     checked={value === true}
+    disabled={readOnly}
     onchange={commitChecked}
   />
 {:else if def.kind === 'enum'}
@@ -90,6 +104,7 @@
     class="fl-widget-input"
     aria-label={label}
     value={widgetTextValue(value)}
+    disabled={readOnly}
     onchange={commitSelected}
   >
     {#each def.options ?? [] as opt (opt)}
@@ -101,6 +116,7 @@
     class="fl-widget-input fl-widget-textarea"
     aria-label={label}
     value={widgetTextValue(value)}
+    disabled={readOnly}
     onchange={commitText}
   ></textarea>
 {:else}

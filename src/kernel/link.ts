@@ -69,10 +69,13 @@ export function initialLinkMachineState(): LinkMachineState {
  * 视觉路径=布局半边照旧）；rules=连接校验单（票 51 旁边声明，LinkRuleWorld 扩展
  * ——缺省无校验=交互零变化；reroute 机亦不消费）；edgeShape=边形状全局缺省
  * （票 52 旁边带，缺省 undefined='bezier' 零行为变化——连线机不消费，reroute 机
- * 命中跟形状连带消费）。 */
+ * 命中跟形状连带消费）。readOnly=只读姿态（票 14 旁边声明，缺省 false=交互零变化）：
+ * 端口按压不起手势（no-op 让事件落选区机——照常选中节点）；reroute 机同字段但
+ * 语义独立（吞掉边/点按压不回退选区机）。 */
 export interface LinkWorld extends LinkRuleWorld {
   viewport: CanvasViewport;
   edgeShape?: EdgeShape;
+  readOnly?: boolean;
 }
 
 /** 手势终局（仅终点事件携带）：connect=落定（graph 已更新——edge 为新边，
@@ -198,6 +201,8 @@ function pointerDown(
 ): LinkMachineResult {
   const graph = world.graph;
   if (event.button !== LEFT_BUTTON || state.gesture.kind !== 'idle') return noOp(state, graph);
+  // 只读姿态（票 14）：端口按压不起线/改连——事件落选区机，节点照常选中
+  if (world.readOnly) return noOp(state, graph);
   const hit = portHit(world, event);
   if (hit === undefined) return noOp(state, graph);
   // 结构面锁（票 36）：锁定节点的端口不起线（手势面=起不来）；事件随后落选区机

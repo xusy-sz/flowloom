@@ -37,4 +37,11 @@ export interface CanvasViewProps {
   labels?: CanvasLabels;
   /** 聚焦/调暗集（票 13）：纯呈现旁挂；不传/null=关闭，空集=旗标亮零标记。 */
   focus?: FocusSet | null;
+  /** 只读姿态（票 14，票 08 定稿）：controller 旁挂槽的声明式绑定——undefined=
+   * 不表态、不碰槽（不会冲掉宿主先前 setReadOnly(true)）；true/false=挂载与变更
+   * 时写槽，卸载或变回 undefined 复位 false。**不要与手调 controller.setReadOnly
+   * 混用**（同一槽两套写入语义）。只读下保留看与导航（点选/框选/缩放/平移/右键
+   * 宿主项/键盘导航/订阅通知），拦用户发起的一切图写入；程序化写面恒放行。
+   * 画布根只给 `data-fl-read-only="true"`（仅 true 时出现；零内建 CSS/变量）。 */
+  readOnly?: boolean;
 }

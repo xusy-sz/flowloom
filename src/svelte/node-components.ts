@@ -6,7 +6,8 @@
 import type { Component } from 'svelte';
 
 /** 内容组件 props：节点身份+语义载荷+选区+内容区尺寸。不传 controller/nodeStates
- * ——写入口与状态袋由宿主闭包/上下文自取（只读姿态与写权限归宿主；v1 不加）。 */
+ * ——写入口与状态袋由宿主闭包/上下文自取。readOnly（票 14 加性）：只读姿态下
+ * 库透传此位，宿主内容组件自行呈现只读脸（库不替组件决定视觉）。 */
 export interface NodeContentProps<TData = Record<string, unknown>> {
   id: string;
   typeId: string;
@@ -16,6 +17,8 @@ export interface NodeContentProps<TData = Record<string, unknown>> {
   width: number;
   /** 内容区高（图坐标）= max(0, nodeSize.height - NODE_HEADER_HEIGHT)。 */
   height: number;
+  /** 只读姿态（票 14 加性 prop；缺省 false）。 */
+  readOnly?: boolean;
 }
 
 /** 富内容节点组件型：typeId 级一型一档（同图可混用 default/content 型）。 */

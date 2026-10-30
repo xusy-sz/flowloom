@@ -9,7 +9,9 @@
  * 票 31 增右键菜单旁挂位：contextmenu 事件不进四机（契约 v2 四机不认），本环
  * 观察——让位两吞→resolveContextHit 命中解析→Windows 规则改选→开面态
  * （contextMenu，SelectionToolbox 菜单期让位等消费）；菜单开面期 Escape 归关
- * 菜单（不清选区——Windows 习惯，ComfyUI 缺 Esc 的补位）。 */
+ * 菜单（不清选区——Windows 习惯，ComfyUI 缺 Esc 的补位）。
+ * 票 14 增只读姿态：readOnly 镜像喂三机世界（readOnly 纯函数参数），reroute 机
+ * consumed 信号阻断下传选区机；翻转收场 settleReadOnly 零自身通知（归 controller）。 */
 import type {
   CanvasGraphState,
   CanvasViewport,
@@ -80,6 +82,9 @@ export class DispatchLoop {
   /** 边形状全局缺省（票 52 旁边带）：reroute 机命中跟形状连带消费（每边生效形状
    * =from 侧词表>此缺省>'bezier'）；连线机不消费。setEdgeShape 单点写入零通知。 */
   edgeShape: EdgeShape | undefined;
+  /** 只读姿态（票 14 旁边声明）：真源在 controller（setReadOnly 单点写入本镜像）；
+   * 喂三机世界作 readOnly 参数——机保持纯函数。翻转收场见 settleReadOnly。 */
+  readOnly = false;
 
   constructor(
     initialViewport: CanvasViewport,
@@ -106,6 +111,40 @@ export class DispatchLoop {
   /** 静默落镜头（导航复原/适配路——通知归导航收口一次发）。 */
   setViewportSilent(viewport: CanvasViewport): void {
     this.viewport = viewport;
+  }
+
+  /** 只读翻转收场（票 14 §3「立即生效并收场」）：不偷偷改图、也不偷偷吞掉已经
+   * 发生的改动——拖动/reroute 按「松手」语义收尾（已产生位移落恰一张快照，
+   * reroute 新插点保留）；连线手势直接中止（全程零写入）；框选取消（选区不变）；
+   * 右键菜单静默关闭。通知归 controller.setReadOnly 合并一次发（本方法零通知）。 */
+  settleReadOnly(): void {
+    const selection = this.selectionState;
+    if (selection.gesture.kind === 'drag') {
+      this.selectionState = { ...selection, gesture: { kind: 'idle' } };
+      this.host.commit();
+    } else if (selection.gesture.kind === 'box') {
+      this.selectionState = { ...selection, gesture: { kind: 'idle' } };
+    }
+    if (this.rerouteState.gesture.kind === 'drag') this.settleReroute();
+    if (this.linkState.gesture.kind === 'drag') {
+      this.linkState = { ...this.linkState, gesture: { kind: 'idle' } };
+    }
+    this.contextMenu = undefined;
+  }
+
+  /** reroute 收场（松手语义单源=既有 pointer-up 分支：新插留点/抓点未动删点/
+   * 拖动过保留，均恰一次 commit 信号）。 */
+  private settleReroute(): void {
+    const view = this.host.view();
+    const result = reduceRerouteEvent(this.rerouteState, this.machineWorld(view), {
+      type: 'pointer-up',
+      x: 0,
+      y: 0,
+      modifiers: [],
+    });
+    this.rerouteState = result.state;
+    if (result.graph !== view) this.host.writeView(result.graph);
+    if (result.commit) this.host.commit();
   }
 
   /** 归一化输入事件派发进内核交互机（票 01 起唯一入口；通知去抖单点）。
@@ -155,7 +194,7 @@ export class DispatchLoop {
     this.rerouteState = result.state;
     if (result.graph !== view) this.host.writeView(result.graph);
     if (result.commit) this.host.commit();
-    return active || this.rerouteState.gesture.kind === 'drag';
+    return active || result.consumed === true || this.rerouteState.gesture.kind === 'drag';
   }
 
   /** 喂机世界（连线机/reroute 机共用的容器视图投影——同形单点；类型标注
@@ -171,6 +210,7 @@ export class DispatchLoop {
       locks: this.locks,
       rules: this.rules,
       edgeShape: this.edgeShape,
+      readOnly: this.readOnly,
     };
   }
 
@@ -213,6 +253,7 @@ export class DispatchLoop {
       registry: this.host.registry,
       subgraphs: view.subgraphs,
       locks: this.locks,
+      readOnly: this.readOnly,
     };
     const result = reduceSelectionEvent(this.selectionState, world, event);
     this.selectionState = result.state;
