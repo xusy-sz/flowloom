@@ -1,5 +1,6 @@
-Status: open
+Status: resolved
 Type: task
+Resolved: 2026-10-30
 Blocked by: 21（已 resolved）；顺序边 11, 12, 13, 14, 20
 AFK
 
@@ -19,3 +20,17 @@ AFK
 8. `playground/` 演示：原型 `lift-proto.*` 保留为调参台种子；17 验收页按 21 定稿接线。
 
 12 提供频道/run 核心与 v2 配置解析；14 提供只读姿态；20 提供 `selectionFull` 与抬升豁免——三条边已补。
+
+
+## Answer（2026-10-30）
+
+按 21 §0–§10 实装，全部验收面落地：
+
+- **API**：`CanvasView.lift?: boolean | LiftOptions`（`maxSize` 560×420 含标题条、`margin` 24；坏值回落/负值 clamp）；controller 侧车 `lift(nodeId) → Promise<AnimationResult>` / `closeLift()` / `getLiftedId()`（`lift-slot.ts`：不进图/undo/快照/序列化/semanticHash/getState/toUiFormat/剪贴板、不被 `applyExternal` 冲掉；开/关/切换/失效各恰一次通知；无效 lift `noop` 零通知；关一开始 `getLiftedId` 即 undefined）。
+- **触发**：只读 + lift 开档时 content 档双击/Enter 内建开卡（`onNodeDoubleClick` 返回 true 优先）；default 档/子图占位/可编辑画布沿旧行为；单击/Tab/框选/多选/程序化选中不开；触发与 API 都不改选区。
+- **几何/动画**：`lift-geometry.ts` 纯函数（装框四例钉子、视口/margin 夹取、0×0 fail-open、三形起点与出视口夹取）；`animation-driver` 的 `lift` 频道占位换真效果（flip/grow/center、640 spring、退场 160 不 await、关档/减动 instant、Promise 永不 reject）；`animation-run.ts`（ChannelRun/FrameClock）与 `motion-gate.ts` 为守行数抽出。
+- **渲染**：`lift-view.svelte.ts`（自订阅 controller+viewSize、卡片模型、退场窗口、选中变化关、焦点归还）+ `LiftOverlay.svelte`（背板+细节卡、dialog 三角、焦点陷阱、七事件隔离、`data-fl-lift*` 钩）；卡片住 `.fl-canvas` 内 `.fl-world` 外，视口居中；内容组件第二次挂载（`lod:'full'`/`readOnly`、按 `liftedId` 键控）；tokens 补 `--fl-lift-*`（浅深两套，z 层同值）。
+- **接缝**：19/20 LOD 底层保持当前档 + 抬升节点豁免选中回全量（`selectionFull` 缺省 true）；07 focus/dim 不落卡片；09 剔除不 pin/不计挂载数；导出/序列化/undo 不含卡片；视图卸载 `disposed` 侧车保留。
+- **测试/门禁**：新测 62 面 1167/1167（纯函数 17、controller 12、驱动 5、jsdom 28）；`npm run check` 全绿；`npm run play:build` 通过；`dist` 不重建（仅 `dist/tokens.css` 原样同步——`dist-shape` 逐字节测试）。
+- **文档**：`docs/usage.md` + `usage.en.md` 新「抬升查看（细节卡）/ Lift peek」节 + TOC + API 参考；`CHANGELOG.md` 本条。
+- **交接 17**：props `lift`、API 三方法、`LiftOptions`/`LiftProp` 导出、`data-fl-lift*` 钩、`animation.lift` v2 配置、`lod.selectionFull:false` 组合、宿主景深 CSS 配方均已定稿。

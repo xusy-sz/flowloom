@@ -67,8 +67,11 @@ describe('主题 token 集中表（票 22）', () => {
   });
 
   it('深色段=浅色段同键子集且值全翻（只翻色不增删几何 token）', () => {
+    // 堆叠层级非颜色：抬升卡 z 层浅深同值（票 22——层序不随主题变）
+    const stackingOnly = new Set(['--fl-lift-z', '--fl-lift-backdrop-z']);
     for (const key of darkAttr.keys()) {
       expect(light.has(key), `${key} 须在浅色段有座`).toBe(true);
+      if (stackingOnly.has(key)) continue;
       expect(darkAttr.get(key), `${key} 深色值须不同于浅色`).not.toBe(light.get(key));
     }
     // owner 已裁：选中族保蓝提亮一族一色贯穿浅深
@@ -84,7 +87,12 @@ describe('主题 token 集中表（票 22）', () => {
     // 袋逐键注根，值全宿主供不入集中表）、挂载点局部开关与嵌套回落键（不独立设值
     // ——--fl-reroute-active-bg 缺省回落 --fl-selection 一族一色）不入集中表
     const openSet = /^--fl-(port|link|state)-/;
-    const localOnly = new Set(['--fl-widget-resize', '--fl-node-cat', '--fl-reroute-active-bg']);
+    const localOnly = new Set([
+      '--fl-widget-resize',
+      '--fl-node-cat',
+      '--fl-reroute-active-bg',
+      '--fl-lift-exit-ms',
+    ]);
     const referenced = new Set<string>();
     for (const file of files) {
       // 剥注释（「--fl-panel-* 系」类通配提及不是真实引用面）

@@ -5,13 +5,15 @@
  * props 全走 getter：`animation`/`edgeShape`/`edgeJump` 在 **run 开始时**读取并被
  * 该次 run 缓存——改配置只影响下一次（01 §1.1 的 Svelte 过渡语义对齐）。 */
 import type { AnimationConfig, EdgeShape } from '../kernel/index';
+import type { LiftProp } from './lift-props';
 import type { CanvasController } from './controller';
 import { createAnimationDriver } from './animation-driver';
 
-/** 边形状解析所需的渲染侧读数（run 起点读一次）。 */
+/** 边形状与抬升选项的渲染侧读数（run 起点读一次）。 */
 export interface AnimationLook {
   edgeShape: EdgeShape | undefined;
   edgeJump: boolean | undefined;
+  lift: LiftProp | undefined;
 }
 
 /** $effect 接线：挂载写槽，返回清理面（卸载 abort('disposed') + 清槽）。 */
@@ -27,6 +29,7 @@ export function attachAnimationView(
     config,
     edgeShape: () => look().edgeShape,
     edgeJump: () => look().edgeJump === true,
+    liftOptions: () => look().lift,
   });
   controller.animationDriver = driver;
   return () => {

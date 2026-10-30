@@ -127,23 +127,19 @@ describe('覆盖规则（选中 / 标题编辑 / fullIds / selectionFull / 抬�
     }
   });
 
-  it('抬升节点豁免选中回全量（22 侧车缝：getLiftedId 存在时读取）', () => {
+  it('抬升节点豁免选中回全量（22 侧车：controller.lift/closeLift）', () => {
     const m = mountLodView({ graph: mixedGraph(), lod: true, viewport: LOW });
     try {
-      const host = m.controller as typeof m.controller & { getLiftedId?: () => string | undefined };
       clickAt(m.target, 5, 5);
       expect(m.lodOf('a')).toBe('full'); // 无侧车：选中回全量（19 基线）
-      // 侧车出现经 controller 通知刷新（无需改选区/缩放）
-      host.getLiftedId = () => 'a';
-      m.controller.setNodeData('b', { caption: 'y' });
+      void m.controller.lift('a'); // 侧车经 controller 通知刷新（无需改选区/缩放）
       flushSync();
       expect(m.lodOf('a')).toBe('low'); // 抬升豁免：底层保持低配
       expect(m.node('a')?.classList.contains('fl-selected')).toBe(true);
       expect(m.node('a')?.childElementCount).toBe(0);
-      delete host.getLiftedId;
-      clickAt(m.target, 200, 200);
-      clickAt(m.target, 5, 5);
-      expect(m.lodOf('a')).toBe('full');
+      m.controller.closeLift();
+      flushSync();
+      expect(m.lodOf('a')).toBe('full'); // 选中仍在 → 回全量
     } finally {
       m.teardown();
     }

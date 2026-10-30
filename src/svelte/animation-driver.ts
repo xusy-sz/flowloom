@@ -17,9 +17,23 @@ import type {
   AnimationResult,
   AnimationResultReason,
   AnimationRun,
+  CanvasNode,
+  LiftRunRequest,
 } from '../kernel/index';
-import { resolveAnimationConfig } from '../kernel/index';
+import { ANIM_EASING, resolveAnimationConfig } from '../kernel/index';
 import type { AnimationDriver, EntryRunOptions, EntryTargets, FlyPlan } from './animation-types';
+import {
+  clampLiftStart,
+  liftCardGeometry,
+  liftContentSize,
+  liftNodeScreenRect,
+  liftOpacityOf,
+  liftStartDescriptor,
+  liftTransformOf,
+} from './lift-geometry';
+import { resolveLiftOptions } from './lift-props';
+import { gatedByMode } from './motion-gate';
+import { ChannelRun, FrameClock } from './animation-run';
 import { createCameraTrack, type CameraTrack } from './animation-camera';
 import { createEdgeGrowth, type EdgeGrowth } from './animation-edge';
 import type { NodeTransitionParams } from './animation-props';
@@ -49,83 +63,12 @@ export interface RendererAnimationDriver extends AnimationDriver {
   pinnedEdgeIds(): ReadonlySet<string>;
   /** 频道当前 run（票 22 lift 换卡时判在途用；无则 undefined）。 */
   runOf(channel: AnimationChannel): AnimationRun | undefined;
+  /** 抬升开场（票 22，controller 侧车经可选方法读取）：按视图 lift 选项与当前镜头
+   * 构图并起 lift 频道 run；lift 关档/无配置 → instant（不刷 DOM）。 */
+  openLift(node: CanvasNode): AnimationRun;
 }
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
-
-/** 减动探针（05 §6）：run 开始时惰性读——模块求值期读 matchMedia 在 jsdom 会崩
- * （01 §3）；假值/无实现=不减动。 */
-function reducedMotion(): boolean {
-  try {
-    return globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-  } catch {
-    return false;
-  }
-}
-
-/** 关档（05 §6）：'none' 恒关；'system' 只在该次 run 开头探针。 */
-function gatedByMode(config: { mode: string }): boolean {
-  if (config.mode === 'none') return true;
-  return config.mode === 'system' && reducedMotion();
-}
-
-/** 单频道 run：settle 幂等；清理函数在 settle 前跑（边终态写回/停帧/清 run 位）。 */
-class ChannelRun implements AnimationRun {
-  readonly finished: Promise<AnimationResult>;
-  private resolveFinished!: (result: AnimationResult) => void;
-  private settled = false;
-  private cleanups: (() => void)[] = [];
-
-  constructor(readonly channel: AnimationChannel) {
-    this.finished = new Promise((resolve) => {
-      this.resolveFinished = resolve;
-    });
-  }
-
-  get isSettled(): boolean {
-    return this.settled;
-  }
-
-  onSettle(cleanup: () => void): void {
-    if (this.settled) cleanup();
-    else this.cleanups.push(cleanup);
-  }
-
-  settle(result: AnimationResult): void {
-    if (this.settled) return;
-    this.settled = true;
-    for (const cleanup of this.cleanups.splice(0)) cleanup();
-    this.resolveFinished(result);
-  }
-
-  abort(reason: AnimationResultReason): void {
-    this.settle({ completed: false, reason });
-  }
-}
-
-/** 帧调度（无 rAF 环境回落 setTimeout——jsdom 非 pretendToBeVisual 也安全）。 */
-class FrameClock {
-  private handle: number | undefined;
-  private usingRaf = false;
-
-  schedule(step: () => void): void {
-    const raf = globalThis.requestAnimationFrame;
-    if (typeof raf === 'function') {
-      this.usingRaf = true;
-      this.handle = raf(() => step());
-      return;
-    }
-    this.usingRaf = false;
-    this.handle = setTimeout(step, 16) as unknown as number;
-  }
-
-  cancel(): void {
-    if (this.handle === undefined) return;
-    if (this.usingRaf) globalThis.cancelAnimationFrame?.(this.handle);
-    else clearTimeout(this.handle);
-    this.handle = undefined;
-  }
-}
 
 /** 纯退场批的退场窗口（无一视觉轨道 → run instant，但 out 腿仍要拿到时长）。
  * 只在过渡启动这一拍需要（params thunk 在 flush 里求值）；按 exitDuration 后弃。 */
@@ -143,6 +86,8 @@ interface Tracks {
 class AnimationDriverImpl implements RendererAnimationDriver {
   private readonly runs = new Map<AnimationChannel, ChannelRun>();
   private readonly clock = new FrameClock();
+  /** 抬升轨独立时钟（与 graph 轨并行互不取消——频道间并行的调度面）。 */
+  private readonly liftClock = new FrameClock();
   private activeEntry: EntryState | undefined;
   private removalWindow: RemovalWindow | undefined;
 
@@ -178,9 +123,67 @@ class AnimationDriverImpl implements RendererAnimationDriver {
     );
   }
 
-  /** 抬升效果占位（22 实装；本票只保证接口在位）：无效效果 → noop，零状态变化。 */
-  lift(): AnimationRun {
-    return this.instant('lift', { completed: false, reason: 'noop' });
+  /** 抬升开场构图（票 22）：lift 关档 → instant；否则按当前镜头/视图尺寸/内容
+   * 比例算 from/to 并起 lift 频道 run（配置在起点读——改配置只影响下一次）。 */
+  openLift(node: CanvasNode): AnimationRun {
+    const option = this.host.liftOptions?.();
+    if (option === undefined || option === false) {
+      return this.instant('lift', { completed: true, instant: true });
+    }
+    const controller = this.host.controller;
+    const graph = controller.getState();
+    const source = { registry: controller.registry, subgraphs: graph.subgraphs };
+    const viewSize = controller.viewSize.get() ?? { width: 0, height: 0 };
+    const options = resolveLiftOptions(option);
+    const to = liftCardGeometry(liftContentSize(source, node), viewSize, options).card;
+    const from = clampLiftStart(
+      liftNodeScreenRect(source, controller.getViewport(), node),
+      viewSize,
+    );
+    const config = resolveAnimationConfig(this.host.config()).lift;
+    return this.lift({ nodeId: node.id, from, to, viewSize, config });
+  }
+
+  /** 抬升开场 run（票 22，21 §4）：卡片刻度由 request 给出；rAF 逐帧写卡片 inline
+   * transform/opacity（与背板淡入），终态/中断撤净（视图层退场从终态淡出）。 */
+  lift(request: LiftRunRequest): AnimationRun {
+    this.settleCurrent('lift', 'superseded');
+    const hostConfig = resolveAnimationConfig(this.host.config());
+    const duration = request.config.duration;
+    if (gatedByMode(hostConfig) || duration <= 0) {
+      return this.instant('lift', { completed: true, instant: true });
+    }
+    const run = new ChannelRun('lift');
+    this.runs.set('lift', run);
+    const card = this.liftElement('[data-fl-lift]');
+    const backdrop = this.liftElement('[data-fl-lift-backdrop]');
+    const start = liftStartDescriptor({
+      shape: request.config.shape,
+      from: request.from,
+      to: request.to,
+      viewSize: request.viewSize,
+      fromScale: request.config.fromScale,
+    });
+    const startTime = now();
+    applyLiftFrame(card(), backdrop(), start, 0);
+    run.onSettle(() => {
+      this.liftClock.cancel();
+      clearLiftFrame(card(), backdrop());
+      if (this.runs.get('lift') === run) this.runs.delete('lift');
+    });
+    const step = (): void => {
+      if (run.isSettled) return;
+      const elapsed = now() - startTime;
+      const progress = Math.min(1, elapsed / duration);
+      applyLiftFrame(card(), backdrop(), start, ANIM_EASING[request.config.easing](progress));
+      if (progress >= 1) {
+        run.settle({ completed: true });
+        return;
+      }
+      this.liftClock.schedule(step);
+    };
+    this.liftClock.schedule(step);
+    return run;
   }
 
   abort(reason: AnimationResultReason, channel?: AnimationChannel): void {
@@ -280,6 +283,15 @@ class AnimationDriverImpl implements RendererAnimationDriver {
     return run;
   }
 
+  /** 卡片/背板元素惰性取（首帧前 Svelte 已冲刷；取不到=null，退场窗口删除后不写）。 */
+  private liftElement(selector: string): () => HTMLElement | null {
+    let cached: HTMLElement | null = null;
+    return () => {
+      cached ??= this.host.root()?.querySelector<HTMLElement>(selector) ?? null;
+      return cached;
+    };
+  }
+
   private clearRemovalWindow(): void {
     if (this.removalWindow === undefined) return;
     clearTimeout(this.removalWindow.timer);
@@ -293,6 +305,31 @@ class AnimationDriverImpl implements RendererAnimationDriver {
     }, duration + 50);
     this.removalWindow = { ids: new Set(ids), duration, timer };
   }
+}
+
+/** 抬升帧写入（DOM）：卡片 transform/opacity + 背板 opacity；null=元素未挂载。 */
+function applyLiftFrame(
+  card: HTMLElement | null,
+  backdrop: HTMLElement | null,
+  start: ReturnType<typeof liftStartDescriptor>,
+  progress: number,
+): void {
+  if (card !== null) {
+    card.style.transformOrigin = start.origin;
+    card.style.transform = liftTransformOf(start, progress);
+    card.style.opacity = String(liftOpacityOf(start, progress));
+  }
+  if (backdrop !== null) backdrop.style.opacity = String(Math.min(1, Math.max(0, progress)));
+}
+
+/** 终态/中断撤净 inline 覆写（宿主 focus/dim CSS 不被压过——边覆写同款纪律）。 */
+function clearLiftFrame(card: HTMLElement | null, backdrop: HTMLElement | null): void {
+  if (card !== null) {
+    card.style.transform = '';
+    card.style.transformOrigin = '';
+    card.style.opacity = '';
+  }
+  if (backdrop !== null) backdrop.style.opacity = '';
 }
 
 /** 工厂（CanvasView 挂载面）：host 的 props getter 在每次 run 起点读取。 */

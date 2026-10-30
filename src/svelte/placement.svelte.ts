@@ -38,6 +38,9 @@ export interface PlacementDeps {
   /** 双击命中普通节点的分派（票 15 标题编辑接线；未注入=忽略如旧——测试宿主
    * 可省）。保留型（占位/代理）不走此路：占位=进入子图、代理=忽略。 */
   editTitle?(node: CanvasNode, screen: Point): void;
+  /** content 档激活的抬升缝（票 22，21 §1）：只读且 lift 开档时开卡；返回是否开卡。
+   * 宿主 onNodeDoubleClick 返回 true（吃掉）时不调用。 */
+  liftContent?(node: CanvasNode): boolean;
 }
 
 /** 搜索面板开面：双锚——图坐标定落位、屏幕坐标定面板位置；面板存续期间
@@ -153,7 +156,10 @@ function activateNodeAt(deps: PlacementDeps, node: CanvasNode, local: Point): vo
   }
   if (isReservedNode(node)) return;
   if (isContentNode(deps, node)) {
-    deps.controller.onNodeDoubleClick?.(node, local);
+    // 只读抬升（票 22）：宿主显式返回 true=吃掉双击；否则内建手势开卡（可编辑
+    // 画布的 liftContent 恒 false——抬升只走 controller.lift(id)）。
+    if (deps.controller.onNodeDoubleClick?.(node, local) === true) return;
+    deps.liftContent?.(node);
     return;
   }
   routeTitleEdit(deps, node, local);

@@ -7,6 +7,7 @@ import type { ContextMenuItemsSource } from './context-menu';
 import type { FocusSet } from './focus-props';
 import type { CanvasLabels } from './labels';
 import type { LodProp } from './lod-props';
+import type { LiftProp } from './lift-props';
 import type { NodeComponent } from './node-components';
 import type { NodeState } from './node-states';
 import type { WidgetComponent } from './widgets';
@@ -61,6 +62,12 @@ export interface CanvasViewProps {
    * 阈值即控制口（无 mode 枚举；无 controller 面）。纯呈现旁挂：不进图数据/
    * undo/序列化/semanticHash；与剔除正交（剔除定成员，LOD 定保真度）。 */
   lod?: LodProp;
+  /** 抬升查看（票 22，21 §1/§3/§5）：不传/`false`=关（DOM 逐字同今天、无
+   * `data-fl-lift*`）；`true`=缺省上限框 560×420（含标题条）+ margin 24；对象档
+   * `maxSize`/`margin`。只读姿态下双击/Enter（`fl:activate-selection`）内建开
+   * content 档细节卡；可编辑画布只走 `controller.lift(id)`。纯呈现旁挂：卡片
+   * 不进图数据/undo/序列化/semanticHash/导出/挂载计数；liftedId 侧车在 controller。 */
+  lift?: LiftProp;
 }
 
 /** 视口剔除选项（票 15，09 §1）。 */

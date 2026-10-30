@@ -20,6 +20,7 @@ Documentation map: the pitch and feature overview live in the [README](../README
 - [Animation (entry and camera)](#animation-entry-and-camera)
 - [Viewport culling](#viewport-culling)
 - [Zoom tiers (LOD)](#zoom-tiers-lod)
+- [Lift peek (detail card)](#lift-peek-detail-card)
 - [Satellite components](#satellite-components)
 - [External data sources and AI agent integration](#external-data-sources-and-ai-agent-integration)
 - [Persistence](#persistence)
@@ -733,6 +734,124 @@ The gap culling leaves: at overview zoom (fit-the-whole-graph) thousands of node
 - **Animation seam**: a tier change is **not** an entry/exit - node roots stay keyed by id and are never remounted, only their subtree grows/shrinks; crossing a threshold mid-run switches immediately without starting a new run (bridge presence may jump the `d` by one frame, recorded as a boundary); the low-tier entry batch fades in blocks and grows skeleton edges, and there is no arrow fade because no arrow is mounted.
 - **Boundaries**: low compresses DOM only - graph model / `nodeStates` bag / hit testing / selection / undo / serialization do not shrink; export builds SVG from the graph model and is always full; low blocks remain selectable/box-draggable/movable/pannable/zoomable (dragging selects first and returns to full, same geometry); in-place title editing requires selecting first; not provided: per-tier layer recipes, hover restore, accessory config switches, node-count triggers (scale only); orthogonal to culling (culling decides membership, LOD decides fidelity). Real-browser stress page: [`playground/lod.html`](../playground/lod.html).
 
+## Lift peek (detail card)
+
+At overview zoom a node is only tens of pixels wide, so even selecting it back to full does not make its content image readable. **Lift peek** enlarges a **content-chrome node of the current container** into a screen-centered detail card (title bar + full content area) while the base map keeps its current tier. **Opt-in** - without `lift` the DOM is byte-for-byte today's and no `data-fl-lift*` appears.
+
+```svelte
+<CanvasView {controller} readOnly lift />                          <!-- default cap 560×420 -->
+<CanvasView {controller} lift={{ maxSize: { width: 720, height: 520 }, margin: 32 }} />
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `lift` | omitted / `false` | Off: no card/backdrop, built-in gestures do not trigger (`controller.lift(id)` still changes state but renders no DOM) |
+| `maxSize` | `{ width: 560, height: 420 }` | Card **cap** (includes the 32px title bar); non-finite / `<= 0` per dimension falls back to the default |
+| `margin` | `24` | Minimum gap to the canvas edge (screen px); non-finite falls back, negatives clamp to 0 |
+
+### Triggers
+
+**Selection is not opening.** Built-in gestures only work on a **read-only canvas** (`controller.isReadOnly()`) with `lift` enabled:
+
+| Gesture | Behavior |
+|---|---|
+| Double-click a content-chrome node / Enter (`fl:activate-selection`) | Opens the card; host `onNodeDoubleClick` returning `true` (consumed) suppresses it |
+| Double-click/Enter on a default-chrome node | Unchanged (editable = in-place rename, read-only = no action) - **never** opens a card |
+| Double-click/Enter a subgraph placeholder | Still navigates |
+| Single click / Tab / box select / Ctrl multi-select / programmatic selection | **Never** opens |
+| Editable canvas double-click | Not hijacked; lift only via `controller.lift(id)` (host context menu/toolbar) |
+| Touch | Browser `dblclick` only (double tap); no long-press |
+
+Neither the built-in trigger nor `lift(id)` changes the selection. Reserved nodes (placeholders/proxies) are ignored.
+
+### API (controller sidecar)
+
+```ts
+controller.lift(nodeId): Promise<AnimationResult> // the opening run's finished; never rejects
+controller.closeLift(): void                       // closes state immediately; 160ms exit is not awaited
+controller.getLiftedId(): string | undefined       // undefined as soon as closing starts
+```
+
+- Sidecar discipline: `liftedId` never enters graph data / undo / snapshots / serialization / `semanticHash` / `getState()` / `toUiFormat` / clipboard; `applyExternal` does not wipe it (only a missing node or container switch clears it).
+- Notifications go through `controller.subscribe`: exactly once on open / close / switch / invalidation, never for the same value.
+- Results: open `completed:true`; `closeLift()` mid-flight `aborted`; same-channel replacement `superseded`; view unmount `disposed`; off/reduced-motion/no driver/no lift view face `instant`; invalid lift (unknown id / non-content chrome / not in the current container / reserved) `{ completed:false, reason:'noop' }` with **zero state change and zero notification**.
+- While open, `lift(id2)` switches content instantly (no second FLIP); re-activating the same node is a no-op (returns the in-flight promise, else instant).
+
+### Geometry
+
+The content aspect comes from the content-chrome `nodeSize` minus the 24px node header; the card fits that ratio into the cap and the viewport:
+
+```
+availW = min(maxSize.width,  viewW − 2×margin)
+availH = min(maxSize.height, viewH − 2×margin)
+contentH = min(availH − 32, availW / aspect)
+contentW = contentH × aspect
+cardW = contentW, cardH = contentH + 32     // centered in the viewport
+```
+
+| Content aspect | Card | Content area |
+|---|---|---|
+| 16:9 | 560×347 | 560×315 |
+| 3:4 | 291×420 | 291×388 |
+| 21:9 | 560×272 | 560×240 |
+| 1:1 | 388×420 | 388×388 |
+
+Pure graph-size math (`graphToScreen` + `nodeSize` + the published `viewSize`) - no `getBoundingClientRect`. An unpublished / 0×0 `viewSize` fails open (tiny viewport keeps the title bar, content may compress to 0). Window resize re-centers/re-clamps without closing or replaying; node-size changes (content-chrome explicit width/height via `applyExternal`) recompute geometry and update content props; `LiftOptions` changes recompute immediately; `animation.lift` changes affect only the next run.
+
+### Animation (05 v2 `lift` group)
+
+| Field | Default | Meaning |
+|---|---|---|
+| `shape` | `'flip'` | `'flip'` maps the card edge-by-edge to the node's screen rect (non-uniform, `transform-origin:0 0`); `'grow'` grows uniformly from the node center (`opacity 0.35→1`); `'center'` fades in at the screen center from `fromScale` |
+| `duration` | `640` | Opening duration (ms) |
+| `easing` | `'spring'` | 05 `ANIM_EASING.spring` |
+| `exitDuration` | `160` | Exit fade (ms), not part of the opening promise |
+| `fromScale` | `0.94` | `'center'` only |
+
+The FLIP start is the node's whole-block screen rect (including a low-tier block); if the node is fully outside the viewport its center is clamped into the viewport (no flying in from off screen). `mode:'none'` / reduced motion under `'system'` / zero duration / no driver -> terminal state directly, and **no exit animation**. Data updates and programmatic camera changes do not interrupt the opening run.
+
+### Close contract
+
+| Event | Behavior |
+|---|---|
+| Esc | Closes, keeps selection, focus returns to the canvas root; a second Esc clears the selection |
+| Backdrop pointerdown/click | Closes, keeps selection; the event is swallowed (no selection/drag through) |
+| Backdrop wheel/drag | Closes and swallows that gesture (no zoom/pan) |
+| Card content gestures | Belong to the host content component; the card root isolates seven events and never closes |
+| Selection change (Tab/programmatic/subgraph nav) | Closes |
+| Node data/size updates, `setViewport`/`animate`/`fitView` | **Do not** close |
+| Node deletion / container switch / undo removal | **Instant** close (no exit), sidecar cleared, focus returned |
+| Viewport resize | Does not close; re-centers/re-clamps |
+| readOnly flip | Card stays; content `readOnly` follows; built-in trigger follows the posture |
+| View unmount | Opening run `disposed`; controller sidecar retained |
+
+No pinning, no multi-card, no drag/resize, no z-order management; one preview at a time.
+
+### Layer and visuals
+
+The card and backdrop live inside `.fl-canvas` but outside `.fl-world` (screen-space, unaffected by zoom/pan). The card ships a neutral skin: `--fl-lift-bg` / `--fl-lift-border` / `--fl-lift-radius` / `--fl-lift-shadow` (defaults tied to `--fl-panel-*` and neutral values), `--fl-lift-z` (20) / `--fl-lift-backdrop-z` (19). **The library does not dim/blur/perspective the base map** - "3D depth" means backdrop dim/blur plus a big card shadow, all host CSS:
+
+```css
+/* Host stylesheet: dim + blur the backdrop; the card already carries a large shadow */
+.fl-canvas[data-fl-lift-active] [data-fl-lift-backdrop] {
+  background: rgb(15 23 42 / 32%);
+  backdrop-filter: blur(3px);
+}
+```
+
+Card structure = 32px title bar (category band + `displayNodeTitle` + type label) + content area; **no** port rows/widget rows/chevron/badge/progress bar. The content area has no padding and the host content component fills it.
+
+Public hooks: card root `data-fl-lift` / `data-fl-lift-node` / `data-fl-lift-type` / `data-fl-satellite`; backdrop `data-fl-lift-backdrop`; canvas root `data-fl-lift-active="true"` (covers the exit window).
+
+### Accessibility and seams
+
+- Card root `role="dialog"` / `aria-modal="true"` / `aria-labelledby="<idPrefix>-lift-title"` / `tabindex="-1"` / `id="<idPrefix>-lift"`; backdrop `aria-hidden="true"`. The card is not a node: no `role="group"`, no node `aria-label`, no `aria-activedescendant` change.
+- On open, focus moves to the first focusable element inside the card (or the card root); Tab/Shift+Tab cycle inside; Esc returns focus to the canvas root. Other keys stop at the card root - canvas commands (Delete/undo/...) never fire while the dialog is open. Focusables inside host content are the content component's responsibility; shadow DOM is not collected; content must not use graph ids as DOM ids.
+- The content component **mounts a second time**: props = `{ id, typeId, data, selected, width, height, lod:'full', readOnly }`, keyed by `liftedId` (old unmounts, new mounts), 1:1 with open/close (still mounted during the exit window); an unregistered content component = empty content area, the card still opens.
+- 07 focus/dim never lands on the card; 09 culling excludes the card, does not pin the lifted node, and `data-fl-mounted-*` excludes card/content; export/serialization/toUiFormat/undo never include the card.
+- LOD: the base node keeps its current tier; the lifted node is **exempt from "selection -> full"** (`full = selected && selectionFull !== false && id !== liftedId || titleEdit || fullIds`); the card is always `lod:'full'`. Observation windows typically pass `lod={{ selectionFull: false }}`: selection keeps only its visual, the base stays low, and after closing the selection remains with the base still low.
+- **Boundaries**: no pinning/multi-card/drag-resize card, no base-map miniature/perspective, no fourth shape, no generic keyframe engine, no built-in double-click lift on editable canvases, no default-chrome clone card, no top-right close button, no touch long-press, no automatic camera flight. With multiple views sharing one controller the 05 single-slot conventions apply.
+
 ## Satellite components
 
 **Properties panel `PropertiesPanel`**: a shell-free satellite (bring your own panel container). With exactly one node selected it renders parameter controls from the registry's widget declarations; edits write data with exactly one snapshot; unregistered types / widget-less nodes fall back to read-only JSON display.
@@ -963,6 +1082,7 @@ The full public surface of controller and CanvasView props (verified against the
 | Placement | `placeNode(typeId,x,y)` / `placeNodeConnected(typeId,x,y,origin)` (seeded when registry `initialData` is present) |
 | External ingestion (always zero snapshots) | `applyExternal(changes)` changeset primary name / `applyExternalGraph(graph)` whole-graph primary name / `applyGraph(graph)` whole-graph alias (≡applyExternalGraph); both gates accept an `{ animate }` overload returning the entry promise |
 | Animation | `animate(plan, opts?) → Promise<AnimationResult>` (camera flight); `viewportLimits` (read-only viewport limits); `animationDriver` (renderer driver seam, hosts normally need not touch it) |
+| Lift peek | `lift(nodeId) → Promise<AnimationResult>` / `closeLift()` / `getLiftedId()` (sidecar; zero snapshots/serialization) |
 | Clipboard | `copySelection()` / `paste(text?)` |
 | Groups & layout | `toggleGroupSelection()` / `fitGroupsToContents()` / `alignSelection(axis)` / `distributeSelection(axis)` / `autoLayout(options?)` / `autoLayoutSelection(options?)` / `stackNodes(ids, options?)` |
 | Subgraphs | `convertSelectionToSubgraph()` / `enterSubgraph(id,fitSize?)` / `exitSubgraph(fitSize?)` / `navigateTo(path,fitSize?)` / `navigateBack()` |
@@ -992,6 +1112,7 @@ The full public surface of controller and CanvasView props (verified against the
 | `animation` | animation config (plain data / serializable / versioned; omitted = the full 06 defaults; turn off with `mode:'none'`) |
 | `cull` | viewport culling (omitted = off; `true` = defaults; object form: `overscanPx` keep-ring in screen px + `pinnedIds` host-resident ids) |
 | `lod` | zoom-tier LOD (omitted / `false` = off; `true` = three-tier defaults; object form: `lowBelowScale` / `midBelowScale` (`false` = two tiers) / `fullIds` / `selectionFull`) |
+| `lift` | lift peek (omitted / `false` = off; `true` = default cap; object form: `maxSize` / `margin` - read-only double-click/Enter opens a content detail card) |
 
 ### Consumption guides
 
