@@ -27,13 +27,17 @@ import {
   isPlainObject,
 } from './external-guard';
 
-/** 整图节点项：typeId 必填（新客面）；x/y 可选（新客坐标直通阶梯第 1 档）。 */
+/** 整图节点项：typeId 必填（新客面）；x/y 可选（新客坐标直通阶梯第 1 档）；width/
+ * height 可选（票 04——content 档新客尺寸直通；既有节点尺寸变更走变更单门，整图镜像
+ * 不差既有几何，与 x/y 同档）。 */
 export interface ExternalGraphNode {
   id: string;
   typeId: string;
   data?: Record<string, unknown>;
   x?: number;
   y?: number;
+  width?: number;
+  height?: number;
 }
 
 /** 整图（全量三集）：nodes/edges/groups 列皆必填——「册上没有=删除」的清场语义
@@ -97,6 +101,8 @@ function newNodeChange(node: ExternalGraphNode): ExternalNodeChange {
     entry.x = node.x;
     entry.y = node.y;
   }
+  if (node.width !== undefined) entry.width = node.width;
+  if (node.height !== undefined) entry.height = node.height;
   return entry;
 }
 

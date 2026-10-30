@@ -16,6 +16,7 @@ Documentation map: the pitch and feature overview live in the [README](../README
 - [Command registry and keybindings](#command-registry-and-keybindings)
 - [Accessibility (keyboard and aria)](#accessibility-keyboard-and-aria)
 - [Presentation customization](#presentation-customization)
+- [Rich content nodes](#rich-content-nodes)
 - [Satellite components](#satellite-components)
 - [External data sources and AI agent integration](#external-data-sources-and-ai-agent-integration)
 - [Persistence](#persistence)
@@ -65,6 +66,8 @@ createNodeRegistry([
     label: 'Checkpoint',               // display name
     color: '#b39ddb',                  // optional: category color, tints the title band
     edgeShape: 'step',                 // optional: shape of edges sourced by this type
+    chrome: 'content',                 // optional: 'content' = rich content node (see below)
+    defaultSize: { width: 320, height: 220 }, // optional: base size when no explicit size
     inputs: [{ portId: 'in', label: 'In' }],
     outputs: [{ portId: 'out', label: 'Out', typeId: 'model' }], // port typeId = data type id
     widgets: [                          // optional: controls for node body & properties panel
@@ -503,6 +506,62 @@ Flight is a one-shot action; a wheel/drag takes the camera over (flight stops, t
 
 Boundaries: no `controller.setFocus`/dual entry (presentation state injected from outside goes through props); no auto-fly, `focusNode` sugar, or follow mode; no traversal helper (lineage derivation lives in the host sidecar; the future shape is a single-hop adjacency primitive); groups, port dots, and the minimap do not participate; viewport culling (a later ticket) never pins focused ids; selection and focus are independent channels and coexist (one node can be both selected and focused); read-only canvases keep working (pure presentation, zero write paths); exports do not understand focus/dim and take the neutral state (for a dimmed export use the `nodeStates` status vocabulary or capture the live DOM).
 
+## Rich content nodes
+
+**The whole content area belongs to a host component**: a node whose registry entry declares `chrome: 'content'` is a rich content node — the title bar (title / category band / status badge / aria) is still rendered by the library, and everything below it is the content area, filled by a host component registered per typeId. Rich and default (three-band) nodes mix freely on one graph; one chrome per type (typeId-level, no per-node resolver). Default chrome (no `chrome` declared) keeps zero behavior change.
+
+```js
+// ① Registry: content chrome + exact default size (defaultSize optional).
+//    Ports/widgets declarations are unchanged (ports feed edges/hit-testing/port dots;
+//    widgets still feed the properties panel — the node body just draws no rows).
+createNodeRegistry([
+  {
+    typeId: 'preview',
+    label: 'Image preview',
+    chrome: 'content',
+    defaultSize: { width: 320, height: 220 },
+    inputs: [{ portId: 'in', label: 'In' }],
+    outputs: [{ portId: 'out', label: 'Out' }],
+  },
+]);
+```
+
+② The content component (props = `NodeContentProps`: `id` / `typeId` / `data` / `selected` / `width` / `height`; the sizes are the **content area** — width = node width, height = node height − title bar 24):
+
+```svelte
+<script lang="ts">
+  import type { NodeContentProps } from 'flowloom/svelte';
+
+  let { data, width, height }: NodeContentProps = $props();
+</script>
+
+<img
+  src={data.src}
+  alt=""
+  draggable="false"
+  style="width: 100%; height: 100%; object-fit: cover"
+/>
+```
+
+③ Pass the registration slot (typeId→component, one per canvas instance; component references live only in the rendering layer — never in graph data, serialization, or the kernel):
+
+```js
+import { CanvasView, createCanvasController } from 'flowloom/svelte';
+
+const nodeComponents = { preview: PreviewContent };
+mount(CanvasView, { target: el, props: { controller, nodeComponents } });
+```
+
+**Size authority**: explicit `node.width/height` > registry `defaultSize` > default constants (content chrome floors height at the 24px title bar and takes width as given; widget minimum width, port rows, widget blocks, and collapse derivation are all skipped). Default chrome is unchanged — `defaultSize` only feeds the derived formula's floor there. Sizes live on the UI format's layout half (`layout.nodes[id].width/height`), stay out of `semanticHash`, and travel with the clipboard; hit-testing, box selection, group boxes, fit-view, and port anchoring all follow through the single `nodeSize` source.
+
+**Ports and edge anchors**: content-chrome ports are still declared in the registry; `portPositions` anchors them on the left/right edges of the **content area**, evenly distributed per side: `y = node.y + 24 + (i+1)/(n+1) × contentHeight` (a single port sits at the content area's vertical center), x = node left/right edge. Zero-port nodes cannot be connected (`PortRef` model unchanged). Port dots carry `data-fl-node`/`data-fl-type` hooks so hosts can hide invisible ports per type: `circle[data-fl-type='preview'] { display: none; }` (geometry and hit-testing do not narrow — expressed in CSS, no `PortDef.hidden`).
+
+**External size writes**: `applyExternal({ nodes: { upsert: [{ id, width, height }] } })` is writable for content-chrome nodes (new and existing alike) — rich-node geometry belongs to the host. A default-chrome node carrying width/height throws a teaching error on the strict path (suggesting `chrome:'content'` or registry `defaultSize`) and, on the resilient stack-reanchoring path, skips the size while still applying data. Whole-graph mirrors (`applyExternalGraph`) consume node width/height only for new nodes (existing-node size changes go through the changeset gate); external writes always take zero snapshots and never occupy an undo slot. There is no `setNodeSize` command.
+
+**Structural hooks and export**: content node roots carry `class="fl-node-content"` + `data-fl-chrome="content"` (default nodes have no such attribute — their DOM is unchanged); the content wrapper carries `data-fl-node-content`; `fl-node-rich` still means "default chrome with widget rows". SVG/PNG export draws the title bar + an **empty content area** (content components cannot be rasterized, host images do not enter exports — honest presentation; capture the live DOM when you need content in an archive). Export size consumes `nodeSize` automatically.
+
+**Boundaries**: content chrome does not collapse — no chevron, stored `collapsed` is ignored by geometry, `toggleNodeCollapsed` is a no-op returning false (zero snapshots); double-click/Enter never enter in-place rename (the `onNodeDoubleClick` hook is asked first; if the host does not consume it the event is a no-op) — rename through the API or a context menu; the content wrapper does not swallow pointer events by default (canvas drag / box selection keep working); interactive content isolates itself with `satelliteIsolation` and images set `draggable=false`; an unregistered content type renders an empty content area (no fallback to the three-band shape, no throw); reserved `fl:` synthetic defs are always default chrome.
+
 ## Satellite components
 
 **Properties panel `PropertiesPanel`**: a shell-free satellite (bring your own panel container). With exactly one node selected it renders parameter controls from the registry's widget declarations; edits write data with exactly one snapshot; unregistered types / widget-less nodes fall back to read-only JSON display.
@@ -565,7 +624,7 @@ controller.applyExternal({
 });
 ```
 
-Field policy (externals write semantics, not craft): node data is replaced wholesale (defaulting to `{}`; canvas hand-edits being overwritten by the next sync is exactly mirror semantics); typeId/geometry-view fields (x/y/width/height/collapse) are never written on existing nodes (re-typing = remove+add, two envelopes); edges are connectable-writable, waypoint-not; group membership lists are writable, box geometry automatic. New-node placement takes a four-step ladder: ① x/y in the envelope are used as-is → ② the `below` hint (anchor bottom + 80, left-aligned, `x` overridable by the host; overlap allowed, no auto-connect) → ③ the `near` hint (one step right of the anchor, vertically centered, stepping +x when occupied) → ④ deterministic default (one step right of the content bounding box, vertically centered; origin on an empty graph; the same state and envelope always replay to the same spot). Three-state preservation: the camera doesn't move; the selection prunes; an in-flight drag colliding with ingestion is harmlessly wasted. The domain is the root container; malformed envelopes throw loudly naming the field, with zero side effects.
+Field policy (externals write semantics, not craft): node data is replaced wholesale (defaulting to `{}`; canvas hand-edits being overwritten by the next sync is exactly mirror semantics); typeId/x/y/collapse are never written on existing nodes (re-typing = remove+add, two envelopes); **width/height are writable only for content-chrome types** (rich-node geometry belongs to the host; a default-chrome node carrying width/height throws a teaching error on the strict path and skips the size while still applying data on the resilient path — see [Rich content nodes](#rich-content-nodes)); edges are connectable-writable, waypoint-not; group membership lists are writable, box geometry automatic. New-node placement takes a four-step ladder: ① x/y in the envelope are used as-is → ② the `below` hint (anchor bottom + 80, left-aligned, `x` overridable by the host; overlap allowed, no auto-connect) → ③ the `near` hint (one step right of the anchor, vertically centered, stepping +x when occupied; centering and overlap checks use the incoming node's size) → ④ deterministic default (one step right of the content bounding box, vertically centered; origin on an empty graph; the same state and envelope always replay to the same spot). Three-state preservation: the camera doesn't move; the selection prunes; an in-flight drag colliding with ingestion is harmlessly wasted. The domain is the root container; malformed envelopes throw loudly naming the field, with zero side effects.
 
 State and structure, two seams: state goes through the `nodeStates` prop (live, zero pollution); structure goes through this gate — split one source-of-truth dataset into two envelopes.
 
@@ -766,9 +825,9 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 @keyframes fl-pulse { 50% { opacity: 0.35; } }
 ```
 
-**The `data-fl-node` deterministic selector** (per-node-id tinting/highlighting/dual-canvas isolation): the node root always carries `data-fl-node="{id}"` (stable, mount-independent). Select nodes by id with `[data-fl-node="n1"]`; isolate same-page dual canvases by container scope (`.canvas-a [data-fl-node="n1"]`). Note the DOM `id` attribute carries a per-mount random prefix (`fl-{random6}-{nodeId}`, the a11y `aria-activedescendant` anti-collision design), and `idPrefix` is not a public prop: never use DOM ids as selectors — `data-fl-node` is the stable selection surface.
+**The `data-fl-node` deterministic selector** (per-node-id tinting/highlighting/dual-canvas isolation): the node root always carries `data-fl-node="{id}"` (stable, mount-independent). Select nodes by id with `.fl-node[data-fl-node="n1"]`; isolate same-page dual canvases by container scope (`.canvas-a .fl-node[data-fl-node="n1"]`). Port dots also carry `data-fl-node`/`data-fl-type` (ticket 04 — hosts hide invisible ports per type), so always scope node styling with `.fl-node`. Note the DOM `id` attribute carries a per-mount random prefix (`fl-{random6}-{nodeId}`, the a11y `aria-activedescendant` anti-collision design), and `idPrefix` is not a public prop: never use DOM ids as selectors — `data-fl-node` is the stable selection surface.
 
-**Port hit-zone geometry** (the measured recipe for automated tests / Playwright drags): hitting is coordinate-based — the port dot is SVG (`pointer-events:none`), the port label doesn't respond; dragging the label center does nothing. Expanded-state anchor formula (kernel `portPositions` single source): input ports x = node left edge, output ports x = node right edge, y = `node.y + 24 (title bar) + i×20 (row height) + 10 (row center)` — the first row is `y+34`; hit radius 8px (screen coordinates). Collapsed ports distribute `(i+1)/(n+1)` along the collapsed strip. Compute coordinates with the kernel pure functions, not pixel formulas: `import { portPositions, nodeSize } from 'flowloom/kernel'`, or judge hits directly with `hitTestPort`.
+**Port hit-zone geometry** (the measured recipe for automated tests / Playwright drags): hitting is coordinate-based — the port dot is SVG (`pointer-events:none`), the port label doesn't respond; dragging the label center does nothing. Expanded-state anchor formula (kernel `portPositions` single source): input ports x = node left edge, output ports x = node right edge, y = `node.y + 24 (title bar) + i×20 (row height) + 10 (row center)` — the first row is `y+34`; hit radius 8px (screen coordinates). Collapsed ports distribute `(i+1)/(n+1)` along the collapsed strip; content-chrome ports distribute `24 + (i+1)/(n+1)×(height−24)` along the content area. Compute coordinates with the kernel pure functions, not pixel formulas: `import { portPositions, nodeSize } from 'flowloom/kernel'`, or judge hits directly with `hitTestPort`.
 
 **subscribe teardown** (Svelte hosts, leak-proofing): subscribe inside `$effect` and return the unsubscribe function — component unmount cleans up automatically; for "current selection" following, use `createSelectionStore` (no manual teardown):
 
@@ -805,6 +864,7 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 | `integration.html` | integration demo I: six faces on one canvas (context menu / diversion / state / ingestion / arrows / locks) |
 | `selection.html` | host reactive wiring: $selection sidebar following + emission discipline |
 | `custom-widget.html` | custom widgets for complex structures: register → render → edit write-back |
+| `content-nodes.html` | rich content nodes: fixed-size image preview + grid view resized via applyExternal |
 | `a11y.html` | the a11y keyboard face + aria readouts |
 | `edge-shapes.html` | the four edge shapes compared + registry per-type override |
 | `edge-jump.html` | cross-over bridges: crossing arcs + switch comparison |

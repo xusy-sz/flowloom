@@ -4,8 +4,18 @@
  * 票 22 chrome 行化：端口标签行入高度公式（标题条+端口行+widget 块三段叠加
  * ——ComfyUI slots→widgets 纵向栈同构）——端口零控件节点也走派生；零端口
  * 零控件仍存储形原样（无行可派生）。票 26 折叠分支：折叠态高=标题条+底 padding
- * 常量（宽不变）——派生公式分支非 CSS 藏行，禁 display:none（盒契约）。 */
-import type { CanvasNode, CanvasSubgraph, PortDef, WidgetDef } from './types';
+ * 常量（宽不变）——派生公式分支非 CSS 藏行，禁 display:none（盒契约）。
+ * 票 04 content 档：`chrome:'content'` 型走精确尺寸档——`node.width/height` >
+ * `defaultSize` > 默认常量（跳过 WIDGET_MIN_WIDTH/端口行/widget 块/折叠分支），
+ * 高度下限=标题条高（标题条恒在，节点身份优先）；default 档零变化。 */
+import type {
+  CanvasNode,
+  CanvasSubgraph,
+  NodeChrome,
+  NodeTypeDef,
+  PortDef,
+  WidgetDef,
+} from './types';
 import type { NodeRegistry } from './registry';
 import { effectiveNodeDef } from './subgraph-ports';
 
@@ -102,10 +112,25 @@ export interface Rect extends Size {
 }
 
 export function nodeSize(source: DefSource, node: CanvasNode): Size {
-  const widgets = nodeWidgets(source, node);
-  const rows = portRowCount(source, node);
-  const width = node.width ?? NODE_DEFAULT_WIDTH;
-  const height = node.height ?? NODE_DEFAULT_HEIGHT;
+  const def = effectiveNodeDef(source.registry, source.subgraphs ?? [], node);
+  // content 档（票 04）：精确尺寸——跳过 widget 最小宽/端口行/widget 块/折叠分支；
+  // 高度下限=标题条高（标题条恒在——用户裁定：节点身份优先）。
+  if (def?.chrome === 'content') return exactSize(node, def.defaultSize);
+  return derivedSize(def, node);
+}
+
+/** content 档精确尺寸（票 04）：显式 width/height > defaultSize > 默认常量；
+ * 高度下限=标题条高。 */
+function exactSize(node: CanvasNode, defSize: { width: number; height: number } | undefined): Size {
+  const { width, height } = baseSize(node, defSize);
+  return { width, height: Math.max(NODE_HEADER_HEIGHT, height) };
+}
+
+/** default 档派生尺寸（票 21/22/26 既有公式零变化）：defaultSize 只作下限基础。 */
+function derivedSize(def: NodeTypeDef | undefined, node: CanvasNode): Size {
+  const widgets = def?.widgets ?? [];
+  const rows = def === undefined ? 0 : Math.max(def.inputs.length, def.outputs.length);
+  const { width, height } = baseSize(node, def?.defaultSize);
   const derivedWidth = widgets.length > 0 ? Math.max(width, WIDGET_MIN_WIDTH) : width;
   // 折叠分支（票 26）：宽不变、高=折叠常量——存储形下限被折叠高取代（折叠是收缩
   // 态，展开 floor 语义不适用）；零端口零控件同受折叠态辖（机制服状态不看词表面）。
@@ -120,6 +145,30 @@ export function nodeSize(source: DefSource, node: CanvasNode): Size {
       NODE_HEADER_HEIGHT + rows * PORT_ROW_HEIGHT + widgetBlockHeight(widgets),
     ),
   };
+}
+
+/** 基础尺寸（票 04 单点）：显式 node.width/height > 词表 defaultSize > 默认常量。
+ * content 档=精确尺寸来源；default 档=派生公式的下限基础（零变化）。 */
+function baseSize(node: CanvasNode, defSize: { width: number; height: number } | undefined): Size {
+  return {
+    width: node.width ?? defSize?.width ?? NODE_DEFAULT_WIDTH,
+    height: node.height ?? defSize?.height ?? NODE_DEFAULT_HEIGHT,
+  };
+}
+
+/** 节点 chrome 档（票 04）：未注册/保留型合成 def/未声明=default——坏值回退安全档
+ * （color/edgeShape 同款姿态）。渲染层选内容组件与端口锚点分支共用单源。 */
+export function nodeChrome(source: DefSource, node: CanvasNode): NodeChrome {
+  return effectiveNodeDef(source.registry, source.subgraphs ?? [], node)?.chrome === 'content'
+    ? 'content'
+    : 'default';
+}
+
+/** 内容区尺寸（票 04）：标题条以下整块——渲染层内容组件 props 与 content 端口锚点
+ * 共用。高度下限 0（标题条吃掉全部高度时退化空内容区）。仅在 content 档有意义。 */
+export function nodeContentSize(source: DefSource, node: CanvasNode): Size {
+  const size = nodeSize(source, node);
+  return { width: size.width, height: Math.max(0, size.height - NODE_HEADER_HEIGHT) };
 }
 
 export function nodeRect(source: DefSource, node: CanvasNode): Rect {

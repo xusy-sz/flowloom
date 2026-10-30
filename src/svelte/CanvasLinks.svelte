@@ -94,6 +94,8 @@
     <circle
       class="fl-port"
       data-fl-port-side={dot.side}
+      data-fl-node={dot.nodeId}
+      data-fl-type={dot.nodeTypeId}
       cx={dot.x}
       cy={dot.y}
       r="4"

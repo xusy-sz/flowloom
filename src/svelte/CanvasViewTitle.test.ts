@@ -51,7 +51,7 @@ function mountView(graph?: CanvasGraphState): Mounted {
     controller,
     target,
     canvas: target.querySelector('.fl-canvas')!,
-    nodeBox: (id) => target.querySelector(`[data-fl-node="${id}"]`),
+    nodeBox: (id) => target.querySelector(`.fl-node[data-fl-node="${id}"]`),
     editor: () => target.querySelector('[data-fl-title-editor]'),
     searchPanel: () => target.querySelector('[data-fl-search]'),
     teardown: () => {

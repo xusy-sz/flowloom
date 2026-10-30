@@ -90,10 +90,10 @@ describe('linkRenderModel（渲染面单趟备齐）', () => {
     ]);
     expect(m.preview).toBeUndefined();
     expect(m.ports).toEqual([
-      { key: 'a:input:in', x: 10, y: 44, side: 'input' },
-      { key: 'a:output:out', x: 170, y: 44, side: 'output' },
-      { key: 'b:input:in', x: 300, y: 44, side: 'input' },
-      { key: 'b:output:out', x: 460, y: 44, side: 'output' },
+      { key: 'a:input:in', nodeId: 'a', nodeTypeId: 'step', x: 10, y: 44, side: 'input' },
+      { key: 'a:output:out', nodeId: 'a', nodeTypeId: 'step', x: 170, y: 44, side: 'output' },
+      { key: 'b:input:in', nodeId: 'b', nodeTypeId: 'step', x: 300, y: 44, side: 'input' },
+      { key: 'b:output:out', nodeId: 'b', nodeTypeId: 'step', x: 460, y: 44, side: 'output' },
     ]);
   });
 

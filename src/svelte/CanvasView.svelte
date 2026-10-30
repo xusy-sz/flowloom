@@ -29,6 +29,7 @@
   let {
     controller,
     widgetComponents = {},
+    nodeComponents = {},
     contextMenuItems,
     nodeStates,
     nodeLocks,
@@ -270,6 +271,7 @@
       selected={selection.selected}
       panYield={machine.panning || machine.spaceDown}
       {widgetComponents}
+      {nodeComponents}
       {nodeStates}
       {idPrefix}
       collapseLabel={ariaLabels.collapseNode}

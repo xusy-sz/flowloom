@@ -134,6 +134,84 @@ describe('portPositions（端口几何：入左缘/出右缘，行心锚定—�
   });
 });
 
+describe('portPositions content 档（票 04：内容区左右缘垂直均分）', () => {
+  const registry = createNodeRegistry([
+    {
+      typeId: 'shot',
+      label: '图',
+      chrome: 'content',
+      defaultSize: { width: 200, height: 124 },
+      inputs: [
+        { portId: 'a', label: 'a' },
+        { portId: 'b', label: 'b' },
+        { portId: 'c', label: 'c' },
+      ],
+      outputs: [{ portId: 'out', label: '出' }],
+    },
+    {
+      typeId: 'solo',
+      label: '单口',
+      chrome: 'content',
+      inputs: [{ portId: 'in', label: '入' }],
+      outputs: [{ portId: 'out', label: '出' }],
+    },
+    { typeId: 'blank', label: '无口', chrome: 'content', inputs: [], outputs: [] },
+  ]);
+
+  it('多口按侧均分：y=24+(i+1)/(n+1)×内容区高；x=左右缘（单口=内容区中心）', () => {
+    // 200×124 → 内容区高 100：三入 y=49/74/99；单出 y=74、x=200
+    const pos = portPositions({ registry }, node({ id: 'n', typeId: 'shot' }));
+    expect(pos).toEqual([
+      { portId: 'a', side: 'input', x: 0, y: 49 },
+      { portId: 'b', side: 'input', x: 0, y: 74 },
+      { portId: 'c', side: 'input', x: 0, y: 99 },
+      { portId: 'out', side: 'output', x: 200, y: 74 },
+    ]);
+    // 单口两侧：内容区垂直中心（与折叠分支同构，但基准=内容区而非节点矩形）
+    const solo = portPositions({ registry }, node({ id: 'n', typeId: 'solo' }));
+    expect(solo).toEqual([
+      { portId: 'in', side: 'input', x: 0, y: 36 }, // 24+(48-24)/2
+      { portId: 'out', side: 'output', x: 160, y: 36 },
+    ]);
+  });
+
+  it('显式尺寸参与锚定：width/height 直通（height 44 → 内容区高 20）', () => {
+    const pos = portPositions(
+      { registry },
+      node({ id: 'n', typeId: 'shot', width: 300, height: 44 }),
+    );
+    expect(pos).toEqual([
+      { portId: 'a', side: 'input', x: 0, y: 29 }, // 24+5
+      { portId: 'b', side: 'input', x: 0, y: 34 },
+      { portId: 'c', side: 'input', x: 0, y: 39 },
+      { portId: 'out', side: 'output', x: 300, y: 34 },
+    ]);
+  });
+
+  it('content 忽略存储 collapsed（端口仍按内容区均分，不收缩）', () => {
+    const pos = portPositions({ registry }, node({ id: 'n', typeId: 'solo', collapsed: true }));
+    expect(pos).toEqual([
+      { portId: 'in', side: 'input', x: 0, y: 36 },
+      { portId: 'out', side: 'output', x: 160, y: 36 },
+    ]);
+  });
+
+  it('零端口 content 节点：无端口（PortRef 模型不变——不能连边）', () => {
+    expect(portPositions({ registry }, node({ id: 'n', typeId: 'blank' }))).toEqual([]);
+  });
+
+  it('hitTestPort 命中内容区锚点（屏幕坐标经缩放平移仍准）', () => {
+    const v = { scale: 2, offsetX: 10, offsetY: 20 };
+    const nodes = [node({ id: 'a', typeId: 'solo' })];
+    const screen = graphToScreen(v, { x: 160, y: 36 });
+    expect(hitTestPort(v, { registry, nodes }, screen)).toEqual({
+      nodeId: 'a',
+      portId: 'out',
+      side: 'output',
+    });
+  });
+});
+
 describe('hitTestPort（端口热区命中，屏幕半径）', () => {
   const registry = createNodeRegistry([
     {

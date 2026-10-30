@@ -123,7 +123,7 @@ describe('CanvasView 节点落位两路（双击搜索面板+拖放——票 02�
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       flushSync();
       const placedId = f.controller.getState().nodes[2]!.id;
-      const node = f.target.querySelector(`[data-fl-node="${placedId}"]`) as HTMLElement;
+      const node = f.target.querySelector(`.fl-node[data-fl-node="${placedId}"]`) as HTMLElement;
       // 默认 160×48 → 左上角 = (110,80) − (80,24)
       expect(node.style.left).toBe('30px');
       expect(node.style.top).toBe('56px');

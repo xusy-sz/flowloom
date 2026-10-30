@@ -50,8 +50,8 @@ function mountView(graph: CanvasGraphState): Mounted {
   return {
     controller,
     target,
-    nodeBox: (id) => target.querySelector(`[data-fl-node="${id}"]`),
-    chevron: (id) => target.querySelector(`[data-fl-node="${id}"] [data-fl-collapse]`),
+    nodeBox: (id) => target.querySelector(`.fl-node[data-fl-node="${id}"]`),
+    chevron: (id) => target.querySelector(`.fl-node[data-fl-node="${id}"] [data-fl-collapse]`),
     teardown: () => {
       unmount(instance);
       target.remove();

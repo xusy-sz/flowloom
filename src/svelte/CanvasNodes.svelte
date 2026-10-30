@@ -24,7 +24,10 @@
    * aria 面：节点根 role="group"+aria-label=displayNodeTitle 单源+DOM id
    * （aria-activedescendant 引用面）；折叠钮两态文案经 labels 覆写贯入。票 13 增
    * 聚焦/调暗属性钩：focus prop 逐元素自查落节点根 data-fl-focus/data-fl-dim（纯
-   * 呈现零内建视觉）。 */
+   * 呈现零内建视觉）。票 04 增富内容档：词表 chrome:'content' 型恒渲染标题条（节点
+   * 身份优先——用户裁定），标题条以下内容区交 nodeComponents[typeId] 组件填满；无
+   * 端口行/widget 行/折叠钮；未注册组件=空内容区（不回退三段式——内核几何/锚点已
+   * 按 content 算）。默认档 DOM 零变化（无 data-fl-chrome 钩）。 */
   import type { CanvasController } from './controller';
   import type { CanvasGraphState, WidgetDef } from '../kernel/index';
   import {
@@ -33,6 +36,8 @@
     WIDGET_BLOCK_TAIL,
     displayNodeTitle,
     nodeCategoryColor,
+    nodeChrome,
+    nodeContentSize,
     nodeSize,
     nodeWidgets,
     portRowPairs,
@@ -40,6 +45,8 @@
   } from '../kernel/index';
   import { hasProgressVar, nodeStateTransport, type NodeState } from './node-states';
   import { focusMark, type FocusSet } from './focus-props';
+  import NodeContent from './NodeContent.svelte';
+  import type { NodeComponent } from './node-components';
   import { satelliteIsolation } from './satellite';
   import WidgetControl from './WidgetControl.svelte';
   import type { WidgetComponent } from './widgets';
@@ -50,6 +57,7 @@
     selected,
     panYield = false,
     widgetComponents = {},
+    nodeComponents = {},
     nodeStates,
     idPrefix = 'fl-node',
     collapseLabel = '折叠节点',
@@ -63,6 +71,9 @@
     panYield?: boolean;
     /** 自定义 widget 注册位（kind→组件）——覆盖内建通用件（PropertiesPanel 同形）。 */
     widgetComponents?: Record<string, WidgetComponent>;
+    /** 富内容节点组件注册位（typeId→组件，票 04）：content 档内容区填满组件；
+     * 未注册=空内容区（不回退三段式）。 */
+    nodeComponents?: Record<string, NodeComponent>;
     /** 节点状态袋（票 33）：nodeId→NodeState 双轨透传落节点根；活图更新=替换袋对象。 */
     nodeStates?: Record<string, NodeState>;
     /** 节点 DOM id 前缀（票 50）：`${idPrefix}-${node.id}`——aria-activedescendant 引用面。 */
@@ -94,17 +105,22 @@
 
 {#each graph.nodes as node (node.id)}
   {@const size = nodeSize(source, node)}
+  {@const chrome = nodeChrome(source, node)}
+  {@const contentSize = nodeContentSize(source, node)}
+  {@const Content = chrome === 'content' ? nodeComponents[node.typeId] : undefined}
   {@const widgets = nodeWidgets(source, node)}
   {@const portRows = portRowPairs(source, node)}
   {@const category = nodeCategoryColor(source, node)}
   {@const state = nodeStates?.[node.id]}
   <div
     class="fl-node"
-    class:fl-node-rich={widgets.length > 0}
-    class:fl-node-collapsed={node.collapsed === true}
+    class:fl-node-rich={chrome === 'default' && widgets.length > 0}
+    class:fl-node-collapsed={chrome === 'default' && node.collapsed === true}
+    class:fl-node-content={chrome === 'content'}
     class:fl-selected={selected.has(node.id)}
     data-fl-node={node.id}
     data-fl-type={node.typeId}
+    data-fl-chrome={chrome === 'content' ? 'content' : undefined}
     data-fl-focus={focusMark(focus?.nodes, node.id)}
     data-fl-dim={focusMark(focus?.dim?.nodes, node.id)}
     id={`${idPrefix}-${node.id}`}
@@ -118,7 +134,7 @@
     style:--fl-node-cat={category}
   >
     <div class="fl-node-header" data-fl-node-header style:height="{NODE_HEADER_HEIGHT}px">
-      {#if widgets.length > 0}
+      {#if chrome === 'default' && widgets.length > 0}
         <!-- 折叠开关（票 26）：三段形才供件（退化形默认不供）；事件自吞
              （satelliteIsolation 机制复用——不与拖动/双击改名冲突，平移态让位） -->
         <button
@@ -140,7 +156,7 @@
            即不可见；data-fl-state-* 在场与否不改变渲染面），视觉面全宿主 CSS -->
       <span class="fl-node-badge" data-fl-node-badge aria-hidden="true"></span>
     </div>
-    {#if node.collapsed !== true && portRows.length > 0}
+    {#if chrome === 'default' && node.collapsed !== true && portRows.length > 0}
       <!-- 端口标签行（票 22 chrome）：行内左入右出对排（ComfyUI NodeSlots 同构）；
            行心=端口锚点单一几何源（kernel portRowPairs 配对与 portPositions 同式） -->
       <div class="fl-node-ports">
@@ -162,7 +178,7 @@
         {/each}
       </div>
     {/if}
-    {#if node.collapsed !== true && widgets.length > 0}
+    {#if chrome === 'default' && node.collapsed !== true && widgets.length > 0}
       <div class="fl-node-widgets" style:padding-bottom="{WIDGET_BLOCK_TAIL}px">
         {#each widgets as w (w.name)}
           <!-- 隔离包裹层：七事件自吞（satelliteIsolation 机制复用；平移态让位不吞）
@@ -186,6 +202,17 @@
           </div>
         {/each}
       </div>
+    {/if}
+    {#if chrome === 'content'}
+      <!-- 内容区（票 04）：标题条以下整块交宿主内容组件；标题条保留=节点身份优先。
+           未注册组件=空内容区，不回退三段式；包裹默认不吞 pointer（拖动/框选照常）。 -->
+      <NodeContent
+        {node}
+        component={Content}
+        selected={selected.has(node.id)}
+        width={contentSize.width}
+        height={contentSize.height}
+      />
     {/if}
     {#if hasProgressVar(state)}
       <!-- 进度条位（票 33）：底缘 overlay——vars.progress 键在场才渲染（机械键在场

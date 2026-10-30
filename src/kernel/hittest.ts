@@ -7,6 +7,8 @@ import { graphToScreen, screenToGraph } from './viewport';
 import {
   NODE_HEADER_HEIGHT,
   PORT_ROW_HEIGHT,
+  nodeChrome,
+  nodeContentSize,
   nodePorts,
   nodeRect,
   nodeSize,
@@ -101,7 +103,9 @@ export interface PortWorld extends PortSource {
  * 表、边界代理=typeId 定侧+data.portId 定口）。行自顶起算与总高无关——存储形下限
  * 胜出时余量成底部留白，锚点不漂移。折叠分支（票 26）：端口沿折叠高 (i+1)/(n+1)
  * 均分（每侧按自家口数）——行心式在 32px 折叠条内行数>1 会溢出，均分保端口全可达
- * （ComfyUI node.collapsed 同构）。 */
+ * （ComfyUI node.collapsed 同构）。content 档（票 04）：标题条保留，端口沿**内容区**
+ * 左右缘垂直均分（单口=内容区垂直中心）——行心式锚在标题条下会贴顶，内容区高度
+ * 才是内容组件的可视面。 */
 export function portPositions(source: PortSource, node: CanvasNode): PortPosition[] {
   const { inputs, outputs } = nodePorts(source, node);
   const spots = (defs: readonly PortDef[], side: PortSide, x: number): PortPosition[] =>
@@ -112,6 +116,19 @@ export function portPositions(source: PortSource, node: CanvasNode): PortPositio
       y: node.y + NODE_HEADER_HEIGHT + i * PORT_ROW_HEIGHT + PORT_ROW_HEIGHT / 2,
       typeId: p.typeId,
     }));
+  if (nodeChrome(source, node) === 'content') {
+    const { width, height } = nodeContentSize(source, node);
+    const top = node.y + NODE_HEADER_HEIGHT;
+    const spread = (defs: readonly PortDef[], side: PortSide, x: number): PortPosition[] =>
+      defs.map((p, i) => ({
+        portId: p.portId,
+        side,
+        x,
+        y: top + ((i + 1) / (defs.length + 1)) * height,
+        typeId: p.typeId,
+      }));
+    return [...spread(inputs, 'input', node.x), ...spread(outputs, 'output', node.x + width)];
+  }
   if (node.collapsed === true) {
     const { width, height } = nodeSize(source, node);
     const spread = (defs: readonly PortDef[], side: PortSide, x: number): PortPosition[] =>

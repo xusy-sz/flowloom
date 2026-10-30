@@ -379,6 +379,25 @@
       </section>
 
       <section>
+        <h2><a href="./content-nodes.html">富内容节点</a> <code>content-nodes.html</code></h2>
+        <p class="hub-note">
+          词表 <code>chrome:'content'</code> 型=标题条恒在、标题条以下整块内容区交宿主组件 （注册位
+          <code>nodeComponents</code>，typeId→组件）；图片预览固定尺寸+网格视图经
+          <code>applyExternal</code> 切尺寸两活例。
+        </p>
+        <ul>
+          <li>内容组件 props=id/typeId/data/selected/内容区宽高（高=节点高−24）<i>（票 04）</i></li>
+          <li>
+            尺寸权威：显式 width/height &gt; 词表 defaultSize &gt; 默认常量；external 写尺寸恒零快照
+          </li>
+          <li>
+            无折叠/不改名；端口沿内容区均分、端口点 data-fl-node/data-fl-type
+            钩；导出=标题条+空内容区
+          </li>
+        </ul>
+      </section>
+
+      <section>
         <h2><a href="./a11y.html">无障碍声明面</a> <code>a11y.html</code></h2>
         <p class="hub-note">
           键盘导航+aria 最小声明集——键盘能到达+能操作核心动作+读屏能识别；读数面对

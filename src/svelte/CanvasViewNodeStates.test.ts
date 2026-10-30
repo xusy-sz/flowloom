@@ -48,9 +48,9 @@ function mountView(graph: CanvasGraphState, nodeStates?: Record<string, StateBag
   return {
     controller,
     target,
-    nodeBox: (id) => target.querySelector(`[data-fl-node="${id}"]`)!,
-    badge: (id) => target.querySelector(`[data-fl-node="${id}"] .fl-node-badge`),
-    progress: (id) => target.querySelector(`[data-fl-node="${id}"] .fl-node-progress`),
+    nodeBox: (id) => target.querySelector(`.fl-node[data-fl-node="${id}"]`)!,
+    badge: (id) => target.querySelector(`.fl-node[data-fl-node="${id}"] .fl-node-badge`),
+    progress: (id) => target.querySelector(`.fl-node[data-fl-node="${id}"] .fl-node-progress`),
     teardown: () => {
       unmount(instance);
       target.remove();

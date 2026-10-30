@@ -2,6 +2,20 @@
 
 semver；每里程碑发版。
 
+## 未发布 — 票 11：富内容节点（内容档 + `nodeComponents` + 显式尺寸）（2026-10-30）
+
+节点体从「三段形派生」扩出第二档（semver minor——新公共 API `NodeChrome` / `NodeTypeDef.chrome` / `NodeTypeDef.defaultSize` / `NodeContentProps` / `NodeComponent` / `CanvasView.nodeComponents` / `ExternalNodeChange.width/height` / `ExternalGraphNode.width/height`）：`chrome:'content'` 型=标题条恒在、标题条以下整块内容区交宿主组件填满；同图可混用内容档与默认档，默认档 DOM 与几何零变化。
+
+- **注册面**：内容组件只住渲染层——`CanvasView` 新 prop `nodeComponents?: Record<typeId, Component>`（类型 `NodeComponent = Component<NodeContentProps>`，props=`id/typeId/data/selected/width/height`，宽高为内容区标称尺寸：宽=`nodeSize.width`、高=`max(0, 高−24)`）；typeId 级一型一档、无 per-node 解析器；未注册组件=空内容区（不回退三段式、不抛错）；保留型 `fl:` 合成 def 恒默认档；组件引用不序列化、不进 kernel、多画布实例各自一份。
+- **内容档 chrome**：恒渲染标题条（标题/类别染色带/状态徽章/`role=group`+aria），不渲染端口标签行/widget 行/折叠 chevron；根壳/选中态/`nodeStates` 运输/徽章+进度结构位全部不变。结构钩：根 `class=fl-node-content`+`data-fl-chrome="content"`（默认档无此属性——DOM 字节不变）、内容包裹 `data-fl-node-content`；`fl-node-rich` 仍只表示默认档 widget 行面。
+- **尺寸权威**：content 档精确——显式 `node.width/height` > `defaultSize` > 默认常量，高度下限=标题条 24，跳过 `WIDGET_MIN_WIDTH`/端口行/widget 块/折叠推导；default 档零变化（`defaultSize` 只作派生下限基础）。尺寸仍住 `layout.nodes[id].width/height`、`semanticHash` 不含、剪贴板随行；命中/框选/组框/适配/端口锚点全经 `nodeSize` 同源跟随。
+- **端口与边锚点**：content 档端口沿**内容区**左右缘垂直均分（`y=node.y+24+(i+1)/(n+1)×内容区高`，单口=内容区中心；x=左右缘），`portPositions` 单源，命中/箭头/link-render/reroute 自动跟随；零端口节点不能连边（`PortRef` 模型不变）。端口点新增 `data-fl-node`/`data-fl-type` 钩（宿主按型 CSS 隐藏不可见端口——不加 `PortDef.hidden`；节点样式选择器请用 `.fl-node[data-fl-node]` 收窄）。
+- **外部门**：`ExternalNodeChange`/`ExternalGraphNode` 增 `width?/height?`；形状守卫放行正有限数（零/负/非有限照拒），`collapsed` 仍拒（消息不再点名宽高）。类型裁决在应用路：宽高仅 content 档可写（新客+既有）；default 档严格路抛教学错（病因+`chrome:'content'`/`defaultSize` 出路+恢复动词）、resilient 路跳尺寸仍应用 data。整图镜像只在新客消费宽高（既有尺寸不差）；`near`/默认落位档按 entry 尺寸居中与占检（`below` 仍只吃锚尺寸）。外部写尺寸恒零快照；不新增 `setNodeSize` 命令。
+- **交互边界**：content 档不支持折叠（无 chevron；存储 `collapsed` 被几何忽略；`controller.toggleNodeCollapsed` no-op 返回 false 零快照）；双击/Enter 不进入原位改名（先问 `onNodeDoubleClick`，宿主不吃即 no-op）；内容包裹默认不吞 pointer（画布拖动/框选照常——交互内容用 `satelliteIsolation` 自断，图片自设 `draggable=false`）。
+- **导出**：SVG/PNG=标题条+空内容区（内容组件不可光栅化——诚实呈现），端口行/widget 行与 chevron 不画；尺寸自动吃 `nodeSize`。
+- **文档与演示**：`docs/usage.md`+`usage.en.md` 新「富内容节点」节（注册/词表/尺寸/端口/外部写入/导出/边界）+词表样例与外部字段政策同步+API 参考 props 表补 `nodeComponents`+`data-fl-node` 选择器口径更新（端口点同携）+演示页清单补行；`playground/content-nodes.html/js`（图片预览固定尺寸+网格视图经 `applyExternal` 切尺寸，`content-image.svelte`/`content-grid.svelte` 活例）挂 `hub.html` 索引。`GLOSSARY.md` 术语已备（富内容节点/内容档/内容组件/内容区/显式尺寸），零增补。
+- **测试面**：新测 47 面 922/922（kernel 33：geometry 内容档 8 / hittest 内容区锚点 5 / external 尺寸门 19 / serialize 尺寸不入 hash 1；门面 14：jsdom 挂载缝 10 / 导出 3 / 错误可教性 1）。既有 jsdom 节点选择器随端口点 `data-fl-node` 钩收窄到 `.fl-node[...]`（行为零变）。dist 本票不重建（发版票统一）。
+
 ## 未发布 — 票 16：增量布局（`below` + `stackNodes`）（2026-10-30）
 
 流式追加不重排的两个布局原语（semver minor——新公共 API）。库不认「列」：不加 `column` 概念、不加 `appendToColumn`（G1 列坐标宿主钉死）；`autoLayout` 原样保留为整图/选区的初始摆位，两条路径共享同一份间隙与尺寸派生（接缝不可见）。

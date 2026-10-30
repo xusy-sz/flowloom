@@ -16,6 +16,7 @@
 - [命令注册制与快捷键](#命令注册制与快捷键)
 - [无障碍（键盘与 aria）](#无障碍键盘与-aria)
 - [节点呈现定制](#节点呈现定制)
+- [富内容节点](#富内容节点)
 - [卫星组件](#卫星组件)
 - [外部数据源与 AI agent 接入](#外部数据源与-ai-agent-接入)
 - [持久化](#持久化)
@@ -65,6 +66,8 @@ createNodeRegistry([
     label: '模型检查点',                // 显示名
     color: '#b39ddb',                  // 可选：类别色，染标题带
     edgeShape: 'step',                 // 可选：该型作为边源时的形状（见「边形状」）
+    chrome: 'content',                 // 可选：'content'=富内容节点（见「富内容节点」）
+    defaultSize: { width: 320, height: 220 }, // 可选：未给显式尺寸时的基础尺寸
     inputs: [{ portId: 'in', label: '入' }],
     outputs: [{ portId: 'out', label: '出', typeId: 'model' }], // port typeId=数据类型 id
     widgets: [                          // 可选：节点体/属性面板双入口的控件声明
@@ -494,6 +497,61 @@ await controller.animate({ to: { kind: 'ids', ids: [clickedId] } });
 
 边界：无 `controller.setFocus`/双入口（宿主从外面注入的呈现态走 prop）；无自动飞、`focusNode` 糖、跟随模式；不出遍历助手（谱系推导在宿主 sidecar，未来形态=单跳邻接原语）；组框/端口点/小地图不参与；视口剔除（后续票）不 pin 聚焦 id；selected 与 focus 独立通道可叠加（同一节点可既选中又聚焦）；只读画布照常可用（纯呈现零写路径）；导出不识 focus/dim，取中性态（要带调暗的图走 `nodeStates` 或截活动 DOM）。
 
+## 富内容节点
+
+**整块内容区交宿主组件**：词表项声明 `chrome: 'content'` 的节点是富内容节点——标题条（标题/类别染色带/状态徽章/aria）照常由库渲染，标题条以下整块是内容区，由宿主按 typeId 注册的内容组件填满。同图可混用富内容节点与普通三段形节点；一型一档（typeId 级，不做逐节点解析器）。默认档（未声明 `chrome`）零行为变化。
+
+```js
+// ① 词表：内容档 + 精确缺省尺寸（defaultSize 可选）；端口/widgets 声明照旧
+//    （端口供边/命中/端口点，widgets 仍供属性面板——只是节点体不画行）
+createNodeRegistry([
+  {
+    typeId: 'preview',
+    label: '图片预览',
+    chrome: 'content',
+    defaultSize: { width: 320, height: 220 },
+    inputs: [{ portId: 'in', label: '入' }],
+    outputs: [{ portId: 'out', label: '出' }],
+  },
+]);
+```
+
+② 内容组件（props = `NodeContentProps`：`id` / `typeId` / `data` / `selected` / `width` / `height`；宽高是**内容区**标称尺寸——宽=节点宽、高=节点高−标题条 24）：
+
+```svelte
+<script lang="ts">
+  import type { NodeContentProps } from 'flowloom/svelte';
+
+  let { data, width, height }: NodeContentProps = $props();
+</script>
+
+<img
+  src={data.src}
+  alt=""
+  draggable="false"
+  style="width: 100%; height: 100%; object-fit: cover"
+/>
+```
+
+③ 注册位贯入（typeId→组件，多画布实例各自一份；组件引用只住渲染层，不进图数据/序列化/kernel）：
+
+```js
+import { CanvasView, createCanvasController } from 'flowloom/svelte';
+
+const nodeComponents = { preview: PreviewContent };
+mount(CanvasView, { target: el, props: { controller, nodeComponents } });
+```
+
+**尺寸权威**：显式 `node.width/height` > 词表 `defaultSize` > 默认常量（content 档高度下限=标题条 24，宽度按给定；跳过控件最小宽/端口行/widget 块/折叠推导）。default 档零变化——`defaultSize` 在默认档只作派生公式的下限基础。尺寸住 UI 格式布局半边（`layout.nodes[id].width/height`），`semanticHash` 不含，剪贴板随行；命中/框选/组框/适配/端口锚点全部经 `nodeSize` 同源跟随。
+
+**端口与边锚点**：content 档端口仍由词表声明，`portPositions` 单源锚在**内容区**左右缘、按侧垂直均分：`y = 节点y + 24 + (i+1)/(n+1) × 内容区高`（单口=内容区垂直中心），x=节点左右缘。零端口节点不能连边（`PortRef` 模型不变）。端口点带 `data-fl-node`/`data-fl-type` 钩，宿主可按型隐藏不可见端口：`circle[data-fl-type='preview'] { display: none; }`（几何与命中不随之收窄——样式面表达，不加 `PortDef.hidden`）。
+
+**外部写尺寸**：`applyExternal({ nodes: { upsert: [{ id, width, height }] } })` 对 content 档节点可写（新客与既有同门）——富内容节点几何归宿主。default 档节点携宽高：严格路抛教学错（提示改 `chrome:'content'` 或词表 `defaultSize`），resilient 栈再锚路跳过尺寸仍应用 data。整图镜像 `applyExternalGraph` 的节点项宽高只在新客消费（既有节点尺寸变更走变更单门）；外部写入恒零快照：不占 undo 历史格。不新增 `setNodeSize` 命令。
+
+**结构钩与导出**：content 档节点根带 `class="fl-node-content"` + `data-fl-chrome="content"`（默认档无此属性——DOM 不变），内容包裹带 `data-fl-node-content`；`fl-node-rich` 仍只表示默认档的 widget 行面。导出 SVG/PNG=标题条+**空内容区**（内容组件不可光栅化，宿主图片不进导出——诚实呈现；需要带内容归档走 DOM 截图）。尺寸自动吃 `nodeSize`。
+
+**边界**：content 档不支持折叠——无 chevron、存储 `collapsed` 被几何忽略、`toggleNodeCollapsed` no-op 返回 false（零快照）；双击/Enter 不进入原位改名（先问 `onNodeDoubleClick`，宿主不吃即 no-op），改名走 API/右键菜单；内容包裹默认不吞 pointer（拖动/框选照常），需要交互的内容用 `satelliteIsolation` 自断、图片自设 `draggable=false`；未注册组件的 content 型=空内容区（不回退三段形，不抛错）；保留型 `fl:` 合成 def 恒为默认档。
+
 ## 卫星组件
 
 **属性面板 `PropertiesPanel`**：无壳卫星组件（不带容器壳，宿主嵌自有面板槽）。选中恰一节点即按词表 widget 描述渲染参数控件，编辑回写 data 恰一张快照；未注册 typeId / 无 widgets 的节点回退只读 data JSON 展示不炸。
@@ -554,7 +612,7 @@ controller.applyExternal({
 });
 ```
 
-字段政策（外部写语义不写手艺）：节点 data 整包替换（缺省读 `{}`，画布手编被下次同步盖掉正是镜像语义）、typeId/几何视图字段（x/y/宽高/折叠）既有节点恒不写（换型=删旧加新两张单）、边连通可写拐点不写、组成员名单可写框几何自动。新节点落位四级阶梯：①信封带 x/y 照用 → ②`below` 正下方提示（锚底+80、左缘对齐、`x` 可被宿主覆写；允许重叠、不自动连边）→ ③`near` 近旁提示（锚节点右缘一步垂直居中、被占沿 +x 步进）→ ④确定性默认（内容包围盒右外缘一步垂直居中、空图落原点；同态同单重放落点恒同）。三态保全：镜头不动、选区经 prune 收缩、拖拽在途撞入=这一下白拖不炸。辖域=根容器；形状坏大声抛错指明字段且零副作用。
+字段政策（外部写语义不写手艺）：节点 data 整包替换（缺省读 `{}`，画布手编被下次同步盖掉正是镜像语义）、typeId/x/y/折叠既有节点恒不写（换型=删旧加新两张单）、**宽高仅 content 档可写**（富内容节点几何归宿主；default 档携宽高严格路抛教学错、resilient 路跳过尺寸仍应用 data——见[富内容节点](#富内容节点)）、边连通可写拐点不写、组成员名单可写框几何自动。新节点落位四级阶梯：①信封带 x/y 照用 → ②`below` 正下方提示（锚底+80、左缘对齐、`x` 可被宿主覆写；允许重叠、不自动连边）→ ③`near` 近旁提示（锚节点右缘一步垂直居中、被占沿 +x 步进；居中与占检按新客尺寸）→ ④确定性默认（内容包围盒右外缘一步垂直居中、空图落原点；同态同单重放落点恒同）。三态保全：镜头不动、选区经 prune 收缩、拖拽在途撞入=这一下白拖不炸。辖域=根容器；形状坏大声抛错指明字段且零副作用。
 
 状态与结构两缝分工：状态单走 `nodeStates` props（活图零污染），结构单走本门。同一份真源数据拆两张单。
 
@@ -721,6 +779,7 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 |---|---|
 | `controller` | controller 实例（一画布一 controller） |
 | `widgetComponents` | 自定义 widget 注册位 |
+| `nodeComponents` | 富内容节点组件注册位（typeId→组件；content 档内容区填满，未注册=空内容区） |
 | `contextMenuItems` | 右键菜单 items 注入（未注入=opt-out 原生菜单） |
 | `nodeStates` | 节点状态袋 |
 | `nodeLocks` | 结构面锁单 |
@@ -751,9 +810,9 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 @keyframes fl-pulse { 50% { opacity: 0.35; } }
 ```
 
-**`data-fl-node` 确定性选择器**（按节点 id 着色/高亮/双画布隔离）：节点根恒带 `data-fl-node="{id}"`（稳定、与挂载无关）。按 id 选节点用属性选择器 `[data-fl-node="n1"]`，同页双画布用容器作用域隔离（`.canvas-a [data-fl-node="n1"]`）。注意 DOM `id` 属性带每次挂载的随机前缀（`fl-{random6}-{nodeId}`，a11y `aria-activedescendant` 防撞设计），且 `idPrefix` 不是公开 prop：DOM id 不当选择器用，`data-fl-node` 才是稳定选择面。
+**`data-fl-node` 确定性选择器**（按节点 id 着色/高亮/双画布隔离）：节点根恒带 `data-fl-node="{id}"`（稳定、与挂载无关）。按 id 选节点用属性选择器 `.fl-node[data-fl-node="n1"]`，同页双画布用容器作用域隔离（`.canvas-a .fl-node[data-fl-node="n1"]`）。端口点同样带 `data-fl-node`/`data-fl-type` 钩（host 按型隐藏不可见端口），因此节点样式请用 `.fl-node` 收窄。注意 DOM `id` 属性带每次挂载的随机前缀（`fl-{random6}-{nodeId}`，a11y `aria-activedescendant` 防撞设计），且 `idPrefix` 不是公开 prop：DOM id 不当选择器用，`data-fl-node` 才是稳定选择面。
 
-**端口热区几何**（自动化测试/Playwright 拖线的实测口径）：命中是坐标制，端口 dot 是 SVG（`pointer-events:none`）、端口 label 不响应，拖 label 中心无效。展开态锚点公式（kernel `portPositions` 单源）：input 端口 x=节点左缘、output 端口 x=节点右缘，y=`node.y + 24（标题条）+ i×20（行高）+ 10（行心）`，首行即 `y+34`；命中半径 8px（屏幕坐标）。折叠态端口沿折叠条 `(i+1)/(n+1)` 均分。用 kernel 纯函数算坐标，别写死像素：`import { portPositions, nodeSize } from 'flowloom/kernel'`，或直接 `hitTestPort` 判命中。
+**端口热区几何**（自动化测试/Playwright 拖线的实测口径）：命中是坐标制，端口 dot 是 SVG（`pointer-events:none`）、端口 label 不响应，拖 label 中心无效。展开态锚点公式（kernel `portPositions` 单源）：input 端口 x=节点左缘、output 端口 x=节点右缘，y=`node.y + 24（标题条）+ i×20（行高）+ 10（行心）`，首行即 `y+34`；命中半径 8px（屏幕坐标）。折叠态端口沿折叠条 `(i+1)/(n+1)` 均分；content 档沿内容区 `24 + (i+1)/(n+1)×(高−24)` 均分。用 kernel 纯函数算坐标，别写死像素：`import { portPositions, nodeSize } from 'flowloom/kernel'`，或直接 `hitTestPort` 判命中。
 
 **subscribe 退订**（Svelte 宿主防泄漏）：`$effect` 内订阅并返回退订函数，组件卸载即自动清理；「当前选中」跟随用 `createSelectionStore`（免手管退订）：
 
@@ -790,6 +849,7 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 | `integration.html` | 集成 demo I：六面同场（右键/改道/状态/外摄/箭头/锁） |
 | `selection.html` | 宿主响应式接线：$selection 侧栏跟随+发射纪律 |
 | `custom-widget.html` | 复杂结构自定义 widget：注册→渲染→编辑回写 |
+| `content-nodes.html` | 富内容节点：图片预览固定尺寸+网格视图经 applyExternal 切尺寸 |
 | `a11y.html` | 无障碍键盘面+aria 读数 |
 | `edge-shapes.html` | 边形状四型对照+词表 per-type 覆盖 |
 | `edge-jump.html` | 跨线桥：交叉弧+开关对照 |
