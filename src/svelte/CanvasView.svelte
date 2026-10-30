@@ -28,6 +28,8 @@
   import { createTitleEdit } from './title-edit.svelte';
   import { createCullView } from './cull.svelte';
   import { createCanvasPointer } from './canvas-pointer';
+  import { createCanvasViewState } from './canvas-state.svelte';
+  import { canvasClassOf, groupSelectedOf, worldTransformOf } from './canvas-surface';
   import { attachViewSizePublish } from './view-size';
   import { attachAnimationView } from './animation-view';
   import { boxRect, graphToScreen, nodeSize } from '../kernel/index';
@@ -51,30 +53,21 @@
   let root: HTMLDivElement | undefined = $state();
   /** 节点 DOM id 前缀（票 50 aria-activedescendant 引用面）：实例随机前缀保多画布文档级唯一。 */
   const idPrefix = `fl-${Math.random().toString(36).slice(2, 8)}`;
-  // 初值捕获是有意的：controller 是外部可变状态，后续更新全靠订阅回调直写
-  // svelte-ignore state_referenced_locally
-  let graph = $state(controller.getState());
-  // svelte-ignore state_referenced_locally
-  let viewport = $state(controller.getViewport());
-  // svelte-ignore state_referenced_locally
-  let machine = $state(controller.getViewportMachineState());
-  // svelte-ignore state_referenced_locally
-  let selection = $state(controller.getSelectionState());
-  // svelte-ignore state_referenced_locally
-  let link = $state(controller.getLinkState());
-  // svelte-ignore state_referenced_locally
-  let reroute = $state(controller.getRerouteState());
-  // svelte-ignore state_referenced_locally
-  let breadcrumb = $state(controller.getBreadcrumb());
-  // 视图尺寸镜像（票 15，Minimap 先例）：剔除需要已发布尺寸；槽订阅即现值校正
-  // （发布/订阅时序无关）。初值捕获是有意的——后续全靠订阅直写。
-  // svelte-ignore state_referenced_locally
-  let viewSize = $state(controller.viewSize.get());
+  // 反应式镜像（票 15 后外置 canvas-state.svelte.ts）：初值捕获+订阅直写。
+  const view = createCanvasViewState(controller);
+  const graph = $derived(view.graph);
+  const viewport = $derived(view.viewport);
+  const machine = $derived(view.machine);
+  const selection = $derived(view.selection);
+  const link = $derived(view.link);
+  const reroute = $derived(view.reroute);
+  const breadcrumb = $derived(view.breadcrumb);
+  const viewSize = $derived(view.viewSize);
   // 落位两路接线（票 02）+票 15 双击面收口（普通节点分派标题编辑）——工具模块持态
   // svelte-ignore state_referenced_locally
   const titleEdit = createTitleEdit(controller, () => graph);
   // 视图尺寸订阅（票 15）：槽变更直写镜像（订阅即现值校正——发布先于挂载也不丢）
-  $effect(() => controller.viewSize.subscribe(() => (viewSize = controller.viewSize.get())));
+  $effect(() => view.syncViewSize());
   // 视口剔除派生面（票 15，09 §6）：接线外置 cull.svelte.ts；输入全走 getter
   // （事件时点读当前值——$derived 依赖追踪自然成立）。缺省关。
   // svelte-ignore state_referenced_locally
@@ -129,19 +122,7 @@
   const activeDescendant = $derived(
     activeDescendantId(graph.nodes, selection.selected, idPrefix),
   );
-  $effect(() => {
-    const off = controller.subscribe(() => {
-      graph = controller.getState();
-      viewport = controller.getViewport();
-      machine = controller.getViewportMachineState();
-      selection = controller.getSelectionState();
-      link = controller.getLinkState();
-      reroute = controller.getRerouteState();
-      breadcrumb = controller.getBreadcrumb();
-      readOnlyView.onNotify();
-    });
-    return off;
-  });
+  $effect(() => view.subscribe(() => readOnlyView.onNotify()));
   // 只读 prop 声明式绑定（票 14）：undefined 不碰槽；true/false 写槽；卸载复位。
   $effect(() => readOnlyView.bindProp(readOnly));
   // 拖线空白落点钩子接线（票 03）：连线机空白终局→同款搜索面板（携起拖端口）
@@ -186,21 +167,13 @@
     root: () => root,
   });
 
-  const worldTransform = $derived(
-    `translate(${(-viewport.offsetX * viewport.scale).toFixed(2)}px, ${(
-      -viewport.offsetY * viewport.scale
-    ).toFixed(2)}px) scale(${viewport.scale})`,
-  );
+  const worldTransform = $derived(worldTransformOf(viewport));
 
-  const canvasClass = $derived(
-    ['fl-canvas', machine.panning ? 'fl-panning' : '', machine.spaceDown ? 'fl-pan-mode' : '']
-      .filter(Boolean)
-      .join(' '),
-  );
+  const canvasClass = $derived(canvasClassOf(machine));
 
   /** 组框选中态（票 09）：组全成员皆在选区=整组被选中（点组框即成员全选的面）。 */
   function isGroupSelected(memberIds: string[]): boolean {
-    return memberIds.length > 0 && memberIds.every((id) => selection.selected.has(id));
+    return groupSelectedOf(memberIds, selection.selected);
   }
 
   /** 面包屑点击：跳到该前缀路径（量自身容器尺寸做适配兜底——无 LRU 记忆时）。 */
