@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PROTOTYPE · 缩放档低配节点形态（wayfinder 19）</title>
+    <link rel="icon" href="data:," />
+    <style>
+      /* PROTOTYPE（wayfinder 19）：低配档节点形态对比。不进库 / 不进 dist。
+       * 节点底色、边框、圆角、阴影、标题染色比例取自 tokens.css 浅色段；
+       * 世界层按 scale(0.25) 变换，与真实画布同构。 */
+      :root {
+        --fl-canvas-bg: #f6f7f9;
+        --fl-node-bg: #ffffff;
+        --fl-node-border: #cbd5e1;
+        --fl-node-radius: 6px;
+        --fl-node-shadow: 0 1px 2px rgb(15 23 42 / 8%);
+        --fl-node-header-fg: #334155;
+        --fl-node-cat-mix: 40%;
+        --fl-link: #64748b;
+        --ink: #1e293b;
+        --muted: #64748b;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 20px 24px 28px;
+        background: #eef1f5;
+        color: var(--ink);
+        font:
+          13px/1.5 system-ui,
+          sans-serif;
+      }
+      header {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+      header strong {
+        font-size: 16px;
+      }
+      header .tag {
+        padding: 2px 8px;
+        border: 1px solid #cbd5e1;
+        border-radius: 99px;
+        background: #fff;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      header .sub {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(2, 780px);
+        gap: 16px;
+      }
+      .pane {
+        border: 1px solid #d7dee8;
+        border-radius: 10px;
+        background: #fff;
+        overflow: hidden;
+      }
+      .pane h2 {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        margin: 0;
+        padding: 9px 12px;
+        border-bottom: 1px solid #e6ebf2;
+        font-size: 13px;
+      }
+      .pane h2 .hint {
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 400;
+      }
+      .pane h2 .pick {
+        margin-left: auto;
+        padding: 1px 7px;
+        border-radius: 99px;
+        background: #e8f0fe;
+        color: #1d4ed8;
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .stage {
+        position: relative;
+        height: 340px;
+        overflow: hidden;
+        background: var(--fl-canvas-bg);
+      }
+      .world {
+        position: absolute;
+        top: 0;
+        left: 0;
+        transform: scale(0.25);
+        transform-origin: 0 0;
+      }
+      .edges {
+        position: absolute;
+        top: 0;
+        left: 0;
+        overflow: visible;
+        pointer-events: none;
+      }
+      .edges path {
+        fill: none;
+        stroke: var(--fl-link);
+        stroke-width: 3;
+        stroke-linecap: round;
+        opacity: 0.8;
+      }
+      .node {
+        position: absolute;
+        display: flex;
+        flex-direction: column;
+        padding: 0;
+        border: 1px solid var(--fl-node-border);
+        border-radius: var(--fl-node-radius);
+        background: var(--fl-node-bg);
+        box-shadow: var(--fl-node-shadow);
+        color: #334155;
+        font:
+          13px/1.4 system-ui,
+          sans-serif;
+        user-select: none;
+        overflow: hidden;
+      }
+      .node header {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex: none;
+        height: 24px;
+        margin: 0;
+        padding: 0 10px;
+        overflow: hidden;
+        color: var(--fl-node-header-fg);
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+        background: color-mix(in srgb, var(--cat, transparent) var(--fl-node-cat-mix), transparent);
+      }
+      .node header span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .node .content {
+        flex: 1;
+        min-height: 0;
+        margin: 0;
+        background: var(--shot);
+      }
+      /* A：中性壳——只保留库默认的根样式 */
+      .variant-a .node.low {
+        box-shadow: var(--fl-node-shadow);
+        background: var(--fl-node-bg);
+      }
+      /* B：色块——类别色填充、去阴影（推荐） */
+      .variant-b .node.low {
+        background: color-mix(in srgb, var(--cat, var(--fl-node-border)) 68%, var(--fl-node-bg));
+        box-shadow: none;
+      }
+      /* C：属性钩——库只给 data-fl-lod，宿主 CSS 自画（示例：描边 + 透明底） */
+      .variant-c .node.low {
+        border-color: color-mix(
+          in srgb,
+          var(--cat, var(--fl-node-border)) 70%,
+          var(--fl-node-border)
+        );
+        border-width: 2px;
+        background: transparent;
+        box-shadow: none;
+      }
+      footer {
+        margin-top: 14px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      kbd {
+        padding: 1px 5px;
+        border: 1px solid #cbd5e1;
+        border-radius: 4px;
+        background: #fff;
+        font:
+          11px ui-monospace,
+          monospace;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>缩放档低配节点形态</strong>
+      <span class="tag">PROTOTYPE · wayfinder 19</span>
+      <span class="sub">同一张假图、同一 scale 0.25、同一骨架边；只变低配节点的画法</span>
+    </header>
+
+    <div class="grid">
+      <section class="pane variant-full">
+        <h2>① 全量档（现状）<span class="hint">标题条 + 内容图，0.25× 下的真实密度</span></h2>
+        <div class="stage">
+          <div class="world">
+            <svg class="edges"></svg>
+            <div class="nodes"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane variant-a">
+        <h2>② 低配 A · 中性壳<span class="hint">仅根块，保留库默认底色/边框/阴影</span></h2>
+        <div class="stage">
+          <div class="world">
+            <svg class="edges"></svg>
+            <div class="nodes"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane variant-b">
+        <h2>
+          ③ 低配 B · 类别色块<span class="hint">填充类别色、去阴影；宿主可 CSS 覆写</span
+          ><span class="pick">推荐</span>
+        </h2>
+        <div class="stage">
+          <div class="world">
+            <svg class="edges"></svg>
+            <div class="nodes"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane variant-c">
+        <h2>
+          ④ 低配 C · 仅属性钩<span class="hint">库不画样式，宿主 CSS 示例：描边 + 透明底</span>
+        </h2>
+        <div class="stage">
+          <div class="world">
+            <svg class="edges"></svg>
+            <div class="nodes"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <footer>
+      说明：四格只差节点画法；边统一画骨架线（不画箭头/端口点/中继点——边配件退化在下一题定）。
+      全量档的标题字在 0.25× 下是 3.25 屏幕 px，本来就不可读；低配档不再保留标题文本。
+      <kbd>playground/lod-proto.html</kbd> · 不进 dist / 不进单测
+    </footer>
+
+    <script>
+      const CATS = ['#3b82f6', '#10b981', '#f59e0b', '#a855f7', '#64748b'];
+      const SHOTS = [
+        'linear-gradient(135deg, #93c5fd, #3b82f6 55%, #1e40af)',
+        'linear-gradient(135deg, #bbf7d0, #10b981 55%, #047857)',
+        'linear-gradient(135deg, #fde68a, #f59e0b 55%, #b45309)',
+        'linear-gradient(135deg, #e9d5ff, #a855f7 55%, #6b21a8)',
+        'linear-gradient(135deg, #e2e8f0, #94a3b8 55%, #475569)',
+      ];
+      const COLS = 7;
+      const ROWS = 5;
+      const W = 240;
+      const H = 160;
+      const GX = 70;
+      const GY = 60;
+
+      function nodeAt(col, row) {
+        const cat = (col * 3 + row * 5) % CATS.length;
+        return {
+          id: `n-${col}-${row}`,
+          x: 40 + col * (W + GX),
+          y: 40 + row * (H + GY),
+          cat: CATS[cat],
+          shot: SHOTS[cat],
+          title: `帧 ${String(col * ROWS + row + 1).padStart(3, '0')} · 网格视图`,
+        };
+      }
+
+      const nodes = [];
+      for (let col = 0; col < COLS; col++) {
+        for (let row = 0; row < ROWS; row++) nodes.push(nodeAt(col, row));
+      }
+      const extent = {
+        w: 40 + (COLS - 1) * (W + GX) + W + 40,
+        h: 40 + (ROWS - 1) * (H + GY) + H + 40,
+      };
+
+      function edgePath(a, b) {
+        const x1 = a.x + W;
+        const y1 = a.y + H / 2;
+        const x2 = b.x;
+        const y2 = b.y + H / 2;
+        const dx = Math.max(40, (x2 - x1) * 0.5);
+        return `M${x1} ${y1} C${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+      }
+
+      function render(pane, variant) {
+        const world = pane.querySelector('.world');
+        const stage = pane.querySelector('.stage');
+        const nodesEl = pane.querySelector('.nodes');
+        const svg = pane.querySelector('.edges');
+        const scale = 0.25;
+        world.style.left = Math.max(0, (stage.clientWidth - extent.w * scale) / 2) + 'px';
+        world.style.top = Math.max(0, (stage.clientHeight - extent.h * scale) / 2) + 'px';
+        world.style.width = extent.w + 'px';
+        world.style.height = extent.h + 'px';
+        svg.setAttribute('width', extent.w);
+        svg.setAttribute('height', extent.h);
+        svg.setAttribute('viewBox', `0 0 ${extent.w} ${extent.h}`);
+
+        for (const node of nodes) {
+          const el = document.createElement('div');
+          el.className = 'node' + (variant === 'full' ? '' : ' low');
+          el.style.left = node.x + 'px';
+          el.style.top = node.y + 'px';
+          el.style.width = W + 'px';
+          el.style.height = H + 'px';
+          el.style.setProperty('--cat', node.cat);
+          el.style.setProperty('--shot', node.shot);
+          el.dataset.flLod = variant === 'full' ? 'full' : 'low';
+          el.dataset.flNode = node.id;
+          if (variant === 'full') {
+            el.innerHTML = `<header><span>${node.title}</span></header><div class="content"></div>`;
+          }
+          nodesEl.append(el);
+        }
+
+        const byCol = (col) => nodes.filter((n) => Math.round((n.x - 40) / (W + GX)) === col);
+        let d = '';
+        for (let col = 0; col < COLS - 1; col++) {
+          const left = byCol(col);
+          const right = byCol(col + 1);
+          left.forEach((a, i) => {
+            d += edgePath(a, right[i]) + ' ';
+            if (i % 2 === 0) d += edgePath(a, right[Math.min(i + 1, ROWS - 1)]) + ' ';
+          });
+        }
+        svg.innerHTML = `<path d="${d.trim()}" />`;
+      }
+
+      document.querySelectorAll('.pane').forEach((pane) => {
+        const variant = ['variant-full', 'variant-a', 'variant-b', 'variant-c'].find((c) =>
+          pane.classList.contains(c),
+        );
+        render(pane, variant === 'variant-full' ? 'full' : 'low');
+      });
+    </script>
+  </body>
+</html>

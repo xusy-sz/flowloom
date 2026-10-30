@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PROTOTYPE · 抬升查看手感（wayfinder 21）</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./lift-proto.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="badge">PROTOTYPE</span>
+          <strong>抬升查看手感</strong>
+          <span class="sub">wayfinder 21 · 假数据 · 不进 dist / 不进单测</span>
+        </div>
+        <span class="hint">单击 = 选中 · 双击 / Enter = 抬升 · Esc = 收起</span>
+      </header>
+
+      <main class="layout">
+        <section id="stage" class="stage" data-depth="dim">
+          <div class="stage-meta">
+            <span class="live"><i></i>LIVE</span>
+            <span>观察窗 · 低配档</span>
+            <span id="zoom-label">画布 1.00×</span>
+          </div>
+          <div id="world" class="world">
+            <svg id="edges" class="edges" width="900" height="540" aria-hidden="true"></svg>
+            <div id="nodes" class="nodes"></div>
+          </div>
+          <div id="backdrop" class="backdrop" hidden></div>
+          <div id="card" class="card" hidden></div>
+          <div id="variant-bar" class="variant-bar">
+            <button id="vprev" type="button" aria-label="上一个变体">←</button>
+            <span id="variant-name">B · 真 FLIP</span>
+            <button id="vnext" type="button" aria-label="下一个变体">→</button>
+          </div>
+          <div class="watermark">PROTOTYPE · 抬升查看（wayfinder 21）</div>
+        </section>
+
+        <aside class="panel">
+          <section class="group">
+            <h2>这个原型在问什么</h2>
+            <p class="tiny">
+              抬升查看的浮起形态：卡片从低配块的位置长出来，还是从屏幕中心弹入？
+              哪种在直播流里更像「把这一块捞起来」，且半程不毁排版？
+            </p>
+          </section>
+
+          <section class="group">
+            <h2>变体</h2>
+            <div id="variants" class="variants">
+              <button type="button" data-variant="A">A · 整卡等比</button>
+              <button type="button" class="on" data-variant="B">B · 真 FLIP</button>
+              <button type="button" data-variant="C">C · 内容 FLIP</button>
+              <button type="button" data-variant="D">D · 中心弹入</button>
+            </div>
+            <p id="variant-desc" class="desc"></p>
+          </section>
+
+          <section class="group">
+            <h2>参数 <span class="hint">改动后按重放</span></h2>
+            <label class="row">
+              <span>时长</span>
+              <input id="duration" type="range" min="120" max="800" step="20" value="640" />
+              <b id="duration-val">640 ms</b>
+            </label>
+            <label class="row">
+              <span>缓动</span>
+              <select id="easing">
+                <option value="outCubic">outCubic</option>
+                <option value="inOutCubic">inOutCubic</option>
+                <option value="linear">linear</option>
+                <option value="spring" selected>spring</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>退场</span>
+              <input id="exit" type="range" min="0" max="300" step="20" value="160" />
+              <b id="exit-val">160 ms</b>
+            </label>
+            <label class="row">
+              <span>上限框</span>
+              <select id="maxsize">
+                <option value="480,360">480 × 360</option>
+                <option value="420,300">420 × 300</option>
+                <option value="560,420" selected>560 × 420</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>景深</span>
+              <select id="depth">
+                <option value="dim" selected>压暗</option>
+                <option value="blur">压暗 + 模糊</option>
+                <option value="none">无</option>
+              </select>
+            </label>
+            <label class="row">
+              <span>速度</span>
+              <span id="speed" class="seg">
+                <button type="button" class="on" data-speed="1">1×</button>
+                <button type="button" data-speed="0.5">0.5×</button>
+                <button type="button" data-speed="0.25">0.25×</button>
+              </span>
+            </label>
+            <label class="row">
+              <span>画布缩放</span>
+              <input id="zoom" type="range" min="0.6" max="1.6" step="0.05" value="1" />
+              <b id="zoom-val">1.00×</b>
+            </label>
+            <label class="row">
+              <span>循环</span>
+              <input id="loop" type="checkbox" />
+            </label>
+          </section>
+
+          <section class="group">
+            <h2>读数</h2>
+            <div id="readout" class="readout"></div>
+            <div class="progress"><div id="progress"></div></div>
+          </section>
+
+          <section class="group">
+            <h2>操作</h2>
+            <div class="actions">
+              <button id="replay" type="button" class="primary">▶ 重放</button>
+              <button id="close" type="button">收起</button>
+            </div>
+            <p class="tiny">
+              单击只选中（只有选中光晕），双击 / Enter 才抬升；Esc / 点背板收起。
+              低配块本身不挂内容，卡片是唯一全量渲染。
+            </p>
+          </section>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="./lift-proto.js"></script>
+  </body>
+</html>
