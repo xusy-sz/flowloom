@@ -1,0 +1,36 @@
+/** CanvasView props 声明面（票 13 落地后外置，守 400 行红线）：props 是唯一枢纽，
+ * 后续能力（富节点/动画/只读/剔除/缩放档/抬升）持续加键——类型块住独立模块，
+ * 根组件只留解构与接线。全部为视觉/呈现旁挂面先例（edgeShape / edgeJump /
+ * nodeStates 同款）：不进图数据、undo、序列化、semanticHash。 */
+import type { CanvasController } from './controller';
+import type { ContextMenuItemsSource } from './context-menu';
+import type { FocusSet } from './focus-props';
+import type { CanvasLabels } from './labels';
+import type { NodeState } from './node-states';
+import type { WidgetComponent } from './widgets';
+import type { ConnectionRules, EdgeShape, NodeLockInput } from '../kernel/index';
+
+/** CanvasView 全量 props。 */
+export interface CanvasViewProps {
+  controller: CanvasController;
+  /** 自定义 widget 注册位（kind→组件，词表项 kind 指名）——节点体控件覆盖
+   * （票 21；PropertiesPanel 同形贯入——两入口同一覆盖面）。 */
+  widgetComponents?: Record<string, WidgetComponent>;
+  /** 右键菜单 items 注入源（票 31）：getItems 回调为主+静态数组糖，库零预置项；未注入=opt-out 原生菜单。 */
+  contextMenuItems?: ContextMenuItemsSource;
+  /** 节点状态袋（票 33）：nodeId→{data,vars} 双轨透传落节点根（零 kernel/undo 污染）。 */
+  nodeStates?: Record<string, NodeState>;
+  /** 结构面锁单（票 36）：谓词+编号集两形取并贯入 controller（旁边声明零快照）。 */
+  nodeLocks?: NodeLockInput;
+  /** 连接校验单（票 51）：谓词+矩阵两形 AND 贯入 controller（旁边声明零快照）。 */
+  connectionRules?: ConnectionRules;
+  /** 边形状全局缺省（票 52）：词表 per-type 覆盖优先；缺省 'bezier' 零行为变化。 */
+  edgeShape?: EdgeShape;
+  /** 跨线桥开关（票 53）：边-边交叉处半圆弧跳过；缺省 false 零行为变化
+   * （纯图面风格约定——不进词表不进 kernel，箭头面同档）。 */
+  edgeJump?: boolean;
+  /** 库产 aria-label 词表覆写（票 50）：画布根/折叠钮两态——缺省中文零行为变化。 */
+  labels?: CanvasLabels;
+  /** 聚焦/调暗集（票 13）：纯呈现旁挂；不传/null=关闭，空集=旗标亮零标记。 */
+  focus?: FocusSet | null;
+}

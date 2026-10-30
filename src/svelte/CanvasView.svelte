@@ -4,19 +4,17 @@
    * 增量面：02/03 两路落位+连线；09/10 组框/子图；11 reroute；14 命令键（绑定表可查改
    * 存、量测/系统桥执行体在此覆写）；21 widget；31 右键菜单；33 nodeStates；36 锁单；
    * 13 focus/dim；50 a11y；51 校验单；52 边形状；53 跨线桥；56 导出环境发布（皆 props 贯入）。 */
-  import type { CanvasController } from './controller';
-  import { focusActive, type FocusSet } from './focus-props';
-  import type { NodeState } from './node-states';
-  import type { ConnectionRules, EdgeShape, NodeLockInput } from '../kernel/index';
+  import type { CanvasViewProps } from './canvas-props';
+  import { focusActive } from './focus-props';
   import BreadcrumbBar from './BreadcrumbBar.svelte';
   import CanvasLinks from './CanvasLinks.svelte';
   import CanvasNodes from './CanvasNodes.svelte';
   import ContextMenu from './ContextMenu.svelte';
   import { copyToSystemClipboard, pasteFromSystemClipboard } from './clipboard';
-  import { createContextMenuDom, type ContextMenuItemsSource } from './context-menu';
+  import { createContextMenuDom } from './context-menu';
   import { attachWheelGuard, elementRect, normalizePointer } from './input-normalize';
   import { createKeyboardBridge } from './keyboard';
-  import { activeDescendantId, resolveCanvasLabels, type CanvasLabels } from './labels';
+  import { activeDescendantId, resolveCanvasLabels } from './labels';
   import { attachSidecarDecls } from './sidecar-props';
   import { attachExportEnvPublish } from './export-actions';
   import NodeSearchBox from './NodeSearchBox.svelte';
@@ -27,7 +25,6 @@
   import { createTitleEdit } from './title-edit.svelte';
   import { attachViewSizePublish } from './view-size';
   import { boxRect, graphToScreen, nodeSize } from '../kernel/index';
-  import type { WidgetComponent } from './widgets';
 
   let {
     controller,
@@ -40,29 +37,7 @@
     edgeJump,
     labels,
     focus,
-  }: {
-    controller: CanvasController;
-    /** 自定义 widget 注册位（kind→组件，词表项 kind 指名）——节点体控件覆盖
-     * （票 21；PropertiesPanel 同形贯入——两入口同一覆盖面）。 */
-    widgetComponents?: Record<string, WidgetComponent>;
-    /** 右键菜单 items 注入源（票 31）：getItems 回调为主+静态数组糖，库零预置项；未注入=opt-out 原生菜单。 */
-    contextMenuItems?: ContextMenuItemsSource;
-    /** 节点状态袋（票 33）：nodeId→{data,vars} 双轨透传落节点根（零 kernel/undo 污染）。 */
-    nodeStates?: Record<string, NodeState>;
-    /** 结构面锁单（票 36）：谓词+编号集两形取并贯入 controller（旁边声明零快照）。 */
-    nodeLocks?: NodeLockInput;
-    /** 连接校验单（票 51）：谓词+矩阵两形 AND 贯入 controller（旁边声明零快照）。 */
-    connectionRules?: ConnectionRules;
-    /** 边形状全局缺省（票 52）：词表 per-type 覆盖优先；缺省 'bezier' 零行为变化。 */
-    edgeShape?: EdgeShape;
-    /** 跨线桥开关（票 53）：边-边交叉处半圆弧跳过；缺省 false 零行为变化
-     * （纯图面风格约定——不进词表不进 kernel，箭头面同档）。 */
-    edgeJump?: boolean;
-    /** 库产 aria-label 词表覆写（票 50）：画布根/折叠钮两态——缺省中文零行为变化。 */
-    labels?: CanvasLabels;
-    /** 聚焦/调暗集（票 13）：纯呈现旁挂；不传/null=关闭，空集=旗标亮零标记。 */
-    focus?: FocusSet | null;
-  } = $props();
+  }: CanvasViewProps = $props();
   let root: HTMLDivElement | undefined = $state();
   /** 节点 DOM id 前缀（票 50 aria-activedescendant 引用面）：实例随机前缀保多画布文档级唯一。 */
   const idPrefix = `fl-${Math.random().toString(36).slice(2, 8)}`;
