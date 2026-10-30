@@ -18,6 +18,7 @@ Documentation map: the pitch and feature overview live in the [README](../README
 - [Presentation customization](#presentation-customization)
 - [Rich content nodes](#rich-content-nodes)
 - [Animation (entry and camera)](#animation-entry-and-camera)
+- [Viewport culling](#viewport-culling)
 - [Satellite components](#satellite-components)
 - [External data sources and AI agent integration](#external-data-sources-and-ai-agent-integration)
 - [Persistence](#persistence)
@@ -505,7 +506,7 @@ await controller.animate({ to: { kind: 'ids', ids: [clickedId] } });
 
 Flight is a one-shot action; a wheel/drag takes the camera over (flight stops, the viewport keeps the user's value), and "follow the stream" is the host deciding whether to call `animate` again on each event.
 
-Boundaries: no `controller.setFocus`/dual entry (presentation state injected from outside goes through props); no auto-fly, `focusNode` sugar, or follow mode; no traversal helper (lineage derivation lives in the host sidecar; the future shape is a single-hop adjacency primitive); groups, port dots, and the minimap do not participate; viewport culling (a later ticket) never pins focused ids; selection and focus are independent channels and coexist (one node can be both selected and focused); read-only canvases keep working (pure presentation, zero write paths); exports do not understand focus/dim and take the neutral state (for a dimmed export use the `nodeStates` status vocabulary or capture the live DOM).
+Boundaries: no `controller.setFocus`/dual entry (presentation state injected from outside goes through props); no auto-fly, `focusNode` sugar, or follow mode; no traversal helper (lineage derivation lives in the host sidecar; the future shape is a single-hop adjacency primitive); groups, port dots, and the minimap do not participate; viewport culling never pins focused ids (off-screen means unmounted, by the spatial rule); selection and focus are independent channels and coexist (one node can be both selected and focused); read-only canvases keep working (pure presentation, zero write paths); exports do not understand focus/dim and take the neutral state (for a dimmed export use the `nodeStates` status vocabulary or capture the live DOM).
 
 ## Rich content nodes
 
@@ -651,12 +652,36 @@ The three tracks are **three offsets on one timeline** (parallel), not three awa
 
 - **Read-only**: animation is unrelated to graph writes — a read-only canvas still plays (the host passes `{ animate }`); no switch.
 - **focus/dim**: the entry fade briefly overrides the host's opacity classes (acceptable); at the end Svelte cancels the WAAPI animations and the library removes its own edge/arrow inline overrides, so host CSS is never permanently overridden.
-- **Culling**: during a run the `run.nodes` / removal ids must be pinned (the renderer reads them via `controller.animationDriver.pinnedNodeIds()`); both sides live in the rendering layer, no public API added.
+- **Culling**: during a run the `run.nodes` / removal nodes and the run's added/removed edges stay pinned (the renderer reads them via `pinnedNodeIds()` / `pinnedEdgeIds()`; the culling wiring consumes them automatically); both sides live in the rendering layer, no public API added.
 - **Export**: animation does not affect export (export reads the current graph/viewport — exporting mid-flight captures that viewport).
 - **Cross-over bridges**: with `edgeJump` on, the endpoint style degrades to dash (a prefix would break bridge arcs; the combination with `edge.reveal:'endpoint'` is documented); arrows are separate paths fading in over the trailing `arrowFade`.
 - **No renderer** (headless/jsdom): both entry points resolve `{ completed: true, instant: true }` and still apply the graph — headless/test environments work.
 - **Multiple CanvasViews on one controller**: the driver slot is single, last mount wins (the existing multi-instance isolation convention; no broadcast).
 - Not provided: a timeline editor, replaying entries by node id, graph re-layout animations during a run, group animations, `alt`/`auto` modes, `|global` transitions.
+
+## Viewport culling
+
+The DOM-pressure face for long graphs / long live streams: the `cull` prop on `CanvasView` mounts only the nodes, edges, and groups inside the current viewport plus an outer keep-ring; everything else stays in the graph model unrendered. **Culling only compresses DOM mounting** - the graph model, `nodeStates` bag, and decoded-image caches do not shrink; hit testing, selection, locks, connection rules, read-only, undo, serialization, and export all live on the kernel's whole-graph face and are unaffected.
+
+```svelte
+<CanvasView {controller} cull />                                       <!-- full defaults -->
+<CanvasView {controller} cull={{ overscanPx: 320, pinnedIds: ['inspector'] }} />
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `cull` | omitted / `false` | Off: DOM is byte-for-byte the same as without it |
+| `cull: true` | - | Full defaults |
+| `overscanPx` | `200` | Keep-ring outside the viewport, **screen px** (identical at every zoom level, not graph px); clamped to `[0, 2000]` |
+| `pinnedIds` | `[]` | Host-forced ids to keep mounted (matches both node and edge ids) |
+
+- **Keep-ring**: content outside the viewport that is already mounted but not yet visible - it enters the frame during a pan without mounting on the spot. The default 200 screen px is roughly the default node width plus one gap at 1x; raise it to 300-400 when host node components are heavy or panning is fast (resident DOM grows). There is no linger/hysteresis window: leaving the ring unmounts immediately.
+- **Criteria**: node = derived rect intersects the cull rect (collapsed / content / unregistered all go through `nodeSize`); group = frame intersects (member visibility ignored); edge = bbox of both endpoint node rects union reroute points, expanded by a screen-constant 20px, intersects the cull rect (a long edge crossing the viewport stays mounted even when both endpoints are outside; "either endpoint visible" is deliberately not used). Port dots only for visible nodes; reroute dots follow edge visibility.
+- **Pinning (correctness only)**: the `aria-activedescendant` anchor node, title-edit target, link-gesture origin, reroute drag edge, animation-run added/removed nodes and edges, and host `pinnedIds`. **Selection, focus set, `nodeLocks`, and `readOnly` are not pinned** - a selected but fully off-screen node is unmounted (selection lives in the kernel; it remounts selected when you pan back); use `pinnedIds` when the host wants "selected stays mounted".
+- **Mount readouts**: `data-fl-mounted-node-count` on the `.fl-canvas` root (currently mounted nodes), `data-fl-mounted-edge-count` on the `.fl-edges` svg (currently mounted edges); `data-fl-node-count` / `data-fl-edge-count` still report **graph totals** (semantics unchanged).
+- **Animation seam**: cull-driven unmount/remount is always 0ms (no outro/intro, even with `node.exitDuration` configured); deleting a visible node from the graph still plays exactly one outro, deleting an already-culled node plays none; animation-run ids stay pinned for the whole run.
+- **Fail-open**: `viewSize` unpublished or 0x0 (jsdom / first paint / late-layout embeds) mounts everything; it narrows once the size is published. First-paint full-mount cost for huge graphs is host-controlled (publish a size first or start small).
+- **Boundaries**: no built-in CSS/token surface (existing selectors and variables are unaffected; the only observable difference is nodes/groups/edges unmounting and remounting); nodes/groups/edges really unmount and remount - component-local DOM state (image loading, scroll position, textarea caret) resets with them; use `pinnedIds` for anything that must keep running off-screen (the tldraw `canCull=false` equivalent); at low zoom (e.g. scale 0.1) almost everything is visible and culling's benefit naturally drops (low-fidelity zoom tiers are a later capability); export builds SVG from the graph model and is unaffected; culling is orthogonal to read-only / focus / locks / `edgeJump` (cross-over bridges only run over visible edges).
 
 ## Satellite components
 
@@ -915,6 +940,7 @@ The full public surface of controller and CanvasView props (verified against the
 | `focus` | focus/dim set (`FocusSet` attribute hooks, pure presentation; absent = off) |
 | `readOnly` | read-only posture (undefined = don't touch the slot; true/false = declarative binding, reset false on unmount) |
 | `animation` | animation config (plain data / serializable / versioned; omitted = the full 06 defaults; turn off with `mode:'none'`) |
+| `cull` | viewport culling (omitted = off; `true` = defaults; object form: `overscanPx` keep-ring in screen px + `pinnedIds` host-resident ids) |
 
 ### Consumption guides
 
@@ -981,6 +1007,7 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 | `a11y.html` | the a11y keyboard face + aria readouts |
 | `edge-shapes.html` | the four edge shapes compared + registry per-type override |
 | `edge-jump.html` | cross-over bridges: crossing arcs + switch comparison |
+| `cull.html` | viewport-culling pressure page: 5000 nodes + cull switch + keep-ring slider + zoom + mounted/frame-time readouts |
 | `connection-rules.html` | connection validation: matrix example + predicate example + readouts |
 | `export.html` | PNG·SVG export: both themes + transparent background + pixelRatio |
 | `dist.html` | the dist distribution face: a whole page importing via the dist entry |

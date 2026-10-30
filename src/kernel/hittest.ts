@@ -94,6 +94,9 @@ export type PortSource = DefSource;
 /** 端口热区命中的图面参数（查询源+节点表供层叠序）。 */
 export interface PortWorld extends PortSource {
   nodes: readonly CanvasNode[];
+  /** id→节点索引（票 15 裁定 B，可选）：渲染层每趟建一次、逐边锚定 O(1)；缺省=
+   * 线性 find 回退（内核加法、向后兼容——不传索引的存量调用零变化）。 */
+  nodeIndex?: ReadonlyMap<string, CanvasNode>;
 }
 
 /** 端口几何（图坐标）：入在左缘、出在右缘，**行心锚定**（票 22 chrome 行化——第 i
@@ -183,9 +186,11 @@ export function hitTestPort(
 
 /** 端口锚点（图坐标）：portPositions 单一几何源；未注册型/词表漂移（端口已不存在）
  * 回退节点中心——旧数据遇上新词表不炸（spec story 9 同源姿态）。边端点锚定
- * （渲染层连线渲染）与 reroute 边路径命中（票 11）共用本单点。 */
+ * （渲染层连线渲染）与 reroute 边路径命中（票 11）共用本单点。节点查找优先走
+ * `PortWorld.nodeIndex`（票 15 裁定 B：渲染层每趟建一次索引，避免 O(E×N)），
+ * 未传/未命中回退线性 find。 */
 export function portAnchor(world: PortWorld, ref: PortRef, side: PortSide): Point {
-  const node = world.nodes.find((n) => n.id === ref.nodeId);
+  const node = world.nodeIndex?.get(ref.nodeId) ?? world.nodes.find((n) => n.id === ref.nodeId);
   if (node === undefined) return { x: 0, y: 0 };
   const port = portPositions(world, node).find((p) => p.portId === ref.portId && p.side === side);
   if (port !== undefined) return { x: port.x, y: port.y };

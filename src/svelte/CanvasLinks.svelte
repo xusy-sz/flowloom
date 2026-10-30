@@ -6,10 +6,13 @@
    * reroute 机态供拖点高亮，票 11）。票 22 增类型色消费点：端口点/连线按词表
    * typeId 取 --fl-port-{typeId}/--fl-link-{typeId}（宿主 CSS 供值的开放集；未声明
    * 走中性缺省）。票 13 增聚焦/调暗标记：focus prop 自查 id 落边轨道 path+箭头
-   * path 的 data-fl-focus/data-fl-dim（箭头随边；零内建视觉）。不出 barrel——CanvasView 私有。 */
+   * path 的 data-fl-focus/data-fl-dim（箭头随边；零内建视觉）。票 15 增剔除面：
+   * cull prop 过滤边/端口点/中继点与跨线桥输入集，svg 携挂载边数读数。不出 barrel。 */
   import type {
+    Bounds,
     CanvasGraphState,
     CanvasSubgraph,
+    EdgeCullOptions,
     EdgeShape,
     LinkGesture,
     NodeRegistry,
@@ -30,6 +33,7 @@
     edgeShape,
     edgeJump = false,
     focus,
+    cull,
   }: {
     registry: NodeRegistry;
     subgraphs: readonly CanvasSubgraph[];
@@ -45,6 +49,9 @@
     edgeJump?: boolean;
     /** 聚焦/调暗集（票 13）：逐元素自查落属性；缺省=关闭（无标记）。 */
     focus?: FocusSet | null;
+    /** 视口剔除（票 15）：rect=剔除矩形+边粗筛参数；缺省=关（全量逐字不变）。
+     * 过滤边/端口点/中继点与跨线桥输入集（gesture/pinned 边由接线层钉住）。 */
+    cull?: EdgeCullOptions & { rect: Bounds };
   } = $props();
 
   const links = $derived(
@@ -54,6 +61,7 @@
       scale,
       edgeShape,
       edgeJump,
+      cull,
     }),
   );
 
@@ -66,7 +74,7 @@
   }
 </script>
 
-<svg class="fl-edges">
+<svg class="fl-edges" data-fl-mounted-edge-count={links.edges.length}>
   {#each links.edges as view (view.id)}
     <path
       d={view.d}

@@ -2,6 +2,19 @@
 
 semver；每里程碑发版。
 
+## 未发布 — 票 15：视口剔除（cull）（2026-10-30）
+
+长图/长直播流只挂当前画面及保留圈内的节点/边/组（semver minor——新公共面：`CanvasView` prop `cull?: boolean | CullOptions`、`CullOptions { overscanPx?, pinnedIds? }`、画布根 `data-fl-mounted-node-count` 与 `.fl-edges` svg `data-fl-mounted-edge-count`、kernel 新模块 `cull.ts`（`visibleGraphRect` / `rectsIntersect` / `visibleNodes` / `visibleGroups` / `visibleEdges` / `EDGE_CULL_PAD_PX`）、`PortWorld.nodeIndex?`、渲染层驱动读取面 `pinnedEdgeIds()`）。
+
+- **默认关**：不传 `cull` = 零行为变化（图/边/组全量挂载；`data-fl-node-count`/`data-fl-edge-count` 仍是图总数）；`cull: true` 走全套缺省（`overscanPx:200`、`pinnedIds:[]`）；对象档可改保留圈（**屏幕 px**、clamp [0,2000]）与宿主常驻 id（同匹配节点/边两命名空间）。
+- **口径**：节点=`nodeSize` 派生矩形 ∩ 剔除矩形（折叠/content/未注册型同源，首帧精确）；组=组框相交（不看成员）；边=`bbox(两端节点矩形 ∪ reroute 点)` 外扩屏幕恒定 20px 后相交——横穿视口的长边（两端都在圈外）保留，不按端点可见性；端口点只给可见节点、中继点跟边可见性；跨线桥只对可见边两两检测。闭区间相交（贴边不闪）；overscan 四向按 `overscanPx/scale` 折图单位。
+- **渲染接线**：`CanvasView` 新增 `viewSize` 镜像（`controller.viewSize` 槽订阅即现值校正，Minimap 先例）与 `cull.svelte.ts` 派生模块（`$derived`、无 rAF 循环；`cull` prop/图/视口/尺寸/钉住集任一变化自重算）；`CanvasNodes` 新 prop `nodes`（`{#each}` 迭代它，`graph` 仍供 registry/subgraphs）；`CanvasLinks` 新 prop `cull`（`link-render` 粗筛先于锚点与路径串、端口点/中继点/桥过滤）。节点索引一遍建（`PortWorld.nodeIndex`），`portAnchor` 命中 O(1)、未传回退线性 find。
+- **钉住集（只为正确性）**：`aria-activedescendant` 锚点节点、标题编辑目标、连线手势起点、reroute 拖拽边、动画 run 的新增/退场节点与边（驱动 `pinnedNodeIds()`/新增 `pinnedEdgeIds()`）、宿主 `pinnedIds`。**选区/focus/nodeLocks/readOnly 不钉**（Ctrl+A 不致剔除退化；选中离屏节点回来重挂照旧选中）。不建 knownIds 账本：剔除卸载/重挂恒 0ms（不播 outro/intro），图删除可见恰一次 outro、删除已剔除零 outro（票 12 run 门覆盖）。
+- **fail-open**：`viewSize` 未发布或 0×0 → 全量挂载（jsdom/首帧/晚布局），尺寸发布后收窄。剔除只压 DOM 挂载——图模型/nodeStates 袋/图片解码缓存不降，导出/命中/选区/undo/序列化零影响；与只读/focus/locks/edgeJump 正交。
+- **动画接线顺带修正**：`flNodeTransition` 在两腿皆 0ms 时直接返回同步 `{duration:0}` 配置（不再走延迟配置函数——该分支把 animate 排进 microtask，剔除首帧收窄时同一 each 块会撞上 Svelte outrogroups 空窗）；非零腿行为不变。
+- **文档与演示**：`docs/usage.md` + `usage.en.md` 新「视口剔除」节（选项表/口径/钉住/读数/动画接缝/fail-open/边界）+ API 参考 props 行 + 演示页清单一；`GLOSSARY.md` 术语已备（视口剔除/剔除矩形/保留圈/挂载数/钉住），零增补；新 `playground/cull.html` + `cull-demo.js`/`cull-demo-app.svelte`/`cull-demo-state.svelte.js`（5600 节点+约 7300 边、剔除开关、保留圈滑杆、缩放钮、四项读数），挂 `hub.html` 索引。
+- **测试面**：新测 44 面 **1081/1081**（kernel 20：`cull.test` 18——闭区间贴边/四向 overscan/折叠与 content 与未注册/空图/scale 极值/0×0/钉住/边横穿与 reroute 与 pad 边界/组；`hittest` 2——nodeIndex 命中与回退；渲染模型 7：粗筛先于锚点与路径/长边/钉住边/reroute 点/端口点/桥只吃可见集/缺省零变化；驱动 1：边 pin 名单；jsdom 16：5000 节点挂载数与纯函数一致/平移回基线/cull 关全量/fail-open/组框/宿主 pinnedIds/读屏锚点/标题编辑/连线与 reroute 手势/动画五接缝（含 run 的节点与边 pin）/静态零 DOM 测量/5000 节点 p95≤2ms）。dist 本票不重建（发版票统一）。
+
 ## 未发布 — 票 12：动画钩子（入场 + 镜头飞行 + 驱动缝）（2026-10-30）
 
 外部门驱动的入场动画与镜头缓动的一等配置面（semver minor——新公共面：`CanvasView` prop `animation?: AnimationConfig`（v2 配置，含 `lift` 组）、`applyExternal`/`applyExternalGraph`/`applyGraph` 的 `{ animate }` 重载 → `Promise<AnimationResult>`、`controller.animate(plan, opts?)`、`controller.viewportLimits`、`controller.animationDriver` 驱动缝；kernel 新模块 `animation-config.ts` + `animation.ts`）。

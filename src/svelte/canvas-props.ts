@@ -50,4 +50,16 @@ export interface CanvasViewProps {
    * 求值并缓存）。与 edgeShape/edgeJump 同款视觉旁挂面：不进图数据/undo/序列化/
    * semanticHash。 */
   animation?: AnimationConfig;
+  /** 视口剔除（票 15，09 §1）：缺省/不传=关（DOM 与无剔除时一致）；`true`=全套
+   * 缺省；对象档改保留圈与宿主常驻项。只压 DOM 挂载——图模型/nodeStates 袋/导出/
+   * 命中/选区/undo/序列化零影响。 */
+  cull?: boolean | CullOptions;
+}
+
+/** 视口剔除选项（票 15，09 §1）。 */
+export interface CullOptions {
+  /** 视口外保留圈，**屏幕 px**（所有缩放档一致），缺省 200；clamp [0,2000]。 */
+  overscanPx?: number;
+  /** 宿主强制挂载的节点/边 id（常驻项——宿主自管语义；同时匹配两个命名空间）。 */
+  pinnedIds?: readonly string[];
 }

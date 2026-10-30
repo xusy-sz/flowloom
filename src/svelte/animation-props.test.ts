@@ -16,12 +16,20 @@ function params(overrides: Partial<NodeTransitionParams['in']> = {}): NodeTransi
   };
 }
 
-/** 取延迟配置函数后按腿求值（Svelte transition: 的 direction 恒 'both'）。 */
+/** 取配置后按腿求值：零时长档直接给配置对象；非零档返回延迟配置函数（Svelte
+ * transition: 的 direction 恒 'both'——运行期按真实腿分派）。 */
 function leg(value: NodeTransitionParams, direction: 'in' | 'out') {
-  const deferred = flNodeTransition(element, value) as unknown as (options: {
-    direction: 'in' | 'out';
-  }) => { duration?: number; delay?: number; css?: (t: number) => string };
-  return deferred({ direction });
+  const result = flNodeTransition(element, value) as unknown;
+  if (typeof result === 'function') {
+    return (
+      result as (options: { direction: 'in' | 'out' }) => {
+        duration?: number;
+        delay?: number;
+        css?: (t: number) => string;
+      }
+    )({ direction });
+  }
+  return result as { duration?: number; delay?: number; css?: (t: number) => string };
 }
 
 describe('flNodeTransition（in/out 分腿）', () => {
@@ -54,8 +62,9 @@ describe('flNodeTransition（in/out 分腿）', () => {
     expect(leg({ ...params(), out: { duration: 0 } }, 'out')).toEqual({ duration: 0 });
   });
 
-  it('缺省零参数：两腿 0ms', () => {
+  it('缺省零参数：两腿 0ms；直接给同步配置（不走延迟函数——票 15 剔除首帧收窄安全）', () => {
     expect(leg(NODE_TRANSITION_NONE, 'in')).toEqual({ duration: 0 });
     expect(leg(NODE_TRANSITION_NONE, 'out')).toEqual({ duration: 0 });
+    expect(typeof flNodeTransition(element, NODE_TRANSITION_NONE)).toBe('object');
   });
 });

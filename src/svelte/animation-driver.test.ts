@@ -104,6 +104,20 @@ describe('节点窗口编排（05 §4 错峰次序 = (y,x,id) 升序）', () => 
     run.abort('aborted');
     expect(driver.pinnedNodeIds().size).toBe(0);
   });
+
+  it('边 pin 名单 = 本批新增 ∪ 退场边；run 结束解除（票 15 剔除缝）', () => {
+    const { driver } = setup();
+    const run = driver.entry(
+      { nodes: [], edges: ['e1'], removedNodes: [], removedEdges: ['e2'] },
+      {},
+    );
+    expect([...driver.pinnedEdgeIds()].sort()).toEqual(['e1', 'e2']);
+    run.abort('aborted');
+    expect(driver.pinnedEdgeIds().size).toBe(0);
+    const nodeOnly = driver.entry(targets(['a']), {});
+    expect(driver.pinnedEdgeIds().size).toBe(0);
+    nodeOnly.abort('aborted');
+  });
 });
 
 describe('配置按 run 缓存（改配置只影响下一次）', () => {
