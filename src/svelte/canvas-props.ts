@@ -9,7 +9,7 @@ import type { CanvasLabels } from './labels';
 import type { NodeComponent } from './node-components';
 import type { NodeState } from './node-states';
 import type { WidgetComponent } from './widgets';
-import type { ConnectionRules, EdgeShape, NodeLockInput } from '../kernel/index';
+import type { AnimationConfig, ConnectionRules, EdgeShape, NodeLockInput } from '../kernel/index';
 
 /** CanvasView 全量 props。 */
 export interface CanvasViewProps {
@@ -44,4 +44,10 @@ export interface CanvasViewProps {
    * 宿主项/键盘导航/订阅通知），拦用户发起的一切图写入；程序化写面恒放行。
    * 画布根只给 `data-fl-read-only="true"`（仅 true 时出现；零内建 CSS/变量）。 */
   readOnly?: boolean;
+  /** 动画配置（票 12，05 §2）：纯数据、可序列化、带 version；**不传=06 全套缺省**
+   * （用户可直接 `applyExternal(g, { animate: true })` 就跑起来），关是
+   * `mode:'none'`，不是「不传 prop」。改 prop 只影响下一次 run（过渡参数在开始那刻
+   * 求值并缓存）。与 edgeShape/edgeJump 同款视觉旁挂面：不进图数据/undo/序列化/
+   * semanticHash。 */
+  animation?: AnimationConfig;
 }

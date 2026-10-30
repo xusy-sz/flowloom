@@ -2,6 +2,17 @@
 
 semver；每里程碑发版。
 
+## 未发布 — 票 12：动画钩子（入场 + 镜头飞行 + 驱动缝）（2026-10-30）
+
+外部门驱动的入场动画与镜头缓动的一等配置面（semver minor——新公共面：`CanvasView` prop `animation?: AnimationConfig`（v2 配置，含 `lift` 组）、`applyExternal`/`applyExternalGraph`/`applyGraph` 的 `{ animate }` 重载 → `Promise<AnimationResult>`、`controller.animate(plan, opts?)`、`controller.viewportLimits`、`controller.animationDriver` 驱动缝；kernel 新模块 `animation-config.ts` + `animation.ts`）。
+
+- **配置（v2）**：缺省即 06 原型定稿（edge 600 endpoint outCubic arrowFade 0.12 / node 340 opacity linear offset 14 overlap 0.35 stagger 0 exit=duration / camera 1000 outCubic parallel zoom 0.86 anchor 0.5 focus 460 / entryDelay 320 / lift flip 640 spring 160 0.94）；`version:1` 旧档补齐 `lift` 组；`mode: 'full' | 'none' | 'system'`（system 在 **run 开始时**惰性探针 `prefers-reduced-motion`，模块顶层不读、不 import `svelte/motion`）；坏枚举回落缺省、负时长归零、`overlap`/`anchor`/`arrowFade` 夹 [0,1]。改 prop 只影响下一次 run（过渡参数在开始那刻求值并缓存）。
+- **入场（唯一播放触发点）**：外部门 `{ animate: true | { camera?: boolean }, signal? }` 同步武装 run，目标=吸收后根态 id 差集（含级联 prune；保留型节点与机器边剔除；`rect`=新增节点并集）；返回一条「所有视觉轨道走完」的 Promise，**永不 reject**——`superseded` / `aborted` / `disposed` / `instant`。空目标/关档/减动/全零时长/无驱动层 → `instant`；纯退场批立刻 `instant`（退场淡出不 await）；本地编辑（addNode/placeNode/粘贴/组/子图）不播；不传 options 的调用仍是 void（存量零变化）。
+- **时间线**：边生长/节点进场/镜头跟播=同一条时间线的三个偏移（缺省 320–920 / 530–870 / 320–1320）；节点错峰次序 (y,x,id)；`overlap` 按边时长比例（0.35 ≈ 视觉 72%，口径不改）；`camera.delay` 三档；镜头轨缺位不等 camEnd、纯退场批不等任何窗口。
+- **渲染**：节点进出场=keyed `{#each}` 根上一条库内 `transition:`（无条件挂、无 `|global`，params thunk 在过渡开始那刻读 run：窗口起点−now / 退场仅 removedNodes 取 exitDuration；`transition:` 双向 direction 恒 `'both'`，用 Svelte 源生的延迟配置函数按真实腿选 in/out 时长；duration 0 走源码同步路径，jsdom 零 WAAPI）。边生长=自有 rAF 按弧长前缀逐帧重写 `d`（中继点分段合成；收尾写回 Svelte 重算的整条 `d`——四型形状/圆角/桥归 link-render 单源）、dash 档 `pathLength/dasharray/dashoffset`、箭头按 `arrowFade` 末段淡入、`edgeJump` 开启时端点档退化 dash；边/箭头的 inline 覆写在收尾撤净。镜头=rAF 每帧 `setViewport(tweenViewport(...))`（cam 空间插值），每帧比对上一写入值与当前视口做接管检测（滚轮/拖拽/fitView/navigateTo 全覆盖 → 停轨、视口留用户值、resolve `cameraInterrupted:true`），scale 夹 `viewportLimits`。
+- **驱动缝与频道**：`controller.animationDriver` 单槽（CanvasView 挂载写槽、卸载 `abort('disposed')` 后清槽，仅当仍是自己）；每频道至多一 run、同频道顶替 `superseded`、频道间并行；`AnimationResult.reason` 增 `'noop'`；`lift` 频道本票只出接口与占位（noop，效果归 22）。渲染层内部读取面：`pinnedNodeIds()`（票 15 剔除 pin 缝）、`runOf(channel)`（票 22 判在途）。
+- **文档与测试**：`docs/usage.md` + `usage.en.md` 新「动画（入场与镜头）」节（配置表/两入口/时间线图/关档与减动/接缝与边界）+ API 参考补 controller 动画行与 `animation` prop；`GLOSSARY.md`「动画运行」改为每频道口径并增「动画频道」；`flowloom/svelte` barrel 补六个动画触发面类型。新测 71 面 **1037/1037**（kernel 26：配置归一/时间线 10、tween/camera/offset/边前缀 16；controller 14：重载两形/差集/保留型/instant/signal/别名/飞行/本地编辑/旁挂纪律；驱动状态机 7、过渡参数 5、边前缀与箭头 6；jsdom 13：存量基线、关档、全零时长、supersede/abort/disposed、退场不 await、镜头接管/到点、边生长两端档/桥退化）。dist 本票不重建（发版票统一）。
+
 ## 未发布 — 票 14：只读姿态（`readOnly` + `setReadOnly`）（2026-10-30）
 
 画布只保留看与导航、拦住用户发起的一切图写入的运行时姿态（semver minor——新公共面四项：`controller.setReadOnly(readOnly)` / `controller.isReadOnly()` / `CanvasView` prop `readOnly?: boolean` / 画布根 `data-fl-read-only="true"`；供件加性 `readOnly` prop）。

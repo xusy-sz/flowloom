@@ -26,6 +26,7 @@
   import { createHoverTooltip } from './hover-tooltip.svelte';
   import { createTitleEdit } from './title-edit.svelte';
   import { attachViewSizePublish } from './view-size';
+  import { attachAnimationView } from './animation-view';
   import { boxRect, graphToScreen, nodeSize } from '../kernel/index';
 
   let {
@@ -41,6 +42,7 @@
     labels,
     focus,
     readOnly,
+    animation,
   }: CanvasViewProps = $props();
   let root: HTMLDivElement | undefined = $state();
   /** 节点 DOM id 前缀（票 50 aria-activedescendant 引用面）：实例随机前缀保多画布文档级唯一。 */
@@ -143,6 +145,12 @@
 
   // 视图尺寸发布（票 45）：量自身容器写 viewSize 旁挂缓存（接线细节在 view-size.ts）。
   $effect(() => attachViewSizePublish(controller, root));
+
+  // 动画驱动挂载（票 12）：写 controller.animationDriver；卸载时 abort('disposed') 后清槽。
+  // props 走 getter（run 起点读——改配置只影响下一次）。svelte-ignore state_referenced_locally
+  $effect(() =>
+    attachAnimationView(controller, () => root, () => animation, () => ({ edgeShape, edgeJump })),
+  );
 
   // 右键菜单 DOM 接线（票 31）：opt-out/隔离让位/压系统菜单/归一化——context-menu.ts
   // svelte-ignore state_referenced_locally
