@@ -3,7 +3,9 @@
  * 路径串装配住 link-path（票 15 抽出守 400 行红线），几何控制点与分段 waypoints 出自
  * kernel（linkControlPoints/edgeWaypoints——票 11 起分段曲线=waypoints 逐段贝塞尔，
  * 中继点渲染 dots 同源于边数据）；票 52 起形状分派（edge-shape 单源）；票 15 增
- * 可选剔除：粗筛先于锚点与路径串、跨线桥只吃可见集、端口点只给可见节点。 */
+ * 可选剔除：粗筛先于锚点与路径串、跨线桥只吃可见集、端口点只给可见节点。票 20
+ * 增低配档骨架：路径保留、无箭头/中继点/桥（`detectEdgeJumps` 不执行）、端口点
+ * 只给逐节点回全量集；中间档与全量档逐字相同。 */
 import type {
   Bounds,
   CanvasEdge,
@@ -11,6 +13,7 @@ import type {
   CanvasNode,
   EdgeShape,
   LinkGesture,
+  LodTier,
   Point,
   PortRef,
   PortSide,
@@ -50,8 +53,9 @@ export function portAnchor(
 export interface LinkEdgeView {
   id: string;
   d: string;
-  /** to 端实心三角箭头（票 35）——d 串出自 arrowPathD（屏幕恒定已按 extras.scale 补偿）。 */
-  arrow: string;
+  /** to 端实心三角箭头（票 35）——d 串出自 arrowPathD（屏幕恒定已按 extras.scale
+   * 补偿）；低配档不挂箭头（票 20，19 §5）故为 undefined。 */
+  arrow?: string;
   highlighted: boolean;
   typeId?: string;
 }
@@ -113,6 +117,12 @@ export interface LinkRenderExtras {
   /** 视口剔除（票 15，09 §2/§6）：rect=剔除矩形，其余=边粗筛参数（nodeRects 由
    * CanvasView 接线层一遍建好复用）；缺省=关（全量行为逐字不变）。 */
   cull?: EdgeCullOptions & { rect: Bounds };
+  /** 缩放档基准值（票 20，19 §5）：仅 `'low'` 退化边配件（无箭头/中继点/桥，
+   * 端口点只给回全量节点）；缺省/`'full'`/`'mid'` 逐字同今天。 */
+  lod?: LodTier;
+  /** 低配档端口点保留集（逐节点回全量的节点 id——19 §5「端口点只给回全量节点」）。
+   * 只在 `lod:'low'` 时有意义。 */
+  lodFullNodeIds?: ReadonlySet<string>;
 }
 
 export function linkRenderModel(
@@ -142,12 +152,13 @@ export function linkRenderModel(
     },
     edgeJump: extras.edgeJump === true,
     cull: extras.cull,
+    low: extras.lod === 'low',
   });
   return {
     edges,
     reroutes,
     preview: previewView(world, gesture, previewShape(shapes, gesture), radius),
-    ports: portDotViews(world, graph, extras.cull),
+    ports: portDotViews(world, graph, extras),
   };
 }
 
@@ -163,6 +174,8 @@ interface EdgeViewFilters {
   radii: JumpRadii;
   edgeJump: boolean;
   cull: (EdgeCullOptions & { rect: Bounds }) | undefined;
+  /** 低配档骨架（票 20）：无箭头/中继点/桥（`detectEdgeJumps` 不执行）。 */
+  low: boolean;
 }
 
 /** 既有边分段曲线+箭头+中继点 dots（形状分派：每边生效形状=from 侧词表>全局缺省；
@@ -178,12 +191,14 @@ function edgeViews(
   const candidates = candidateEdges(world, graph, filters);
   const outputTypeIds = outputTypeIdIndex(world, candidates); // 边循环外
   const visible = edgeWaypointsOf(world, candidates, filters.shapes);
-  // 跨线桥（票 53）：可见边集两两裁定——id 字典序大者跳（与位移/输入序无关）
-  const cuts = filters.edgeJump
-    ? detectEdgeJumps(
-        visible.map(({ edge, waypoints, shape }) => ({ id: edge.id, waypoints, shape })),
-      )
-    : undefined;
+  // 跨线桥（票 53）：可见边集两两裁定——id 字典序大者跳（与位移/输入序无关）；低配
+  // 档骨架不跑 O(E²) 检测（票 20，19 §5——`detectEdgeJumps` 不执行）
+  const cuts =
+    filters.edgeJump && !filters.low
+      ? detectEdgeJumps(
+          visible.map(({ edge, waypoints, shape }) => ({ id: edge.id, waypoints, shape })),
+        )
+      : undefined;
   for (const { edge, waypoints, shape } of visible) {
     const edgeCuts = cuts?.get(edge.id);
     edges.push({
@@ -192,11 +207,11 @@ function edgeViews(
         edgeCuts === undefined
           ? edgePathD(waypoints, shape, filters.radii.corner)
           : jumpEdgePathD(waypoints, shape, filters.radii, edgeCuts),
-      arrow: arrowPathD(waypoints, filters.scale, shape),
+      arrow: filters.low ? undefined : arrowPathD(waypoints, filters.scale, shape),
       highlighted: filters.selected.has(edge.from.nodeId) || filters.selected.has(edge.to.nodeId),
       typeId: outputTypeIds.get(`${edge.from.nodeId}:${edge.from.portId}`),
     });
-    dots.push(...rerouteDotViews(edge, filters.grabKey));
+    if (!filters.low) dots.push(...rerouteDotViews(edge, filters.grabKey));
   }
   return { edges, reroutes: dots };
 }
@@ -282,15 +297,18 @@ function previewView(
 
 /** 端口点（注册表驱动，逐节点展开——typeId 词表可选透传随行；nodeId/nodeTypeId
  * 为宿主样式钩随行）。剔除开启时只展开与剔除矩形相交的节点（被剔除节点的端口点
- * 不可能在视口内——09 §3）。 */
+ * 不可能在视口内——09 §3）。低配档（票 20，19 §5）只给逐节点回全量的节点：
+ * 低配块无端口点，回全量节点保留「先点选、再拉线」路径。 */
 function portDotViews(
   world: PortWorld,
   graph: CanvasGraphState,
-  cull: (EdgeCullOptions & { rect: Bounds }) | undefined,
+  extras: LinkRenderExtras,
 ): PortDotView[] {
   const ports: PortDotView[] = [];
+  // 低配档无回全量节点=零端口点：省掉全图 portPositions 展开（19 §5）
+  if (extras.lod === 'low' && (extras.lodFullNodeIds?.size ?? 0) === 0) return ports;
   for (const node of graph.nodes) {
-    if (cull !== undefined && !nodeInRect(world, node, cull)) continue;
+    if (!portNodeVisible(world, node, extras)) continue;
     for (const port of portPositions(world, node)) {
       ports.push({
         key: `${node.id}:${port.side}:${port.portId}`,
@@ -304,6 +322,12 @@ function portDotViews(
     }
   }
   return ports;
+}
+
+/** 端口点候选节点：剔除矩形相交，且低配档只给逐节点回全量集（19 §5）。 */
+function portNodeVisible(world: PortWorld, node: CanvasNode, extras: LinkRenderExtras): boolean {
+  if (extras.cull !== undefined && !nodeInRect(world, node, extras.cull)) return false;
+  return extras.lod !== 'low' || extras.lodFullNodeIds?.has(node.id) === true;
 }
 
 /** 节点是否与剔除矩形相交（nodeRects 命中免第二次 nodeSize；闭区间同口径）。 */

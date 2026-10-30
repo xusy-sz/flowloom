@@ -4,6 +4,7 @@ export * from './graph';
 export * from './geometry';
 export * from './viewport';
 export * from './cull';
+export * from './lod';
 export * from './hittest';
 export * from './registry';
 export * from './serialize';

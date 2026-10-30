@@ -29,12 +29,13 @@
    * 端口行/widget 行/折叠钮；未注册组件=空内容区（不回退三段式——内核几何/锚点已
    * 按 content 算）。默认档 DOM 零变化（无 data-fl-chrome 钩）。票 14 增只读姿态：
  * readOnly prop 下折叠 chevron 不渲染（标题条抽 NodeHeader 内件）；供件原样收
- * readOnly（widget 五型 disabled、内容组件加性 prop），DOM/盒契约其余零变化。 */
+ * readOnly（widget 五型 disabled、内容组件加性 prop），DOM/盒契约其余零变化。票 20
+ * 增缩放档（19 §3）：实际档位=基准档∪逐节点回全量集；低配根零子树（只去阴影，
+ * 视觉全宿主 CSS）、中间档=标题条+内容、全量档逐字如旧；行块抽 NodePortRows/
+ * NodeWidgetRows 守 400 行红线。 */
   import type { CanvasController } from './controller';
-  import type { CanvasGraphState, CanvasNode, WidgetDef } from '../kernel/index';
+  import type { CanvasGraphState, CanvasNode, LodTier } from '../kernel/index';
   import {
-    PORT_ROW_HEIGHT,
-    WIDGET_BLOCK_TAIL,
     displayNodeTitle,
     nodeCategoryColor,
     nodeChrome,
@@ -42,17 +43,17 @@
     nodeSize,
     nodeWidgets,
     portRowPairs,
-    widgetRowHeight,
   } from '../kernel/index';
   import { hasProgressVar, nodeStateTransport, type NodeState } from './node-states';
   import { flNodeTransition, type NodeTransitionParams } from './animation-props';
   import { nodeTransitionParamsOf } from './animation-driver';
   import { focusMark, type FocusSet } from './focus-props';
+  import type { LodView } from './lod-view.svelte';
   import NodeContent from './NodeContent.svelte';
   import NodeHeader from './NodeHeader.svelte';
+  import NodePortRows from './NodePortRows.svelte';
+  import NodeWidgetRows from './NodeWidgetRows.svelte';
   import type { NodeComponent } from './node-components';
-  import { satelliteIsolation } from './satellite';
-  import WidgetControl from './WidgetControl.svelte';
   import type { WidgetComponent } from './widgets';
 
   let {
@@ -69,6 +70,7 @@
     expandLabel = '放开节点',
     focus,
     readOnly = false,
+    lod,
   }: {
     controller: CanvasController;
     graph: CanvasGraphState;
@@ -94,6 +96,9 @@
     focus?: FocusSet | null;
     /** 只读姿态（票 14）：折叠 chevron 不渲染；供件原样收 readOnly prop。 */
     readOnly?: boolean;
+    /** 缩放档（票 20，19 §3）：缺省=关（全量档、无 data-fl-lod）；开档后逐节点
+     * 基准档 + 覆盖集决定实际档。 */
+    lod?: LodView;
   } = $props();
 
   /** 节点过渡参数（票 12）：驱动在过渡开始那刻给出窗口/退场时长；无驱动层=零参数
@@ -105,8 +110,12 @@
   /** 派生尺寸查询源（registry+记录集——与端口合成同源）。 */
   const source = $derived({ registry: controller.registry, subgraphs: graph.subgraphs });
 
-  /** 隔离展开面：平移态让位（不吞——转发画布），常态全吞。 */
-  const isolation = $derived(panYield ? {} : satelliteIsolation);
+  /** 节点实际档位（票 20，19 §4）：回全量集内的节点恒 full，其余跟随基准档；
+   * LOD 关档恒 full（零覆盖计算）。 */
+  function nodeTier(node: CanvasNode): LodTier {
+    if (lod?.enabled !== true) return 'full';
+    return lod.fullIds.has(node.id) ? 'full' : lod.baseTier;
+  }
 
   /** 节点显示名单源（票 15 kernel displayNodeTitle）。 */
   function nodeLabel(node: (typeof graph.nodes)[number]): string {
@@ -115,8 +124,8 @@
 
   /** 回写缝（票 21）：控件提交=setNodeData 恰一张快照（PropertiesPanel 同款零新
    * 裁定——命令式口径红线，不进内核输入契约）。 */
-  function commitWidget(nodeId: string, w: WidgetDef, value: unknown): void {
-    controller.setNodeData(nodeId, { [w.name]: value });
+  function commitWidget(nodeId: string, name: string, value: unknown): void {
+    controller.setNodeData(nodeId, { [name]: value });
   }
 </script>
 
@@ -129,15 +138,19 @@
   {@const portRows = portRowPairs(source, node)}
   {@const category = nodeCategoryColor(source, node)}
   {@const state = nodeStates?.[node.id]}
+  {@const tier = nodeTier(node)}
+  {@const showRows = tier === 'full' && chrome === 'default' && node.collapsed !== true}
   <div
     class="fl-node"
     class:fl-node-rich={chrome === 'default' && widgets.length > 0}
     class:fl-node-collapsed={chrome === 'default' && node.collapsed === true}
     class:fl-node-content={chrome === 'content'}
     class:fl-selected={selected.has(node.id)}
+    class:fl-node-lod-low={tier === 'low'}
     data-fl-node={node.id}
     data-fl-type={node.typeId}
     data-fl-chrome={chrome === 'content' ? 'content' : undefined}
+    data-fl-lod={lod?.enabled === true ? tier : undefined}
     data-fl-focus={focusMark(focus?.nodes, node.id)}
     data-fl-dim={focusMark(focus?.dim?.nodes, node.id)}
     id={`${idPrefix}-${node.id}`}
@@ -151,83 +164,53 @@
     style:height="{size.height}px"
     style:--fl-node-cat={category}
   >
-    <!-- 标题条（票 26/33 原样；票 14 抽 NodeHeader——只读下 chevron 不渲染） -->
-    <NodeHeader
-      nodeId={node.id}
-      title={nodeLabel(node)}
-      collapsed={node.collapsed === true}
-      showCollapse={chrome === 'default' && widgets.length > 0 && !readOnly}
-      {collapseLabel}
-      {expandLabel}
-      {panYield}
-      onToggle={() => controller.toggleNodeCollapsed(node.id)}
-    />
-    {#if chrome === 'default' && node.collapsed !== true && portRows.length > 0}
-      <!-- 端口标签行（票 22 chrome）：行内左入右出对排（ComfyUI NodeSlots 同构）；
-           行心=端口锚点单一几何源（kernel portRowPairs 配对与 portPositions 同式） -->
-      <div class="fl-node-ports">
-        {#each portRows as row, i (i)}
-          <div class="fl-node-port-row" style:height="{PORT_ROW_HEIGHT}px">
-            {#if row.input !== undefined}
-              <span
-                class="fl-port-label"
-                data-fl-port-label="in:{row.input.portId}">{row.input.label}</span
-              >
-            {/if}
-            {#if row.output !== undefined}
-              <span
-                class="fl-port-label fl-port-label-out"
-                data-fl-port-label="out:{row.output.portId}">{row.output.label}</span
-              >
-            {/if}
-          </div>
-        {/each}
-      </div>
-    {/if}
-    {#if chrome === 'default' && node.collapsed !== true && widgets.length > 0}
-      <div class="fl-node-widgets" style:padding-bottom="{WIDGET_BLOCK_TAIL}px">
-        {#each widgets as w (w.name)}
-          <!-- 隔离包裹层：七事件自吞（satelliteIsolation 机制复用；平移态让位不吞）
-               +data-fl-widget 标记分名（画布侧 wheel 让位判定兼查此标记——双保险；
-               值=参数名，与 PropertiesPanel 行标记同形） -->
-          <div
-            class="fl-node-widget"
-            data-fl-widget={w.name}
-            {...isolation}
-            style:height="{widgetRowHeight(w)}px"
-          >
-            <span class="fl-node-widget-label">{w.label ?? w.name}</span>
-            <span class="fl-node-widget-field">
-              <WidgetControl
-                value={node.data[w.name]}
-                def={w}
-                components={widgetComponents}
-                onCommit={(v) => commitWidget(node.id, w, v)}
-                {readOnly}
-              />
-            </span>
-          </div>
-        {/each}
-      </div>
-    {/if}
-    {#if chrome === 'content'}
-      <!-- 内容区（票 04）：标题条以下整块交宿主内容组件；标题条保留=节点身份优先。
-           未注册组件=空内容区，不回退三段式；包裹默认不吞 pointer（拖动/框选照常）。 -->
-      <NodeContent
-        {node}
-        component={Content}
-        selected={selected.has(node.id)}
-        width={contentSize.width}
-        height={contentSize.height}
-        {readOnly}
+    {#if tier !== 'low'}
+      <!-- 标题条（票 26/33 原样；票 14 抽 NodeHeader）：全量/中间档在，低配档
+           根零子树（零 DOM 块——宿主 CSS 画块） -->
+      <NodeHeader
+        nodeId={node.id}
+        title={nodeLabel(node)}
+        collapsed={node.collapsed === true}
+        showCollapse={tier === 'full' && chrome === 'default' && widgets.length > 0 && !readOnly}
+        {collapseLabel}
+        {expandLabel}
+        {panYield}
+        onToggle={() => controller.toggleNodeCollapsed(node.id)}
       />
-    {/if}
-    {#if hasProgressVar(state)}
-      <!-- 进度条位（票 33）：底缘 overlay——vars.progress 键在场才渲染（机械键在场
-           检查非值解释；键退场即拆），fill width 消费约定变量（CSS 面单源） -->
-      <div class="fl-node-progress" data-fl-node-progress aria-hidden="true">
-        <div class="fl-node-progress-fill" data-fl-node-progress-fill></div>
-      </div>
+      {#if showRows && portRows.length > 0}
+        <!-- 端口标签行（票 22；票 20 抽 NodePortRows）：行心=端口锚点单一几何源 -->
+        <NodePortRows rows={portRows} />
+      {/if}
+      {#if showRows && widgets.length > 0}
+        <NodeWidgetRows
+          {widgets}
+          data={node.data}
+          components={widgetComponents}
+          {readOnly}
+          {panYield}
+          onChange={(name, value) => commitWidget(node.id, name, value)}
+        />
+      {/if}
+      {#if chrome === 'content'}
+        <!-- 内容区（票 04）：标题条以下整块交宿主内容组件；中间档照挂并传
+             `lod:'mid'`，内容型节点在全量档以外不挂行块（19 §3） -->
+        <NodeContent
+          {node}
+          component={Content}
+          selected={selected.has(node.id)}
+          width={contentSize.width}
+          height={contentSize.height}
+          {readOnly}
+          lod={tier === 'mid' ? 'mid' : 'full'}
+        />
+      {/if}
+      {#if hasProgressVar(state)}
+        <!-- 进度条位（票 33）：底缘 overlay——vars.progress 键在场才渲染；中间档
+             保留，低配档不挂（19 §3） -->
+        <div class="fl-node-progress" data-fl-node-progress aria-hidden="true">
+          <div class="fl-node-progress-fill" data-fl-node-progress-fill></div>
+        </div>
+      {/if}
     {/if}
   </div>
 {/each}
@@ -253,6 +236,13 @@
     border-color: var(--fl-selection, #2563eb);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--fl-selection, #2563eb) 25%, transparent);
   }
+  /* 低配档（票 20，19 §3）：库侧**唯一**视觉动作=去阴影（3000 个模糊阴影是绘制
+   * 成本）；其余视觉全归宿主 CSS（[data-fl-lod='low']+--fl-node-cat）。选中态
+   * 在 selectionFull:false 时仍可落低配根——本规则在选中规则之后压掉阴影，只留
+   * 描边（选中视觉）。 */
+  .fl-node.fl-node-lod-low {
+    box-shadow: none;
+  }
   /* 子图占位（票 10）：虚线边+浅底与普通节点可辨；边界代理同风格弱化。
    * 保留型不供件（合成 def 无 widgets）——恒标题条形。 */
   .fl-node[data-fl-type='fl:subgraph'],
@@ -264,62 +254,8 @@
   }
   /* 三段形标记（票 21）：fl-node-rich=有 widgets 的语义位（测试/查询消费；排版
    * 统一形化后无独立规则）——盒契约：kernel 高=标题条 24+端口行 20×行数+Σ行高+
-   * 块尾 8，CSS 不得增减（标题条/折叠钮/徽章样式随 NodeHeader 迁入）。 */
-  .fl-node-ports {
-    display: flex;
-    flex-direction: column;
-    flex: none;
-  }
-  .fl-node-port-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 0 8px;
-    flex: none;
-    min-width: 0;
-  }
-  .fl-port-label {
-    max-width: 50%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--fl-fg-muted, #64748b);
-    font-size: 12px;
-  }
-  .fl-port-label-out {
-    text-align: right;
-  }
-  .fl-node-widgets {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-  }
-  .fl-node-widget {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 10px;
-    flex: none;
-  }
-  .fl-node-widget-label {
-    flex: none;
-    max-width: 45%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--fl-fg-muted, #64748b);
-    font-size: 12px;
-  }
-  .fl-node-widget-field {
-    flex: 1;
-    min-width: 0;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-  }
+   * 块尾 8，CSS 不得增减（标题条/折叠钮/徽章样式随 NodeHeader 迁入，行块样式
+   * 随 NodePortRows/NodeWidgetRows 迁入）。 */
   /* 进度条结构位（票 28 裁定、票 33 入库；徽章位样式随 NodeHeader 迁入）：
    * fill 消费约定变量键 progress（width 吃 --fl-state-progress——键在场才渲染位，
    * CanvasNodes 模板）；几何不变——既有盒内 overlay 零高度，kernel nodeSize

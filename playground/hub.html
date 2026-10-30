@@ -340,6 +340,24 @@
       </section>
 
       <section>
+        <h2><a href="./lod.html">缩放档低配</a> <code>lod.html</code></h2>
+        <p class="hub-note">
+          全貌档的 DOM 压力面：5000 节点+约 8400 边，按 <code>viewport.scale</code>
+          自动切全量/中间/低配三档（低配只剩节点占位矩形）；选中/标题编辑/宿主点名回全量，
+          边在低配档只留骨架。两套预设（内容型/控件型）对照全量→低配 DOM 降幅门槛。
+        </p>
+        <ul>
+          <li>
+            <code>lod</code> prop opt-in（缺省关=DOM 零变化）；阈值即控制口（low≤0.3 / mid≤0.6）
+          </li>
+          <li>
+            低配块=<code>data-fl-lod='low'</code>+<code>--fl-node-cat</code> 宿主 CSS；库侧仅去阴影
+          </li>
+          <li>剔除照常决定成员；低配边无箭头/中继点/桥，端口点只给回全量节点（票 20）</li>
+        </ul>
+      </section>
+
+      <section>
         <h2><a href="./export.html">PNG·SVG 导出</a> <code>export.html</code></h2>
         <p class="hub-note">
           全图导出为自包含 SVG 串/PNG Blob（<code>controller.exportSVG()/exportPNG()</code>

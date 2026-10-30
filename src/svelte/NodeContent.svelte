@@ -3,7 +3,8 @@
    * 整块交宿主内容组件（nodeComponents[typeId]）填满——未注册=空内容区，不回退
    * 三段式（内核几何/锚点已按 content 算，回退自相矛盾）。包裹默认不吞 pointer
    * （画布拖动/框选照常）；需要交互的内容用 satelliteIsolation 自断，图片自设
-   * draggable=false。1px 边框含在节点盒内——组件根经直接子代选择器拉伸填满。 */
+   * draggable=false。1px 边框含在节点盒内——组件根经直接子代选择器拉伸填满。
+ * 票 20：`lod`（'full'|'mid'）原样透传——低配档整块不挂，故无 'low'。 */
   import type { CanvasNode } from '../kernel/index';
   import type { NodeComponent } from './node-components';
 
@@ -14,6 +15,7 @@
     width,
     height,
     readOnly = false,
+    lod = 'full',
   }: {
     node: CanvasNode;
     component: NodeComponent | undefined;
@@ -24,6 +26,9 @@
     height: number;
     /** 只读姿态（票 14 加性）：原样透传给宿主内容组件自决只读脸。 */
     readOnly?: boolean;
+    /** 缩放档（票 20，加性）：`'mid'`=中间档挂载/`'full'`=全量档；无低配档
+     * （低配不挂组件）。 */
+    lod?: 'full' | 'mid';
   } = $props();
 </script>
 
@@ -38,6 +43,7 @@
       {width}
       {height}
       {readOnly}
+      {lod}
     />
   {/if}
 </div>
