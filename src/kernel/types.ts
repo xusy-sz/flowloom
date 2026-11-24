@@ -202,6 +202,11 @@ export interface WidgetDef {
  * smoothstep=step 圆角档。对标 SF 同名四型。 */
 export type EdgeShape = 'bezier' | 'straight' | 'step' | 'smoothstep';
 
+/** 节点 chrome 档（票 04）：default=三段式（标题条+端口行+widget 行，既有）；
+ * content=富内容档（标题条恒在——节点身份优先；内容区由渲染层 nodeComponents
+ * 注册位的内容组件填满，无端口行/widget 行/折叠钮）。纯词表数据，内核只搬运。 */
+export type NodeChrome = 'default' | 'content';
+
 /** 注册表项：节点型描述（宿主数据红线的类型面——词表开放集）。 */
 export interface PortDef {
   portId: string;
@@ -221,6 +226,15 @@ export interface NodeTypeDef {
   /** 节点类别色（hex，票 22 可选声明面）：渲染层据此染节点标题带（未声明走中性
    * token——ComfyUI 全中性先例）；边框不吃类别色。词表宿主数据透传，内核只搬运。 */
   color?: string;
+  /** chrome 档（票 04 可选声明面，缺省 'default'）：'content'=富内容节点——标题条
+   * 恒在、标题条以下整块内容区交渲染层 nodeComponents 内容组件填满；无端口标签行/
+   * widget 行/折叠钮。内核据此切 nodeSize 精确档与端口锚点（内容区垂直均分），
+   * 纯数据、零 Svelte 依赖。 */
+  chrome?: NodeChrome;
+  /** 基础尺寸（票 04 可选声明面）：节点未显式带 width/height 时的尺寸来源。
+   * content 档=精确缺省（高度下限=标题条高）；default 档=派生公式的下限基础
+   * （控件最小宽/行高公式仍叠加——未声明此项的存量词表零变化）。 */
+  defaultSize?: { width: number; height: number };
   /** 出边形状（票 52 可选声明面）：**该型节点作为源时**其出边的形状（「边属性挂源」
    * 先例=类型色挂源端口 typeId）。解析优先级=词表 per-type > 全局缺省 > 'bezier'；
    * 未声明/坏字面量回退（color 同款姿态）。kernel schema 与序列化零变化——纯渲染

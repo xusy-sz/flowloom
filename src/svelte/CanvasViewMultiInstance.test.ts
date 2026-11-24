@@ -80,14 +80,14 @@ describe('CanvasView 多实例隔离（同页双画布各挂独立 controller—
   it('图互不串扰：A 落位节点只反映 A 的 DOM；自动取号各图独立（fl-1 并存不撞）', () => {
     const { a, b, teardown } = mountTwoCanvases();
     try {
-      expect(a.target.querySelectorAll('[data-fl-node]').length).toBe(2);
-      expect(b.target.querySelectorAll('[data-fl-node]').length).toBe(2);
+      expect(a.target.querySelectorAll('.fl-node[data-fl-node]').length).toBe(2);
+      expect(b.target.querySelectorAll('.fl-node[data-fl-node]').length).toBe(2);
       const placed = a.controller.placeNode('step', 300, 100);
       flushSync();
-      expect(a.target.querySelector(`[data-fl-node="${placed.id}"]`)).not.toBeNull();
-      expect(a.target.querySelectorAll('[data-fl-node]').length).toBe(3);
+      expect(a.target.querySelector(`.fl-node[data-fl-node="${placed.id}"]`)).not.toBeNull();
+      expect(a.target.querySelectorAll('.fl-node[data-fl-node]').length).toBe(3);
       // 串扰若有：B 的 DOM/状态会多出同 id 节点或翻计数
-      expect(b.target.querySelectorAll('[data-fl-node]').length).toBe(2);
+      expect(b.target.querySelectorAll('.fl-node[data-fl-node]').length).toBe(2);
       expect(b.controller.getState().nodes.map((n) => n.id)).not.toContain(placed.id);
       // 取号独立性：两 controller 各自的 id 源从 fl-1 起（若计数器住模块级则 B 会拿到 fl-2）
       const placedB = b.controller.placeNode('step', 300, 100);
@@ -129,16 +129,16 @@ describe('CanvasView 多实例隔离（同页双画布各挂独立 controller—
       firePointer(a.canvas, 'pointerdown', { button: 0, ...A_CENTER });
       firePointer(a.canvas, 'pointerup', { ...A_CENTER });
       flushSync();
-      expect(a.target.querySelector('[data-fl-node="a"]')?.classList.contains('fl-selected')).toBe(
-        true,
-      );
-      expect(b.target.querySelector('[data-fl-node="a"]')?.classList.contains('fl-selected')).toBe(
-        false,
-      );
+      expect(
+        a.target.querySelector('.fl-node[data-fl-node="a"]')?.classList.contains('fl-selected'),
+      ).toBe(true);
+      expect(
+        b.target.querySelector('.fl-node[data-fl-node="a"]')?.classList.contains('fl-selected'),
+      ).toBe(false);
       a.canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
       flushSync();
-      expect(a.target.querySelector('[data-fl-node="a"]')).toBeNull();
-      expect(b.target.querySelector('[data-fl-node="a"]')).not.toBeNull();
+      expect(a.target.querySelector('.fl-node[data-fl-node="a"]')).toBeNull();
+      expect(b.target.querySelector('.fl-node[data-fl-node="a"]')).not.toBeNull();
     } finally {
       teardown();
     }
@@ -150,18 +150,18 @@ describe('CanvasView 多实例隔离（同页双画布各挂独立 controller—
       a.controller.placeNode('step', 300, 100);
       b.controller.placeNode('step', 300, 100);
       flushSync();
-      expect(a.target.querySelectorAll('[data-fl-node]').length).toBe(3);
-      expect(b.target.querySelectorAll('[data-fl-node]').length).toBe(3);
+      expect(a.target.querySelectorAll('.fl-node[data-fl-node]').length).toBe(3);
+      expect(b.target.querySelectorAll('.fl-node[data-fl-node]').length).toBe(3);
       expect(a.controller.undo()).toBe(true);
       flushSync();
-      expect(a.target.querySelectorAll('[data-fl-node]').length).toBe(2);
+      expect(a.target.querySelectorAll('.fl-node[data-fl-node]').length).toBe(2);
       // B 的编辑原地不动
-      expect(b.target.querySelectorAll('[data-fl-node]').length).toBe(3);
+      expect(b.target.querySelectorAll('.fl-node[data-fl-node]').length).toBe(3);
       // A 栈已空再 undo=false；B 仍有一档可回
       expect(a.controller.undo()).toBe(false);
       expect(b.controller.undo()).toBe(true);
       flushSync();
-      expect(b.target.querySelectorAll('[data-fl-node]').length).toBe(2);
+      expect(b.target.querySelectorAll('.fl-node[data-fl-node]').length).toBe(2);
     } finally {
       teardown();
     }
@@ -198,17 +198,17 @@ describe('CanvasView 多实例隔离（同页双画布各挂独立 controller—
       const view = mount(CanvasView, { target, props: { controller: a.controller } });
       flushSync();
       try {
-        expect(target.querySelector(`[data-fl-node="${placed.id}"]`)).not.toBeNull();
-        expect(target.querySelector('[data-fl-node="a"]')?.classList.contains('fl-selected')).toBe(
-          true,
-        );
+        expect(target.querySelector(`.fl-node[data-fl-node="${placed.id}"]`)).not.toBeNull();
+        expect(
+          target.querySelector('.fl-node[data-fl-node="a"]')?.classList.contains('fl-selected'),
+        ).toBe(true);
         expect((target.querySelector('.fl-world') as HTMLElement).style.transform).toContain(
           `scale(${vp.scale}`,
         );
         // 重挂后 undo 链照常（订阅重建）
         expect(a.controller.undo()).toBe(true);
         flushSync();
-        expect(target.querySelector(`[data-fl-node="${placed.id}"]`)).toBeNull();
+        expect(target.querySelector(`.fl-node[data-fl-node="${placed.id}"]`)).toBeNull();
       } finally {
         unmount(view);
         target.remove();

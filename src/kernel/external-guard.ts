@@ -78,12 +78,18 @@ function assertCollection(
   }
 }
 
-/** 节点项呈现派生字段（票 58 定向提示）：宽高/折叠由词表+几何单源派生，不由外部门写入。 */
-const NODE_DERIVED_FIELDS: ReadonlySet<string> = new Set(['width', 'height', 'collapsed']);
+/** 节点项呈现派生字段（票 58 定向提示；票 04 收窄）：宽高已对 content 档开放
+ * （形状层合法、类型裁决在应用路），折叠仍由词表/视图派生，不由外部门写入。 */
+const NODE_DERIVED_FIELDS: ReadonlySet<string> = new Set(['collapsed']);
 
 export function assertNodeChange(raw: unknown, at: string): void {
   if (!isPlainObject(raw)) throw new Error(`变更单形状坏：${at} 须为对象（改递条目对象）`);
-  assertKnownKeys(raw, at, ['id', 'typeId', 'data', 'x', 'y', 'near'], NODE_DERIVED_FIELDS);
+  assertKnownKeys(
+    raw,
+    at,
+    ['id', 'typeId', 'data', 'x', 'y', 'width', 'height', 'near', 'below'],
+    NODE_DERIVED_FIELDS,
+  );
   assertId(raw.id, `${at}.id`);
   if (raw.typeId !== undefined) assertString(raw.typeId, `${at}.typeId`);
   if (raw.data !== undefined && !isPlainObject(raw.data)) {
@@ -91,7 +97,34 @@ export function assertNodeChange(raw: unknown, at: string): void {
   }
   if (raw.x !== undefined) assertFinite(raw.x, `${at}.x`);
   if (raw.y !== undefined) assertFinite(raw.y, `${at}.y`);
+  assertSizeFields(raw, at);
   if (raw.near !== undefined) assertString(raw.near, `${at}.near`);
+  if (raw.below !== undefined) assertId(raw.below, `${at}.below`);
+  assertPlacementExclusive(raw, at);
+}
+
+/** 宽高形状（票 04）：正有限数——类型档位裁决在应用路（default 档携宽高由
+ * external.ts 抛教学错），守卫只验几何形状。 */
+function assertSizeFields(raw: Record<string, unknown>, at: string): void {
+  if (raw.width !== undefined) assertPositive(raw.width, `${at}.width`);
+  if (raw.height !== undefined) assertPositive(raw.height, `${at}.height`);
+}
+
+/** 落位提示互斥（票 16 §2）：near×below 与 y×below 同递=宿主矛盾——below 的 y 恒
+ * 从锚底算、near 是另一档提示，同时给出说明宿主以为两条路能叠加。 */
+function assertPlacementExclusive(raw: Record<string, unknown>, at: string): void {
+  if (raw.near !== undefined && raw.below !== undefined) {
+    throw new Error(
+      `变更单形状坏：${at} near 与 below 互斥（落位提示二选一：near=锚右缘一步、` +
+        `below=锚正下方）——请去掉其一`,
+    );
+  }
+  if (raw.y !== undefined && raw.below !== undefined) {
+    throw new Error(
+      `变更单形状坏：${at} y 与 below 互斥（below 的 y 恒从锚底算）——` +
+        `要钉 y 请 x+y 走坐标档，否则去掉 y`,
+    );
+  }
 }
 
 export function assertEdgeChange(raw: unknown, at: string): void {
@@ -120,7 +153,7 @@ function assertPortRef(raw: unknown, at: string): void {
 }
 
 /** 未知字段拒绝（笔误面）：已知键集外的字段大声报错——静默吞=猜着修。命中呈现
- * 派生字段名单（width/height/collapsed）时给定向指引（票 58——尺寸由词表派生不外摄）。 */
+ * 派生字段名单（collapsed）时给定向指引（票 58——折叠由词表/视图派生不外摄）。 */
 function assertKnownKeys(
   raw: Record<string, unknown>,
   at: string,
@@ -131,7 +164,7 @@ function assertKnownKeys(
     if (allowed.includes(key)) continue;
     if (derivedFields?.has(key)) {
       throw new Error(
-        `变更单形状坏：${at} 未知字段「${key}」（宽高/折叠是词表派生的呈现字段不由外摄——字段∈${allowed.join('/')}）`,
+        `变更单形状坏：${at} 未知字段「${key}」（折叠是词表派生的呈现字段不由外摄——字段∈${allowed.join('/')}）`,
       );
     }
     throw new Error(
@@ -153,6 +186,14 @@ function assertString(raw: unknown, at: string): void {
 function assertFinite(raw: unknown, at: string): void {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) {
     throw new Error(`变更单形状坏：${at} 须为有限数（改递有限数值）`);
+  }
+}
+
+/** 宽高形状（票 04）：正有限数——零/负数宽高是坏几何，不猜着修（类型档位裁决在
+ * 应用路：default 档携宽高由 external.ts 抛教学错）。 */
+function assertPositive(raw: unknown, at: string): void {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
+    throw new Error(`变更单形状坏：${at} 须为正有限数（改递 >0 的数——宽高是节点几何）`);
   }
 }
 

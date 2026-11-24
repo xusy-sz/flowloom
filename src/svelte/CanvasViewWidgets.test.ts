@@ -73,13 +73,13 @@ function mountView(
     controller,
     target,
     canvas: target.querySelector('.fl-canvas')!,
-    nodeBox: (id) => target.querySelector(`[data-fl-node="${id}"]`),
+    nodeBox: (id) => target.querySelector(`.fl-node[data-fl-node="${id}"]`),
     widgetRow: (id, name) =>
-      target.querySelector(`[data-fl-node="${id}"] [data-fl-widget="${name}"]`),
+      target.querySelector(`.fl-node[data-fl-node="${id}"] [data-fl-widget="${name}"]`),
     controlOf: (id, name) =>
-      target.querySelector(`[data-fl-node="${id}"] [data-fl-widget="${name}"] input,
-        [data-fl-node="${id}"] [data-fl-widget="${name}"] select,
-        [data-fl-node="${id}"] [data-fl-widget="${name}"] textarea`),
+      target.querySelector(`.fl-node[data-fl-node="${id}"] [data-fl-widget="${name}"] input,
+        .fl-node[data-fl-node="${id}"] [data-fl-widget="${name}"] select,
+        .fl-node[data-fl-node="${id}"] [data-fl-widget="${name}"] textarea`),
     teardown: () => {
       unmount(instance);
       target.remove();

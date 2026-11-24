@@ -2,37 +2,36 @@
  * 函数面。变更单=分栏信封（节点/边/组三集各「新增修改列 upsert+删除编号列
  * remove」——显式删缺位不隐含删）；undo 边界（恒零快照+快照栈再锚）归门面
  * external-actions.ts，本模块零状态。
- * 字段政策（裁 5——外部写语义不写手艺）：data 整包替换（缺省读 {}——信封权威，
- * 宿主不想改就不递该节点）、typeId 既有节点恒不换（换型表达法=宿主删旧加新两张
- * 单）、几何视图字段（x/y/宽高/折叠）既有节点恒不写、边连通可写拐点恒不写（换端
+ * 字段政策（裁 5——外部写语义不写手艺；票 04 定向修订）：data 整包替换（缺省读 {}——
+ * 信封权威，宿主不想改就不递该节点）、typeId 既有节点恒不换（换型表达法=宿主删旧加新
+ * 两张单）、x/y 既有节点恒不写、**宽高仅 content 档可写**（新客+既有——富内容节点
+ * 几何归宿主；default 档尺寸仍词表派生：严格路抛教学错、resilient 路跳尺寸仍应用
+ * data）、折叠恒不写、边连通可写拐点恒不写（换端
  * 点旧拐点随旧边消亡——对齐既有改连「删旧边建新边」语义）、组=成员名单可写框几
  * 何自动（成员包围盒+GROUP_PADDING，偷员互斥/组空即散沿票 09 规矩）。
- * 新节点落位三级阶梯（裁 4）：坐标照用（x/y=存储坐标左上角）→「近旁」提示
- * （near=锚节点 id 运单说明——只在递单这一刻存在，不落节点身；落点=锚右缘一步
- * 垂直居中锚心、被占沿 +x 步进）→确定性默认（内容包围盒右外缘一步垂直居中、空
- * 图落原点；同态同单重放恒同、镜头无关）。报错只留给形状坏与目标缺位，不为缺
- * 坐标报错（缺坐标走阶梯）。
+ * 新节点落位四级阶梯（裁 4，票 16 插 below）：坐标照用（x/y=存储坐标左上角）→
+ * 「正下方」（below：锚底+AUTO_LAYOUT_GAP_Y、左缘对齐、x 可覆写；允许重叠、缺锚
+ * 降档）→「近旁」（near 既有算法不变）→确定性默认（包围盒右外缘一步垂直居中、
+ * 空图原点；同态同单重放恒同、镜头无关）。below/near 皆运单说明：只在递单这一刻
+ * 存在，不落节点身/undo/semanticHash；报错只留形状坏与目标缺位（缺坐标走阶梯）。
  * 辖域=根容器三集（裁 6——子图覆盖候票）：子图容器居民 id 与 upsert 冲突
  * fail-loud、remove 缺位静默幂等；保留型节点（占位/代理）与挂其上的边是画布机器
  * 面——不得铸造/涂写（fail-loud），组写入保留型成员随旧籍保留（真源不识机器面）。
  * 应用序=先 remove（节点级联边/组）后 upsert（节点→边→组）；同栏 upsert∩remove
  * 属宿主矛盾由形状守卫拒。形状守卫（票 28 同款纪律）大声报错指明字段路径。 */
-import type { CanvasEdge, CanvasGraphState, CanvasGroup, PortRef } from './types';
+import type { CanvasEdge, CanvasGraphState, CanvasGroup, CanvasNode, PortRef } from './types';
 import type { DefSource } from './geometry';
 import { nodesBounding } from './geometry';
-import {
-  addEdge,
-  addNode,
-  edgeById,
-  nodeById,
-  removeNodes,
-  samePortRef,
-  withoutMembers,
-} from './graph';
+import { addEdge, addNode, edgeById, nodeById, samePortRef, withoutMembers } from './graph';
 import { GROUP_PADDING, groupById } from './group';
 import { globalEdgeIds, globalNodeIds, isReservedNode } from './subgraph-ports';
 import { assertChangeSet } from './external-guard';
 import { externalNode } from './external-place';
+import { patchExistingNode, withPatchedNode } from './external-node-patch';
+import { isReservedMember, removeExternal } from './external-remove';
+
+/** data 深比较（单点实现已迁 data-equal.ts——此处 re-export 保公共面）。 */
+export { dataEquals } from './data-equal';
 
 /** 变更单分栏（三集同构）：新增修改列+删除编号列（显式删，缺位不隐含删）。 */
 export interface ExternalCollection<TUpsert> {
@@ -41,15 +40,21 @@ export interface ExternalCollection<TUpsert> {
 }
 
 /** 节点单：新节点 typeId 必填（既有节点恒不消费——typeId 恒不换）；data 整包替换
- * （缺省读 {}）；x/y=新节点存储坐标（阶梯第 1 档，既有节点恒不写）；near=「近旁」
- * 提示（阶梯第 2 档运单说明：锚节点 id，落位完成即弃）。 */
+ * （缺省读 {}）；x/y=新节点存储坐标（阶梯第 1 档，既有节点恒不写）；width/height=
+ * 显式尺寸（票 04——仅 content 档词表型可写：新客入存储形并供落位阶梯吃，既有节点
+ * 写尺寸；default 档型携宽高严格路抛教学错、resilient 路跳尺寸仍应用 data）；near=
+ * 「近旁」提示（阶梯第 3 档运单说明：锚节点 id，落位完成即弃）；below=「正下方」
+ * 提示（第 2 档：锚底+间隙、左缘对齐、x 可被宿主覆写；与 near/y 互斥，落位完成即弃）。 */
 export interface ExternalNodeChange {
   id: string;
   typeId?: string;
   data?: Record<string, unknown>;
   x?: number;
   y?: number;
+  width?: number;
+  height?: number;
   near?: string;
+  below?: string;
 }
 
 /** 边单：连通可写（改道正路）；拐点恒不写。 */
@@ -93,71 +98,8 @@ export function applyExternalChangeSet(
   return upsertGroups(source, next, changes.groups?.upsert ?? [], resilient);
 }
 
-/** 删除列先行（节点级联边/组面——graph.ts 单实现；边/组删除列叠在级联结果上）；
- * 缺位=静默 no-op（真源销账幂等）；保留型占位与挂其上的机器边不得经外部门销账
- * （真源不识画布机器面——静默级联毁子图组织不可撤销）：严格路 fail-loud、
- * resilient 路剔出该 id 余照删。 */
-function removeExternal(
-  graph: CanvasGraphState,
-  changes: ExternalChangeSet,
-  resilient: boolean,
-): CanvasGraphState {
-  const nodeIds = filterRemovable(
-    changes.nodes?.remove ?? [],
-    (id) => isReservedMember(graph, id),
-    'nodes.remove',
-    resilient,
-  );
-  const base = nodeIds.size > 0 ? removeNodes(graph, nodeIds) : graph;
-  const edgeIds = filterRemovable(
-    changes.edges?.remove ?? [],
-    machineEdgeOf(graph),
-    'edges.remove',
-    resilient,
-  );
-  const edges = withoutIds(base.edges, edgeIds, (e) => e.id);
-  const groups = withoutIds(base.groups, new Set(changes.groups?.remove ?? []), (g) => g.id);
-  if (edges === base.edges && groups === base.groups) return base;
-  return { ...base, edges, groups };
-}
-
-/** 删除列保留型守卫（单实现：节点面=占位销账级联毁子图记录、边面=机器边销账拆
- * 边界配对）——严格路 fail-loud 指明 id、resilient 路剔出保留型余照删。 */
-function filterRemovable(
-  ids: readonly string[],
-  offending: (id: string) => boolean,
-  column: string,
-  resilient: boolean,
-): ReadonlySet<string> {
-  const hit = ids.filter(offending);
-  if (hit.length === 0) return new Set(ids);
-  if (!resilient) {
-    throw new Error(
-      `变更单 ${column}：保留型不得经外部门销账（${hit.join('、')}）` +
-        `——子图占位/代理是画布机器面，名单请自剥离（删子图走画布内删占位）`,
-    );
-  }
-  return new Set(ids.filter((id) => !hit.includes(id)));
-}
-
-/** 机器边判定（任一端挂保留型节点——子图边界配对的内侧/外侧两条腿）。 */
-function machineEdgeOf(graph: CanvasGraphState): (id: string) => boolean {
-  return (id) => {
-    const edge = edgeById(graph, id);
-    return (
-      edge !== undefined &&
-      (isReservedMember(graph, edge.from.nodeId) || isReservedMember(graph, edge.to.nodeId))
-    );
-  };
-}
-
-/** 按 id 集过滤（无命中保原数组引用——no-op 契约）。 */
-function withoutIds<T>(items: T[], ids: ReadonlySet<string>, idOf: (item: T) => string): T[] {
-  if (!items.some((item) => ids.has(idOf(item)))) return items;
-  return items.filter((item) => !ids.has(idOf(item)));
-}
-
-/** 节点 upsert：既有=纯 data 整包替换（同值保引用），保留型拒绝涂写；新客=阶梯落位。 */
+/** 节点 upsert：既有=data 整包替换+content 档宽高写入（同值保引用）；保留型拒绝
+ * 涂写；新客=阶梯落位（external-node-patch.ts 分持既有写入裁决）。 */
 function upsertNodes(
   source: DefSource,
   graph: CanvasGraphState,
@@ -172,19 +114,33 @@ function upsertNodes(
       continue;
     }
     if (isReservedNode(existing)) {
-      if (resilient) continue;
-      throw new Error(
-        `变更单 nodes.upsert「${entry.id}」：保留型节点不得经外部门涂写（${existing.typeId}）` +
-          `——真源请勿混入画布生成的占位/代理 id`,
-      );
+      next = rejectReservedWrite(next, existing, entry, resilient);
+      continue;
     }
-    const data = { ...(entry.data ?? {}) }; // 浅拷贝防宿主对象别名（不可变值语义）
-    if (dataEquals(existing.data, data)) continue; // 同值 no-op：幂等重放同引用
-    next = {
-      ...next,
-      nodes: next.nodes.map((n) => (n.id === entry.id ? { ...n, data } : n)),
-    };
+    next = withPatchedNode(next, existing, patchExistingNode(source, existing, entry, resilient));
   }
+  return next;
+}
+
+/** 保留型节点写入拒绝（严格路 fail-loud；resilient 栈再锚路跳过该条）。 */
+function rejectReservedWrite(
+  graph: CanvasGraphState,
+  existing: CanvasNode,
+  entry: ExternalNodeChange,
+  resilient: boolean,
+): CanvasGraphState {
+  if (resilient) return graph;
+  throw new Error(
+    `变更单 nodes.upsert「${entry.id}」：保留型节点不得经外部门涂写（${existing.typeId}）` +
+      `——真源请勿混入画布生成的占位/代理 id`,
+  );
+}
+
+/** 剥宽高（resilient 路 default 档新客照落——尺寸不设信）。 */
+function withoutSize(entry: ExternalNodeChange): ExternalNodeChange {
+  const next = { ...entry };
+  delete next.width;
+  delete next.height;
   return next;
 }
 
@@ -217,7 +173,27 @@ function addExternalNode(
         `——fl: 前缀归画布，请用宿主词表 typeId`,
     );
   }
-  return addNode(graph, externalNode(source, graph, entry, entry.typeId));
+  const sized = newSizeEntry(source, entry, entry.typeId, resilient);
+  return addNode(graph, externalNode(source, graph, sized, entry.typeId));
+}
+
+/** 新客尺寸裁决（票 04 §6）：content 档=尺寸入存储形；default 档严格路抛教学错、
+ * resilient 路剥尺寸仍落节点与 data。形状（正有限数）由守卫先行。 */
+function newSizeEntry(
+  source: DefSource,
+  entry: ExternalNodeChange,
+  typeId: string,
+  resilient: boolean,
+): ExternalNodeChange {
+  const sized = entry.width !== undefined || entry.height !== undefined;
+  if (!sized || source.registry.lookup(typeId)?.chrome === 'content') return entry;
+  if (!resilient) {
+    throw new Error(
+      `变更单 nodes.upsert「${entry.id}」：新建节点携宽高但类型「${typeId}」不是 content 档` +
+        `——宽高只对富内容节点开放；改词表项声明 chrome:'content'，或改用 defaultSize`,
+    );
+  }
+  return withoutSize(entry);
 }
 
 /** 边 upsert：既有同端点=同引用；换端点=替换且旧拐点消亡；新边端点须在根容器。
@@ -280,11 +256,6 @@ function edgeApplicable(
 
 function rootNodeExists(graph: CanvasGraphState, nodeId: string): boolean {
   return graph.nodes.some((n) => n.id === nodeId);
-}
-
-function isReservedMember(graph: CanvasGraphState, nodeId: string): boolean {
-  const node = nodeById(graph, nodeId);
-  return node !== undefined && isReservedNode(node);
 }
 
 /** 组 upsert：名单过滤（死 id 剔除+保留型随旧籍保留）→真源名单空=组空即散（新组
@@ -374,23 +345,4 @@ function writeGroup(
 function withoutGroup(graph: CanvasGraphState, groupId: string): CanvasGraphState {
   if (!graph.groups.some((g) => g.id === groupId)) return graph;
   return { ...graph, groups: graph.groups.filter((g) => g.id !== groupId) };
-}
-
-/** 深比较（data 幂等判定）：对象键序无关递归、数组保序。 */
-export function dataEquals(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
-  if (Array.isArray(a) || Array.isArray(b)) return arrayEquals(a, b);
-  return recordEquals(a as Record<string, unknown>, b as Record<string, unknown>);
-}
-
-function arrayEquals(a: unknown, b: unknown): boolean {
-  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-  return a.every((item, i) => dataEquals(item, b[i]));
-}
-
-function recordEquals(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) => key in b && dataEquals(a[key], b[key]));
 }

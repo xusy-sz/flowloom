@@ -85,9 +85,9 @@ describe('CanvasView 组框渲染（票 09）', () => {
       firePointer(f.canvas, 'pointerdown', { button: 0, ...ON_BOX_GAP });
       flushSync();
       expect(f.controller.getSelectionState().selected).toEqual(new Set(['a', 'b']));
-      expect(f.target.querySelector('[data-fl-node="a"]')?.classList.contains('fl-selected')).toBe(
-        true,
-      );
+      expect(
+        f.target.querySelector('.fl-node[data-fl-node="a"]')?.classList.contains('fl-selected'),
+      ).toBe(true);
       expect(f.groupBox()?.classList.contains('fl-group-selected')).toBe(true);
       firePointer(f.canvas, 'pointerup', ON_BOX_GAP);
       flushSync();
@@ -194,7 +194,7 @@ describe('CanvasView 组拖动与级联（票 09）——真事件路', () => {
       flushSync();
       fireKey(f.canvas, { key: 'Delete' });
       flushSync();
-      expect(f.target.querySelectorAll('[data-fl-node]')).toHaveLength(0);
+      expect(f.target.querySelectorAll('.fl-node[data-fl-node]')).toHaveLength(0);
       expect(f.groupBox()).toBeNull();
     } finally {
       f.teardown();

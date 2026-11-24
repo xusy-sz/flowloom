@@ -1,0 +1,79 @@
+/** CanvasView props 声明面（票 13 落地后外置，守 400 行红线）：props 是唯一枢纽，
+ * 后续能力（富节点/动画/只读/剔除/缩放档/抬升）持续加键——类型块住独立模块，
+ * 根组件只留解构与接线。全部为视觉/呈现旁挂面先例（edgeShape / edgeJump /
+ * nodeStates 同款）：不进图数据、undo、序列化、semanticHash。 */
+import type { CanvasController } from './controller';
+import type { ContextMenuItemsSource } from './context-menu';
+import type { FocusSet } from './focus-props';
+import type { CanvasLabels } from './labels';
+import type { LodProp } from './lod-props';
+import type { LiftProp } from './lift-props';
+import type { NodeComponent } from './node-components';
+import type { NodeState } from './node-states';
+import type { WidgetComponent } from './widgets';
+import type { AnimationConfig, ConnectionRules, EdgeShape, NodeLockInput } from '../kernel/index';
+
+/** CanvasView 全量 props。 */
+export interface CanvasViewProps {
+  controller: CanvasController;
+  /** 自定义 widget 注册位（kind→组件，词表项 kind 指名）——节点体控件覆盖
+   * （票 21；PropertiesPanel 同形贯入——两入口同一覆盖面）。 */
+  widgetComponents?: Record<string, WidgetComponent>;
+  /** 富内容节点组件注册位（typeId→组件，票 04）：词表 `chrome:'content'` 型的
+   * 内容区由该组件填满（标题条仍由库渲染）；未注册=空内容区，不回退三段式。 */
+  nodeComponents?: Record<string, NodeComponent>;
+  /** 右键菜单 items 注入源（票 31）：getItems 回调为主+静态数组糖，库零预置项；未注入=opt-out 原生菜单。 */
+  contextMenuItems?: ContextMenuItemsSource;
+  /** 节点状态袋（票 33）：nodeId→{data,vars} 双轨透传落节点根（零 kernel/undo 污染）。 */
+  nodeStates?: Record<string, NodeState>;
+  /** 结构面锁单（票 36）：谓词+编号集两形取并贯入 controller（旁边声明零快照）。 */
+  nodeLocks?: NodeLockInput;
+  /** 连接校验单（票 51）：谓词+矩阵两形 AND 贯入 controller（旁边声明零快照）。 */
+  connectionRules?: ConnectionRules;
+  /** 边形状全局缺省（票 52）：词表 per-type 覆盖优先；缺省 'bezier' 零行为变化。 */
+  edgeShape?: EdgeShape;
+  /** 跨线桥开关（票 53）：边-边交叉处半圆弧跳过；缺省 false 零行为变化
+   * （纯图面风格约定——不进词表不进 kernel，箭头面同档）。 */
+  edgeJump?: boolean;
+  /** 库产 aria-label 词表覆写（票 50）：画布根/折叠钮两态——缺省中文零行为变化。 */
+  labels?: CanvasLabels;
+  /** 聚焦/调暗集（票 13）：纯呈现旁挂；不传/null=关闭，空集=旗标亮零标记。 */
+  focus?: FocusSet | null;
+  /** 只读姿态（票 14，票 08 定稿）：controller 旁挂槽的声明式绑定——undefined=
+   * 不表态、不碰槽（不会冲掉宿主先前 setReadOnly(true)）；true/false=挂载与变更
+   * 时写槽，卸载或变回 undefined 复位 false。**不要与手调 controller.setReadOnly
+   * 混用**（同一槽两套写入语义）。只读下保留看与导航（点选/框选/缩放/平移/右键
+   * 宿主项/键盘导航/订阅通知），拦用户发起的一切图写入；程序化写面恒放行。
+   * 画布根只给 `data-fl-read-only="true"`（仅 true 时出现；零内建 CSS/变量）。 */
+  readOnly?: boolean;
+  /** 动画配置（票 12，05 §2）：纯数据、可序列化、带 version；**不传=06 全套缺省**
+   * （用户可直接 `applyExternal(g, { animate: true })` 就跑起来），关是
+   * `mode:'none'`，不是「不传 prop」。改 prop 只影响下一次 run（过渡参数在开始那刻
+   * 求值并缓存）。与 edgeShape/edgeJump 同款视觉旁挂面：不进图数据/undo/序列化/
+   * semanticHash。 */
+  animation?: AnimationConfig;
+  /** 视口剔除（票 15，09 §1）：缺省/不传=关（DOM 与无剔除时一致）；`true`=全套
+   * 缺省；对象档改保留圈与宿主常驻项。只压 DOM 挂载——图模型/nodeStates 袋/导出/
+   * 命中/选区/undo/序列化零影响。 */
+  cull?: boolean | CullOptions;
+  /** 缩放档低配渲染（票 20，19 §1）：不传/`false`=关（DOM 逐字同今天，无
+   * `data-fl-lod`）；`true`=三档缺省（low≤0.3 / mid≤0.6）；对象档改阈值、宿主
+   * 点名恒全量 id 与 `selectionFull`（缺省 true）。按 `viewport.scale` 自动切档，
+   * 阈值即控制口（无 mode 枚举；无 controller 面）。纯呈现旁挂：不进图数据/
+   * undo/序列化/semanticHash；与剔除正交（剔除定成员，LOD 定保真度）。 */
+  lod?: LodProp;
+  /** 抬升查看（票 22，21 §1/§3/§5）：不传/`false`=关（DOM 逐字同今天、无
+   * `data-fl-lift*`）；`true`=缺省上限框 560×420（含标题条）+ margin 24；对象档
+   * `maxSize`/`margin`。只读姿态下双击/Enter（`fl:activate-selection`）内建开
+   * content 档细节卡；可编辑画布只走 `controller.lift(id)`。纯呈现旁挂：卡片
+   * 不进图数据/undo/序列化/semanticHash/导出/挂载计数；liftedId 侧车在 controller。 */
+  lift?: LiftProp;
+}
+
+/** 视口剔除选项（票 15，09 §1）。 */
+export interface CullOptions {
+  /** 视口外保留圈，**屏幕 px**（所有缩放档一致），缺省 200；clamp [0,2000]。 */
+  overscanPx?: number;
+  /** 宿主强制挂载的节点/边 id（常驻项——宿主自管语义；同时匹配两个命名空间）。 */
+  pinnedIds?: readonly string[];
+}

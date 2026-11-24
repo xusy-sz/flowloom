@@ -53,7 +53,7 @@ function mountChain(): Mounted {
     controller,
     target,
     canvas: target.querySelector('.fl-canvas')!,
-    node: (id) => target.querySelector(`[data-fl-node="${id}"]`),
+    node: (id) => target.querySelector(`.fl-node[data-fl-node="${id}"]`),
     crumb: (id) => target.querySelector(`[data-fl-crumb="${id}"]`),
     teardown: () => {
       unmount(instance);
@@ -140,7 +140,8 @@ describe('CanvasView Ctrl+Shift+E 转换端到端（票 10）', () => {
       expect(f.controller.getState().subgraphs).toEqual([]);
       select(f, ['b']);
       pressConvert(f);
-      const holderCount = () => f.target.querySelectorAll('[data-fl-type="fl:subgraph"]').length;
+      const holderCount = () =>
+        f.target.querySelectorAll('.fl-node[data-fl-type="fl:subgraph"]').length;
       expect(holderCount()).toBe(1);
       pressConvert(f, true); // repeat
       expect(f.controller.getSelectionState().selected).toEqual(new Set(['fls-1'])); // 未再转换
@@ -168,7 +169,7 @@ describe('CanvasView 进入/退出与面包屑（票 10）', () => {
       expect(f.node('b')).not.toBeNull();
       expect(f.node('a')).toBeNull(); // 父层不可见
       const proxies = f.target.querySelectorAll(
-        '[data-fl-type="fl:subgraph-input"], [data-fl-type="fl:subgraph-output"]',
+        '.fl-node[data-fl-type="fl:subgraph-input"], .fl-node[data-fl-type="fl:subgraph-output"]',
       );
       expect(proxies).toHaveLength(2); // 入口+出口代理
       expect(f.target.querySelector('[data-fl-breadcrumb]')).not.toBeNull();

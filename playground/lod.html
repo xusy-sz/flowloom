@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>flowloom 缩放档低配压力页</title>
+    <style>
+      html,
+      body,
+      #app {
+        margin: 0;
+        height: 100%;
+      }
+      #app {
+        position: relative;
+      }
+      /* 演示条/读数面（票 24 token 化：色走库 token 随主题翻） */
+      .fl-demo-bar {
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        z-index: 6;
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        flex-wrap: wrap;
+        max-width: calc(100% - 16px);
+        padding: 4px 8px;
+        border: 1px solid var(--fl-panel-border, #e2e8f0);
+        border-radius: 6px;
+        background: var(--fl-panel-bg, #fff);
+        box-shadow: 0 1px 2px rgb(15 23 42 / 8%);
+        font:
+          13px/1.6 system-ui,
+          sans-serif;
+        color: var(--fl-fg, #334155);
+      }
+      .fl-demo-bar button,
+      .fl-demo-bar select {
+        padding: 2px 8px;
+        border: 1px solid transparent;
+        border-radius: 4px;
+        font: inherit;
+        cursor: pointer;
+        background: none;
+        color: inherit;
+      }
+      .fl-demo-bar button:hover,
+      .fl-demo-bar select:hover {
+        background: color-mix(in srgb, var(--fl-selection, #2563eb) 12%, transparent);
+      }
+      .fl-demo-bar button[data-on='true'] {
+        color: var(--fl-selection, #2563eb);
+        font-weight: 600;
+      }
+      .fl-demo-bar input[type='range'] {
+        width: 110px;
+      }
+      .fl-demo-bar label {
+        display: inline-flex;
+        gap: 4px;
+        align-items: center;
+        white-space: nowrap;
+      }
+      .fl-demo-bar a {
+        padding: 2px 8px;
+        border: 1px solid var(--fl-panel-border, #e2e8f0);
+        border-radius: 4px;
+        color: var(--fl-fg, #334155);
+        text-decoration: none;
+      }
+      .fl-demo-bar a:hover {
+        border-color: var(--fl-selection, #2563eb);
+        color: var(--fl-selection, #2563eb);
+      }
+      .fl-demo-stats {
+        position: absolute;
+        bottom: 8px;
+        left: 8px;
+        z-index: 6;
+        padding: 4px 10px;
+        border: 1px solid var(--fl-panel-border, #e2e8f0);
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--fl-panel-bg, #fff) 92%, transparent);
+        box-shadow: 0 1px 2px rgb(15 23 42 / 8%);
+        font:
+          12px/1.7 ui-monospace,
+          monospace;
+        color: var(--fl-fg, #475569);
+        white-space: pre;
+      }
+      /* 宿主低配块配方（19 §3：库只给 data-fl-lod + --fl-node-cat，视觉全宿主） */
+      .fl-node[data-fl-lod='low'] {
+        border-color: color-mix(in srgb, var(--fl-node-cat, #64748b) 55%, transparent);
+        background: color-mix(in srgb, var(--fl-node-cat, #64748b) 12%, white);
+      }
+      .fl-node[data-fl-lod='low'][data-fl-type='task'] {
+        background: color-mix(in srgb, var(--fl-node-cat, #2563eb) 18%, white);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="./lod-demo.js"></script>
+  </body>
+</html>

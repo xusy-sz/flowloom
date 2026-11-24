@@ -1,0 +1,296 @@
+/* 观察窗验收页（票 17）·宿主 CSS（载体非库面）：壳层走库 token 随浅深主题翻；
+ * 聚焦/调暗、低配块、抬升景深、只读光标全部是宿主自己的配方——库只给 data 属性。
+ * 选择器带 #app 前缀提特异度，压过库 scoped 样式的平局（票 28 demo 实证）。 */
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--fl-canvas-bg, #f6f7f9);
+  color: var(--fl-fg, #334155);
+  font:
+    13px/1.6 system-ui,
+    sans-serif;
+}
+
+/* ============ 演示条 ============ */
+.obs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--fl-panel-border, #e2e8f0);
+  background: var(--fl-panel-bg, #fff);
+  font-size: 12px;
+}
+.obs-bar strong {
+  margin-right: 4px;
+  font-size: 13px;
+}
+.obs-bar button,
+.obs-bar a {
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+}
+.obs-bar button:hover,
+.obs-bar a:hover {
+  background: color-mix(in srgb, var(--fl-selection, #2563eb) 12%, transparent);
+}
+.obs-bar button[aria-pressed='true'] {
+  color: var(--fl-selection, #2563eb);
+  font-weight: 600;
+}
+.obs-bar a.fl-hub-link {
+  border-color: var(--fl-panel-border, #e2e8f0);
+}
+.obs-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--fl-panel-border, #e2e8f0);
+}
+
+/* ============ 主区 ============ */
+.obs-main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.obs-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  border-right: 1px solid var(--fl-panel-border, #e2e8f0);
+}
+#fl-canvas {
+  position: absolute;
+  inset: 0;
+}
+.obs-flight {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--fl-panel-border, #e2e8f0);
+  border-radius: 999px;
+  background: var(--fl-panel-bg, #fff);
+  box-shadow: 0 2px 10px rgb(15 23 42 / 14%);
+  transform: translateX(-50%);
+}
+.obs-flight button {
+  padding: 3px 12px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.obs-flight button:hover {
+  background: color-mix(in srgb, var(--fl-selection, #2563eb) 14%, transparent);
+  color: var(--fl-selection, #2563eb);
+}
+.obs-status {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 6;
+  max-width: calc(100% - 16px);
+  padding: 3px 10px;
+  border: 1px solid var(--fl-panel-border, #e2e8f0);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--fl-panel-bg, #fff) 92%, transparent);
+  color: var(--fl-fg-muted, #64748b);
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ============ 侧栏 ============ */
+.obs-side {
+  display: flex;
+  flex: 0 0 360px;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 18px;
+  overflow-y: auto;
+  background: var(--fl-panel-bg, #fff);
+}
+.obs-crumb-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.obs-kicker {
+  color: var(--fl-fg-muted, #64748b);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+#fl-crumb {
+  flex: 1;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.obs-link {
+  border: none;
+  background: none;
+  color: var(--fl-selection, #2563eb);
+  font: inherit;
+  cursor: pointer;
+}
+.obs-preview {
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--fl-panel-border, #e2e8f0);
+  border-radius: 8px;
+  background: #0f172a;
+}
+.obs-preview img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+.obs-preview img[hidden] {
+  display: none;
+}
+.obs-preview figcaption {
+  padding: 6px 10px;
+  background: var(--fl-panel-bg, #fff);
+  color: var(--fl-fg-muted, #64748b);
+  font:
+    11px/1.5 ui-monospace,
+    monospace;
+}
+.obs-block h2 {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+.obs-block h2 span {
+  color: var(--fl-fg-muted, #64748b);
+  font-weight: 400;
+}
+.obs-block pre {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border: 1px solid var(--fl-panel-border, #e2e8f0);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--fl-fg-muted, #64748b) 6%, transparent);
+  color: var(--fl-fg, #334155);
+  font:
+    11px/1.65 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+}
+.obs-hint {
+  margin: 0;
+  color: var(--fl-fg-muted, #64748b);
+  font-size: 12px;
+}
+.obs-hint kbd {
+  padding: 0 4px;
+  border: 1px solid var(--fl-panel-border, #e2e8f0);
+  border-radius: 3px;
+  font: inherit;
+}
+
+/* ============ 画布宿主 CSS（能力组合的视觉半边） ============ */
+#app .fl-canvas {
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    color-mix(in srgb, var(--fl-fg-muted, #94a3b8) 26%, transparent) 1px,
+    transparent 0
+  );
+  background-size: 24px 24px;
+}
+
+/* 聚焦/调暗：链上亮、其余压暗（07 定稿=零内建视觉，全由这里表达）。 */
+#app .fl-canvas[data-fl-focus-active] .fl-node:not([data-fl-focus]) {
+  opacity: 0.28;
+  filter: saturate(0.2);
+}
+#app .fl-canvas[data-fl-focus-active] [data-fl-edge]:not([data-fl-focus]) {
+  opacity: 0.12;
+}
+#app .fl-node[data-fl-focus] {
+  outline: 2px solid var(--fl-selection, #2563eb);
+  outline-offset: 2px;
+}
+#app [data-fl-edge][data-fl-focus] {
+  stroke: var(--fl-selection, #2563eb);
+}
+
+/* 低配块：库只去阴影、给 data-fl-lod；块面/标签/选中环全是宿主 CSS。 */
+#app .fl-node[data-fl-lod='low'] {
+  border-color: color-mix(in srgb, var(--fl-node-cat, #64748b) 58%, transparent);
+  background:
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--fl-node-cat, #64748b) 30%, transparent),
+      transparent 68%
+    ),
+    color-mix(in srgb, var(--fl-node-cat, #64748b) 15%, var(--fl-node-bg, #fff));
+  box-shadow: none;
+}
+#app .fl-node[data-fl-lod='low']::after {
+  content: attr(aria-label);
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 0 6px;
+  color: var(--fl-fg, #334155);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#app .fl-node[data-fl-lod='low'].fl-selected {
+  outline: 2px solid var(--fl-selection, #2563eb);
+  outline-offset: 2px;
+}
+
+/* 抬升景深：背板 dim/blur + 卡片大阴影（21 §2 的宿主配方，库不做底图缩放）。 */
+#app .fl-canvas[data-fl-lift-active] [data-fl-lift-backdrop] {
+  background: rgb(2 6 23 / 42%);
+  backdrop-filter: blur(3px);
+}
+#app .fl-canvas [data-fl-lift] {
+  box-shadow:
+    0 24px 70px rgb(2 6 23 / 45%),
+    0 2px 8px rgb(2 6 23 / 25%);
+}
+
+/* 只读姿态：库零内建视觉——宿主给一个安静的光标提示（07/08 同款纪律）。 */
+#app .fl-canvas[data-fl-read-only='true'] {
+  cursor: default;
+}

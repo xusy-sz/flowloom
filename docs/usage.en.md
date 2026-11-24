@@ -1,6 +1,6 @@
 # flowloom Usage Manual
 
-For host developers embedding flowloom into their own apps: from the assembly baseline to every capability. Targets flowloom 1.32+; examples are TypeScript — JS hosts can drop the type annotations.
+For host developers embedding flowloom into their own apps: from the assembly baseline to every capability. Targets flowloom 1.33+; examples are TypeScript — JS hosts can drop the type annotations.
 
 Documentation map: the pitch and feature overview live in the [README](../README.md) ([中文](../README.zh-CN.md)); this is the English mirror of the manual, the Chinese source face is [usage.md](usage.md). Release history: `CHANGELOG.md` (Chinese).
 
@@ -13,11 +13,20 @@ Documentation map: the pitch and feature overview live in the [README](../README
 - [Selection, copy, and undo](#selection-copy-and-undo)
 - [Groups, subgraphs, and edge paths](#groups-subgraphs-and-edge-paths)
 - [Layout and alignment](#layout-and-alignment)
+- [Incremental layout](#incremental-layout)
 - [Command registry and keybindings](#command-registry-and-keybindings)
 - [Accessibility (keyboard and aria)](#accessibility-keyboard-and-aria)
 - [Presentation customization](#presentation-customization)
+- [Observation-window capabilities at a glance](#observation-window-capabilities-at-a-glance)
+- [Focus and dimming](#focus-and-dimming)
+- [Rich content nodes](#rich-content-nodes)
+- [Animation (entry and camera)](#animation-entry-and-camera)
+- [Viewport culling](#viewport-culling)
+- [Zoom tiers (LOD)](#zoom-tiers-lod)
+- [Lift peek (detail card)](#lift-peek-detail-card)
 - [Satellite components](#satellite-components)
 - [External data sources and AI agent integration](#external-data-sources-and-ai-agent-integration)
+- [Read-only posture](#read-only-posture)
 - [Persistence](#persistence)
 - [PNG·SVG export](#pngsvg-export)
 - [TS type narrowing](#ts-type-narrowing)
@@ -65,6 +74,8 @@ createNodeRegistry([
     label: 'Checkpoint',               // display name
     color: '#b39ddb',                  // optional: category color, tints the title band
     edgeShape: 'step',                 // optional: shape of edges sourced by this type
+    chrome: 'content',                 // optional: 'content' = rich content node (see below)
+    defaultSize: { width: 320, height: 220 }, // optional: base size when no explicit size
     inputs: [{ portId: 'in', label: 'In' }],
     outputs: [{ portId: 'out', label: 'Out', typeId: 'model' }], // port typeId = data type id
     widgets: [                          // optional: controls for node body & properties panel
@@ -227,6 +238,23 @@ controller.autoLayoutSelection(); // layout the selection (for a group domain: c
 ```
 
 Layout clears the affected edges' waypoints (edges follow the new layering directly; displacement + clearing return in the same single snapshot); a no-op with nothing to clear takes zero snapshots. Default single key L (the `fl:auto-layout` command, rebindable).
+
+## Incremental layout
+
+Streamed append without re-layout: `autoLayout` is the initial placement for the whole graph or a selection; live batched appends use two primitives — the external `below` hint (hang a new node downward) and the `stackNodes` command (stack existing nodes into one column in list order). Both share `nodeSize`-derived dimensions and `AUTO_LAYOUT_GAP_Y` (80), so collapsed heights and widget rows track automatically, and appending after an `autoLayout` pass leaves no visible seam:
+
+```js
+// Streamed append: hang the new node right under the previous one (x = the host-pinned
+// column edge; omit x to take the anchor's left edge)
+controller.applyExternal({
+  nodes: { upsert: [{ id: 'T-110', typeId: 'ticket', below: 'T-109', x: 400 }] },
+});
+// Stack existing nodes: list order is column order; the first lands at {top,left},
+// each next advances by the predecessor's actual height + 80
+controller.stackNodes(['T-101', 'T-104', 'T-110'], { top: 120, left: 400 });
+```
+
+`below` allows overlap and does no occupancy scan (two nodes hung under one anchor overlap — a visible host bug, not an error), falls back to the default rung when the anchor is missing without throwing, is mutually exclusive with `near`/`y` (the guard throws), and never auto-creates edges (edges always come from the host via `edges.upsert`); later entries in one envelope may use `below` on earlier ones. `stackNodes` only moves listed nodes, never clears reroutes, takes exactly one snapshot (a no-op returns false with zero snapshots), skips dead ids, and de-dupes repeated ids keeping the first occurrence. Two boundaries: **column x and column width are host-owned** (`below`'s x can be overridden by the host; the library never measures column widths or avoids inter-column collisions); **the gap is not overridable (intentional in v1)** — overriding it would drift the spacing between the `autoLayout` and `below`/`stackNodes` paths. Mid-column insertion is two steps: `below` onto the target predecessor (overlapping the follower), then `stackNodes` over the whole column; deleting a middle/head node leaves a hole that `stackNodes` closes.
 
 ## Command registry and keybindings
 
@@ -437,6 +465,418 @@ mount(CanvasView, { target: el, props: { controller, edgeJump: true } });
 
 The jumping edge is the one with the greater id in lexicographic order (a stable ruling — arcs appear and disappear as crossings change while dragging, but the jumping side never flips or flickers); near-anchor crossings of same-port fan-out edges draw no arc; the arc radius is screen-constant 7px. Orthogonal to obstacle avoidance: this device handles only edge-edge crossings (no rerouting); edge-node avoidance routing is out of the library; minimap is unaffected.
 
+## Observation-window capabilities at a glance
+
+This release adds eight capabilities for external-data-source and live observation-window canvases. All are off by default, independent, and change nothing unless enabled; every section below carries a declaration sample and a boundary list:
+
+| # | Capability | Entry | One line |
+|---|---|---|---|
+| 1 | [Rich content nodes](#rich-content-nodes) | `chrome:'content'` + `nodeComponents` | The title bar stays; the whole area below it belongs to a host component (images/grids/custom UI) |
+| 2 | [Focus and dimming](#focus-and-dimming) | `focus` prop | The host supplies member lists; the library drops `data-fl-focus*`/`data-fl-dim` hooks, visuals stay host CSS |
+| 3 | [Animation (entry and camera)](#animation-entry-and-camera) | `animation` + `{ animate }` / `controller.animate` | External-gate-driven entry and camera flights, one versioned config |
+| 4 | [Viewport culling](#viewport-culling) | `cull` prop | Mounts only nodes/edges/groups inside the viewport plus the keep ring; DOM only |
+| 5 | [Zoom tiers (LOD)](#zoom-tiers-lod) | `lod` prop | Full/mid/low fidelity follows the zoom scale |
+| 6 | [Lift peek (detail card)](#lift-peek-detail-card) | `lift` prop + `controller.lift` | Read-only double-click on a content node raises a detail card |
+| 7 | [Incremental layout](#incremental-layout) | `ExternalNodeChange.below` + `controller.stackNodes` | Streamed appends without re-layout; the library knows no "columns" |
+| 8 | [Read-only posture](#read-only-posture) | `readOnly` prop / `controller.setReadOnly` | Viewing and navigation stay; every user-initiated graph write is blocked |
+
+The capabilities compose freely (the observation window runs `cull` + `lod` + `focus` + `readOnly` + `lift` together and feeds the stream with `below`/`stackNodes`); pairwise seams are in each section's seams/boundaries paragraph.
+
+## Focus and dimming
+
+Focus and dimming (`focus`) is the presentation channel for "light one lineage, dim the rest" in observation/replay views — the host passes a computed member list through the canvas-level `focus` prop and the library turns it into per-element attributes: zero built-in visuals, zero `--fl-*` variables, zero controller entry points, zero snapshots/undo/`semanticHash` pollution (the same discipline as `nodeStates`). Lineage/sibling-columns/which ids to light are host-owned (G1 extension: the library never interprets tree semantics). The `FocusSet` type is exported type-only from `flowloom/svelte`:
+
+| Surface | Type | Meaning |
+|---|---|---|
+| `focus` | `FocusSet \| null` | CanvasView prop; absent/`null` = off (no flag, no member attributes); empty set = flag lit, zero marks |
+| `FocusSet.nodes` | `readonly string[]` | focused node ids. A set, not a single point — a lineage lighting several nodes together is the intent |
+| `FocusSet.edges` | `readonly string[]?` | focused edge ids (arrows follow their edge) |
+| `FocusSet.dim` | `{ nodes?; edges? }?` | named dim bag: independent of focus membership; absent = no `data-fl-dim` |
+
+Presentation contract (attribute names are public API that host CSS depends on — renaming is a breaking change):
+
+| Landing spot | Attribute | Present when |
+|---|---|---|
+| Node root | `data-fl-focus` | id ∈ `nodes` |
+| Edge track path + arrow path | `data-fl-focus` | id ∈ `edges` |
+| Node root / both edge paths | `data-fl-dim` | id ∈ `dim.nodes` / `dim.edges` |
+| Canvas root | `data-fl-focus-active` | prop ≠ null/undefined (lit even for an empty set) |
+
+```js
+const focus = { nodes: ['n3', 'n4'], edges: ['e2'], dim: { nodes: ['n1'] } };
+// mount(CanvasView, { target: el, props: { controller, focus } })
+// live updates replace the object reference (fresh arrays); in-place array mutation does not trigger
+```
+
+Host CSS is the single visual source (the "dim everything else" complement is one selector; the named bag uses `data-fl-dim`):
+
+```css
+/* complement form: while focus is active, dim every unmarked member (nodes and edges/arrows) */
+[data-fl-focus-active] .fl-node:not([data-fl-focus]) { opacity: 0.25; }
+[data-fl-focus-active] path:not([data-fl-focus]) { opacity: 0.15; }
+/* named form: the host decides exactly what is dim (stackable with focus; the library never arbitrates) */
+.fl-node[data-fl-dim] { opacity: 0.2; }
+.fl-node[data-fl-focus] { outline: 2px solid var(--fl-selection, #2563eb); }
+```
+
+Three natural consequences of per-element self-lookup: ids not on the graph are silently ignored; a set that arrives before its nodes (added via `applyExternal`) marks them as soon as they mount; deleting a focused node removes the element and its marks together. An empty set `{nodes: []}` = flag lit, zero marks — combined with the complement CSS that is "dim everything", and whether to use it is the host's data decision.
+
+**Camera composition (target pattern)**: focus and flight are two independent actions — the library never flies automatically and offers no `focusNode` sugar or follow mode; compose them at the host level:
+
+```js
+const chain = lineageOf(clickedId);               // host util, reads the sidecar source of truth
+view.focus = { nodes: chain, edges: chainEdges }; // ① visual: light the lineage, dim the rest
+// ② frame that one node up close (camera flight is covered in the Animation section):
+await controller.animate({ to: { kind: 'ids', ids: [clickedId] } });
+// …or ids: chain — frame the whole lineage. Either product semantic is the host's call
+```
+
+Flight is a one-shot action; a wheel/drag takes the camera over (flight stops, the viewport keeps the user's value), and "follow the stream" is the host deciding whether to call `animate` again on each event.
+
+Boundaries: no `controller.setFocus`/dual entry (presentation state injected from outside goes through props); no auto-fly, `focusNode` sugar, or follow mode; no traversal helper (lineage derivation lives in the host sidecar; the future shape is a single-hop adjacency primitive); groups, port dots, and the minimap do not participate; viewport culling never pins focused ids (off-screen means unmounted, by the spatial rule); selection and focus are independent channels and coexist (one node can be both selected and focused); read-only canvases keep working (pure presentation, zero write paths); exports do not understand focus/dim and take the neutral state (for a dimmed export use the `nodeStates` status vocabulary or capture the live DOM).
+
+## Rich content nodes
+
+**The whole content area belongs to a host component**: a node whose registry entry declares `chrome: 'content'` is a rich content node — the title bar (title / category band / status badge / aria) is still rendered by the library, and everything below it is the content area, filled by a host component registered per typeId. Rich and default (three-band) nodes mix freely on one graph; one chrome per type (typeId-level, no per-node resolver). Default chrome (no `chrome` declared) keeps zero behavior change.
+
+```js
+// ① Registry: content chrome + exact default size (defaultSize optional).
+//    Ports/widgets declarations are unchanged (ports feed edges/hit-testing/port dots;
+//    widgets still feed the properties panel — the node body just draws no rows).
+createNodeRegistry([
+  {
+    typeId: 'preview',
+    label: 'Image preview',
+    chrome: 'content',
+    defaultSize: { width: 320, height: 220 },
+    inputs: [{ portId: 'in', label: 'In' }],
+    outputs: [{ portId: 'out', label: 'Out' }],
+  },
+]);
+```
+
+② The content component (props = `NodeContentProps`: `id` / `typeId` / `data` / `selected` / `width` / `height`; the sizes are the **content area** — width = node width, height = node height − title bar 24):
+
+```svelte
+<script lang="ts">
+  import type { NodeContentProps } from 'flowloom/svelte';
+
+  let { data, width, height }: NodeContentProps = $props();
+</script>
+
+<img
+  src={data.src}
+  alt=""
+  draggable="false"
+  style="width: 100%; height: 100%; object-fit: cover"
+/>
+```
+
+③ Pass the registration slot (typeId→component, one per canvas instance; component references live only in the rendering layer — never in graph data, serialization, or the kernel):
+
+```js
+import { CanvasView, createCanvasController } from 'flowloom/svelte';
+
+const nodeComponents = { preview: PreviewContent };
+mount(CanvasView, { target: el, props: { controller, nodeComponents } });
+```
+
+**Size authority**: explicit `node.width/height` > registry `defaultSize` > default constants (content chrome floors height at the 24px title bar and takes width as given; widget minimum width, port rows, widget blocks, and collapse derivation are all skipped). Default chrome is unchanged — `defaultSize` only feeds the derived formula's floor there. Sizes live on the UI format's layout half (`layout.nodes[id].width/height`), stay out of `semanticHash`, and travel with the clipboard; hit-testing, box selection, group boxes, fit-view, and port anchoring all follow through the single `nodeSize` source.
+
+**Ports and edge anchors**: content-chrome ports are still declared in the registry; `portPositions` anchors them on the left/right edges of the **content area**, evenly distributed per side: `y = node.y + 24 + (i+1)/(n+1) × contentHeight` (a single port sits at the content area's vertical center), x = node left/right edge. Zero-port nodes cannot be connected (`PortRef` model unchanged). Port dots carry `data-fl-node`/`data-fl-type` hooks so hosts can hide invisible ports per type: `circle[data-fl-type='preview'] { display: none; }` (geometry and hit-testing do not narrow — expressed in CSS, no `PortDef.hidden`).
+
+**External size writes**: `applyExternal({ nodes: { upsert: [{ id, width, height }] } })` is writable for content-chrome nodes (new and existing alike) — rich-node geometry belongs to the host. A default-chrome node carrying width/height throws a teaching error on the strict path (suggesting `chrome:'content'` or registry `defaultSize`) and, on the resilient stack-reanchoring path, skips the size while still applying data. Whole-graph mirrors (`applyExternalGraph`) consume node width/height only for new nodes (existing-node size changes go through the changeset gate); external writes always take zero snapshots and never occupy an undo slot. There is no `setNodeSize` command.
+
+**Structural hooks and export**: content node roots carry `class="fl-node-content"` + `data-fl-chrome="content"` (default nodes have no such attribute — their DOM is unchanged); the content wrapper carries `data-fl-node-content`; `fl-node-rich` still means "default chrome with widget rows". SVG/PNG export draws the title bar + an **empty content area** (content components cannot be rasterized, host images do not enter exports — honest presentation; capture the live DOM when you need content in an archive). Export size consumes `nodeSize` automatically.
+
+**Boundaries**: content chrome does not collapse — no chevron, stored `collapsed` is ignored by geometry, `toggleNodeCollapsed` is a no-op returning false (zero snapshots); double-click/Enter never enter in-place rename (the `onNodeDoubleClick` hook is asked first; if the host does not consume it the event is a no-op) — rename through the API or a context menu; the content wrapper does not swallow pointer events by default (canvas drag / box selection keep working); interactive content isolates itself with `satelliteIsolation` and images set `draggable=false`; an unregistered content type renders an empty content area (no fallback to the three-band shape, no throw); reserved `fl:` synthetic defs are always default chrome.
+
+## Animation (entry and camera)
+
+Animation is a **pure presentation sidecar**: the kernel only produces geometry/timeline plans; DOM transitions and rAF live in the rendering layer. It writes no `node.data`, never enters snapshots/undo/serialization/`semanticHash`. **Nothing plays by default** — without an `{ animate }` option or a `controller.animate` call there is no animation run (history hydration / first paint stay silent).
+
+### Configuration (`CanvasView` prop `animation`)
+
+The config is plain data, serializable, versioned; omitting the prop = the full 06 prototype defaults (`applyExternal(g, { animate: true })` just works). `version: 1 | 2` are both accepted (v1 documents are filled with the `lift` group). Changing the prop affects **only the next run**: transition params are evaluated and cached when an animation starts.
+
+| Path | Default | Meaning |
+|---|---|---|
+| `mode` | `'full'` | `'full'` on; `'none'` off switch; `'system'` follows `prefers-reduced-motion` (lazy probe at run start, jsdom-safe) |
+| `entryDelay` | `320` | entry pre-roll (ms) |
+| `edge.duration` | `600` | edge growth duration |
+| `edge.reveal` | `'endpoint'` | reveal style: `'endpoint'` endpoint interpolation / `'dash'` dash reveal |
+| `edge.easing` | `'outCubic'` | edge easing |
+| `edge.arrowFade` | `0.12` | arrow fade-in window over the trailing visual progress |
+| `node.duration` | `340` | node entry duration |
+| `node.style` | `'opacity'` | `'opacity'` plain fade / `'offset'` offset from in-edge neighbour direction |
+| `node.offset` | `14` | offset start distance (px); ignored by the opacity style |
+| `node.easing` | `'linear'` | node easing |
+| `node.overlap` | `0.35` | node start as a fraction of **edge duration** (at 0.35 the edge is visually ~72% grown — the measure is not switched to visual progress) |
+| `node.stagger` | `0` | per-node entry delay within a batch (ms); order = (y, x, id) ascending |
+| `node.exitDuration` | = `node.duration` | exit fade duration; **not awaited** by the entry promise |
+| `camera.enabled` | `true` | whether the entry follows with the camera |
+| `camera.when` | `'always'` | `'ifNeeded'`: target already fully visible → no camera track |
+| `camera.mode` | `'zoom'` | `'zoom'` uses the absolute `camera.scale`; `'pan'` keeps the current scale (pure pan) |
+| `camera.scale` | `0.86` | **absolute** target scale (not a factor), clamped to `controller.viewportLimits` |
+| `camera.anchor` | `0.5` | target centre as a fraction of screen width; y is always centred |
+| `camera.duration` | `1000` | entry camera duration |
+| `camera.easing` | `'outCubic'` | camera easing |
+| `camera.delay` | `'parallel'` | camera start: `'parallel'` with edges / `'afterEdges'` / `'afterNodes'` |
+| `camera.focusDuration` | `460` | default duration of `controller.animate(plan)` |
+| `lift.shape` | `'flip'` | detail-card opening shape (v2 additive group; the effect is covered in [Lift peek](#lift-peek-detail-card)) |
+| `lift.duration` / `lift.easing` | `640` / `'spring'` | detail-card opening rhythm |
+| `lift.exitDuration` | `160` | detail-card exit fade |
+| `lift.fromScale` | `0.94` | `'center'` starting scale |
+
+Bad enum literals fall back to defaults, negative durations clamp to 0, `overlap`/`anchor`/`arrowFade` clamp to [0,1] (host vocabulary data is never trusted). Easing vocabulary: `linear` / `outCubic` / `inOutCubic` / `spring` (`spring` = the 06 prototype formula, ~4% overshoot).
+
+### Two entry points
+
+**Entry (the only playback trigger)**: pass `{ animate: true }` (or `{ animate: { camera: false } }` to skip this batch's camera) to `applyExternal` / `applyExternalGraph` / `applyGraph`. It returns one `Promise<AnimationResult>` ("this batch's visual tracks finished"; **never rejects**):
+
+```ts
+const result = await controller.applyExternalGraph(nextGraph, { animate: true });
+// { completed: true }
+// | { completed: false, reason: 'aborted' | 'superseded' | 'disposed' | 'noop' }
+// | { completed: true, instant: true } (off / reduced motion / no targets / no renderer / zero durations)
+```
+
+- Targets = the id diff of the absorbed root state (after cascade pruning); reserved nodes (subgraph placeholders/proxies) and machine edges never participate.
+- Omitting `{ animate }` = silent ingestion (no run, zero change); local edits (`addNode`/`placeNode`/paste/group/subgraph conversion) **do not play**.
+- `signal` cancellation → the graph is still applied and the promise resolves `reason:'aborted'`; a newer entry/fly supersedes the old run (old resolves `superseded`).
+- Exit fades only apply to this run's removal list and are **not awaited**; a removal-only batch resolves `instant` immediately (the DOM fade still plays).
+
+**Flight (moves the camera only, never the graph)**:
+
+```ts
+await controller.animate({ to: { kind: 'ids', ids: ['n1', 'n2'] }, scale: 1.4, duration: 600 });
+// to: { kind:'ids', ids } node union bounding box | { kind:'point', x, y } | { kind:'rect', x, y, width, height }
+```
+
+`scale` is absolute (omitted = keep current, pure pan), `anchor` defaults to `camera.anchor`, `duration` to `camera.focusDuration`, `easing` to `camera.easing`; the result is clamped to `controller.viewportLimits`. Any external viewport write — wheel, drag, `fitView`, `navigateTo` — takes the camera over: the viewport keeps the user value and the run resolves `{ completed: true, cameraInterrupted: true }`.
+
+### Timeline (entry)
+
+```
+edgeStart = entryDelay                                  320
+edgeEnd   = edgeStart + edge.duration                   920
+nodeStart = edgeStart + edge.duration × node.overlap    530   ← fraction of edge duration
+lastStart = nodeStart + node.stagger × (n − 1)          n = nodes added in this batch
+nodeEnd   = lastStart + node.duration                   870
+camStart  = parallel→edgeStart | afterEdges→edgeEnd | afterNodes→nodeEnd
+camEnd    = camStart + camera.duration                  1320
+```
+
+The three tracks are **three offsets on one timeline** (parallel), not three awaits; the promise resolves when all existing tracks settle (a missing camera track does not wait for `camStart + camera.duration`; a removal-only batch resolves instant). `camFrom` is the viewport at run arm time; `camTo` = anchor landing + absolute scale (kernel `entryCameraViewport`); interpolation is cam-space linear (not offset-space — that would trace an arc).
+
+### Off switch and reduced motion
+
+- `mode:'none'`: equal to the off switch — DOM updates synchronously, zero WAAPI calls, `instant`; `controller.animate(plan)` still lands on the target viewport (navigation keeps working).
+- `mode:'system'`: reads `matchMedia('(prefers-reduced-motion: reduce)')` once at run start (falsy / unavailable = no reduction); a hit behaves like the off switch. Nothing reads it at module scope, no `svelte/motion` import.
+- All-zero durations → instant; unmounting the view → in-flight run resolves `disposed` (viewport stays).
+
+### Seams and boundaries
+
+- **Read-only**: animation is unrelated to graph writes — a read-only canvas still plays (the host passes `{ animate }`); no switch.
+- **focus/dim**: the entry fade briefly overrides the host's opacity classes (acceptable); at the end Svelte cancels the WAAPI animations and the library removes its own edge/arrow inline overrides, so host CSS is never permanently overridden.
+- **Culling**: during a run the `run.nodes` / removal nodes and the run's added/removed edges stay pinned (the renderer reads them via `pinnedNodeIds()` / `pinnedEdgeIds()`; the culling wiring consumes them automatically); both sides live in the rendering layer, no public API added.
+- **Export**: animation does not affect export (export reads the current graph/viewport — exporting mid-flight captures that viewport).
+- **Cross-over bridges**: with `edgeJump` on, the endpoint style degrades to dash (a prefix would break bridge arcs; the combination with `edge.reveal:'endpoint'` is documented); arrows are separate paths fading in over the trailing `arrowFade`.
+- **No renderer** (headless/jsdom): both entry points resolve `{ completed: true, instant: true }` and still apply the graph — headless/test environments work.
+- **Multiple CanvasViews on one controller**: the driver slot is single, last mount wins (the existing multi-instance isolation convention; no broadcast).
+- Not provided: a timeline editor, replaying entries by node id, graph re-layout animations during a run, group animations, `alt`/`auto` modes, `|global` transitions.
+
+## Viewport culling
+
+The DOM-pressure face for long graphs / long live streams: the `cull` prop on `CanvasView` mounts only the nodes, edges, and groups inside the current viewport plus an outer keep-ring; everything else stays in the graph model unrendered. **Culling only compresses DOM mounting** - the graph model, `nodeStates` bag, and decoded-image caches do not shrink; hit testing, selection, locks, connection rules, read-only, undo, serialization, and export all live on the kernel's whole-graph face and are unaffected.
+
+```svelte
+<CanvasView {controller} cull />                                       <!-- full defaults -->
+<CanvasView {controller} cull={{ overscanPx: 320, pinnedIds: ['inspector'] }} />
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `cull` | omitted / `false` | Off: DOM is byte-for-byte the same as without it |
+| `cull: true` | - | Full defaults |
+| `overscanPx` | `200` | Keep-ring outside the viewport, **screen px** (identical at every zoom level, not graph px); clamped to `[0, 2000]` |
+| `pinnedIds` | `[]` | Host-forced ids to keep mounted (matches both node and edge ids) |
+
+- **Keep-ring**: content outside the viewport that is already mounted but not yet visible - it enters the frame during a pan without mounting on the spot. The default 200 screen px is roughly the default node width plus one gap at 1x; raise it to 300-400 when host node components are heavy or panning is fast (resident DOM grows). There is no linger/hysteresis window: leaving the ring unmounts immediately.
+- **Criteria**: node = derived rect intersects the cull rect (collapsed / content / unregistered all go through `nodeSize`); group = frame intersects (member visibility ignored); edge = bbox of both endpoint node rects union reroute points, expanded by a screen-constant 20px, intersects the cull rect (a long edge crossing the viewport stays mounted even when both endpoints are outside; "either endpoint visible" is deliberately not used). Port dots only for visible nodes; reroute dots follow edge visibility.
+- **Pinning (correctness only)**: the `aria-activedescendant` anchor node, title-edit target, link-gesture origin, reroute drag edge, animation-run added/removed nodes and edges, and host `pinnedIds`. **Selection, focus set, `nodeLocks`, and `readOnly` are not pinned** - a selected but fully off-screen node is unmounted (selection lives in the kernel; it remounts selected when you pan back); use `pinnedIds` when the host wants "selected stays mounted".
+- **Mount readouts**: `data-fl-mounted-node-count` on the `.fl-canvas` root (currently mounted nodes), `data-fl-mounted-edge-count` on the `.fl-edges` svg (currently mounted edges); `data-fl-node-count` / `data-fl-edge-count` still report **graph totals** (semantics unchanged).
+- **Animation seam**: cull-driven unmount/remount is always 0ms (no outro/intro, even with `node.exitDuration` configured); deleting a visible node from the graph still plays exactly one outro, deleting an already-culled node plays none; animation-run ids stay pinned for the whole run.
+- **Fail-open**: `viewSize` unpublished or 0x0 (jsdom / first paint / late-layout embeds) mounts everything; it narrows once the size is published. First-paint full-mount cost for huge graphs is host-controlled (publish a size first or start small).
+- **Boundaries**: no built-in CSS/token surface (existing selectors and variables are unaffected; the only observable difference is nodes/groups/edges unmounting and remounting); nodes/groups/edges really unmount and remount - component-local DOM state (image loading, scroll position, textarea caret) resets with them; use `pinnedIds` for anything that must keep running off-screen (the tldraw `canCull=false` equivalent); at low zoom (e.g. scale 0.1) almost everything is visible and culling's benefit naturally drops - use [`lod` zoom tiers](#zoom-tiers-lod) to compress fidelity there; export builds SVG from the graph model and is unaffected; culling is orthogonal to read-only / focus / locks / `edgeJump` (cross-over bridges only run over visible edges).
+
+## Zoom tiers (LOD)
+
+The gap culling leaves: at overview zoom (fit-the-whole-graph) thousands of nodes sit inside the viewport, so culling filters nothing and every full node (title bar + port rows + widget rows + content component/image) still mounts. The `lod` prop makes node fidelity follow `viewport.scale`: the low tier keeps only the node placeholder rect, while a few selected / title-edit / host-named nodes return to full. **Opt-in** - without `lod` the DOM is byte-for-byte today's and no `data-fl-lod` appears.
+
+```svelte
+<CanvasView {controller} lod />                                <!-- three tiers, defaults -->
+<CanvasView {controller} lod={{ lowBelowScale: 0.25, midBelowScale: false }} />
+<CanvasView {controller} lod={{ fullIds: ['overview'], selectionFull: false }} />
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `lod` | omitted / `false` | Off: DOM byte-identical to today (no `data-fl-lod`); `true` = three-tier defaults |
+| `lowBelowScale` | `0.3` | `scale <= this` -> low tier (closed interval; no upper bound - above the viewport max means permanently low) |
+| `midBelowScale` | `0.6` | `scale <= this` -> mid tier; `false` = two tiers; normalized `mid <= low` disables the mid tier |
+| `fullIds` | `[]` | Host-named **always-full** node ids; fidelity only, **never forces mounting** (culling still decides membership) |
+| `selectionFull` | `true` | Selected nodes return to full; `false` keeps only the selection visual (for the 21/22 lift-peek: the base stays at its current tier) |
+
+- **Automatic tiers**: the tier is a pure function of `viewport.scale` (kernel `resolveLodTier`), closed intervals, no hysteresis (wobbling around a threshold switches tiers - keep thresholds away from common resting zooms if that matters). Non-finite / `<= 0` scale -> full (fail-open); non-finite/negative thresholds fall back to defaults; `mid <= low` disables mid. **Thresholds are the control surface** - no mode enum, **no controller face** (`setLod`/`getLod` do not exist); LOD never enters graph data / undo / serialization / `semanticHash`; each canvas resolves its own prop with no shared module state.
+
+| Part | Full | Mid | Low |
+|---|---|---|---|
+| Root block (border/background/radius) | yes | yes | yes (library removes the shadow only) |
+| Title bar (title + category band) | yes | yes | no |
+| Status badge | yes | yes | no |
+| Port label rows | yes | no | no |
+| Widget rows | yes | no | no |
+| Collapse chevron | yes (when widgets) | no | no |
+| Content component | yes | yes | no |
+| Progress overlay | yes | yes | no |
+| State / focus / dim / read-only root attributes | yes | yes | yes (on the root) |
+
+- **Overrides** (per node, computed once as a set): selected (`selectionFull !== false`), title-edit target, and host `fullIds` return to full; **focus/dim, culling pins, link/reroute gestures, animation runs, read-only, and `nodeLocks` never do**. No hover restore. `Ctrl+A` selects everything -> everything full (the low-tier benefit goes to zero; recorded as-is, no magic selection cap).
+- **Low form**: the node root keeps `.fl-node`, `data-fl-node`/`data-fl-type`, its DOM id, `role="group"`, `aria-label`, `--fl-node-cat`, the selected class and state/focus/dim attributes - but has **zero child elements** (`childElementCount === 0`). The library's only visual action is removing `box-shadow` (thousands of blurred shadows are paint cost); the block look belongs to host CSS:
+
+```css
+/* Host stylesheet: low block = category-tinted background + border (no LOD colors in the library) */
+.fl-node[data-fl-lod='low'] {
+  background: color-mix(in srgb, var(--fl-node-cat, #64748b) 14%, white);
+  border-color: color-mix(in srgb, var(--fl-node-cat, #64748b) 55%, transparent);
+}
+```
+
+- **Data attributes**: with `lod` on, every node root carries `data-fl-lod="full|mid|low"` = the **actual tier** (including per-node overrides); the `.fl-edges` svg root carries the **base tier** (unaffected by overrides, so hosts can tune stroke width/opacity). `data-fl-mounted-node-count` / `data-fl-mounted-edge-count` always equal the cull result and never change with the tier.
+- **Edges and accessories**: only the low tier degrades - every edge keeps one `<path>` (shape / `data-fl-edge` / highlight class unchanged; without bridges `d` is identical to full); **no arrows, no reroute dots, no cross-over bridges, and `detectEdgeJumps` is not executed**; port dots only come from full-tier nodes (dragging a link off a low block takes one click to select it first). Mid is byte-identical to full. Stroke width is unchanged (screen-constant 3px).
+- **Content components**: `NodeContentProps` gains `lod?: 'full' | 'mid'` - mid mounts the component with `'mid'` (it may switch to a low-res image or placeholder), a low-tier node overridden back to full gets `'full'`; low never mounts the component (image decode memory is released; re-mounting/caching belongs to the host).
+- **Animation seam**: a tier change is **not** an entry/exit - node roots stay keyed by id and are never remounted, only their subtree grows/shrinks; crossing a threshold mid-run switches immediately without starting a new run (bridge presence may jump the `d` by one frame, recorded as a boundary); the low-tier entry batch fades in blocks and grows skeleton edges, and there is no arrow fade because no arrow is mounted.
+- **Boundaries**: low compresses DOM only - graph model / `nodeStates` bag / hit testing / selection / undo / serialization do not shrink; export builds SVG from the graph model and is always full; low blocks remain selectable/box-draggable/movable/pannable/zoomable (dragging selects first and returns to full, same geometry); in-place title editing requires selecting first; not provided: per-tier layer recipes, hover restore, accessory config switches, node-count triggers (scale only); orthogonal to culling (culling decides membership, LOD decides fidelity). Real-browser stress page: [`playground/lod.html`](../playground/lod.html).
+
+## Lift peek (detail card)
+
+At overview zoom a node is only tens of pixels wide, so even selecting it back to full does not make its content image readable. **Lift peek** enlarges a **content-chrome node of the current container** into a screen-centered detail card (title bar + full content area) while the base map keeps its current tier. **Opt-in** - without `lift` the DOM is byte-for-byte today's and no `data-fl-lift*` appears.
+
+```svelte
+<CanvasView {controller} readOnly lift />                          <!-- default cap 560×420 -->
+<CanvasView {controller} lift={{ maxSize: { width: 720, height: 520 }, margin: 32 }} />
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `lift` | omitted / `false` | Off: no card/backdrop, built-in gestures do not trigger (`controller.lift(id)` still changes state but renders no DOM) |
+| `maxSize` | `{ width: 560, height: 420 }` | Card **cap** (includes the 32px title bar); non-finite / `<= 0` per dimension falls back to the default |
+| `margin` | `24` | Minimum gap to the canvas edge (screen px); non-finite falls back, negatives clamp to 0 |
+
+### Triggers
+
+**Selection is not opening.** Built-in gestures only work on a **read-only canvas** (`controller.isReadOnly()`) with `lift` enabled:
+
+| Gesture | Behavior |
+|---|---|
+| Double-click a content-chrome node / Enter (`fl:activate-selection`) | Opens the card; host `onNodeDoubleClick` returning `true` (consumed) suppresses it |
+| Double-click/Enter on a default-chrome node | Unchanged (editable = in-place rename, read-only = no action) - **never** opens a card |
+| Double-click/Enter a subgraph placeholder | Still navigates |
+| Single click / Tab / box select / Ctrl multi-select / programmatic selection | **Never** opens |
+| Editable canvas double-click | Not hijacked; lift only via `controller.lift(id)` (host context menu/toolbar) |
+| Touch | Browser `dblclick` only (double tap); no long-press |
+
+Neither the built-in trigger nor `lift(id)` changes the selection. Reserved nodes (placeholders/proxies) are ignored.
+
+### API (controller sidecar)
+
+```ts
+controller.lift(nodeId): Promise<AnimationResult> // the opening run's finished; never rejects
+controller.closeLift(): void                       // closes state immediately; 160ms exit is not awaited
+controller.getLiftedId(): string | undefined       // undefined as soon as closing starts
+```
+
+- Sidecar discipline: `liftedId` never enters graph data / undo / snapshots / serialization / `semanticHash` / `getState()` / `toUiFormat` / clipboard; `applyExternal` does not wipe it (only a missing node or container switch clears it).
+- Notifications go through `controller.subscribe`: exactly once on open / close / switch / invalidation, never for the same value.
+- Results: open `completed:true`; `closeLift()` mid-flight `aborted`; same-channel replacement `superseded`; view unmount `disposed`; off/reduced-motion/no driver/no lift view face `instant`; invalid lift (unknown id / non-content chrome / not in the current container / reserved) `{ completed:false, reason:'noop' }` with **zero state change and zero notification**.
+- While open, `lift(id2)` switches content instantly (no second FLIP); re-activating the same node is a no-op (returns the in-flight promise, else instant).
+
+### Geometry
+
+The content aspect comes from the content-chrome `nodeSize` minus the 24px node header; the card fits that ratio into the cap and the viewport:
+
+```
+availW = min(maxSize.width,  viewW − 2×margin)
+availH = min(maxSize.height, viewH − 2×margin)
+contentH = min(availH − 32, availW / aspect)
+contentW = contentH × aspect
+cardW = contentW, cardH = contentH + 32     // centered in the viewport
+```
+
+| Content aspect | Card | Content area |
+|---|---|---|
+| 16:9 | 560×347 | 560×315 |
+| 3:4 | 291×420 | 291×388 |
+| 21:9 | 560×272 | 560×240 |
+| 1:1 | 388×420 | 388×388 |
+
+Pure graph-size math (`graphToScreen` + `nodeSize` + the published `viewSize`) - no `getBoundingClientRect`. An unpublished / 0×0 `viewSize` fails open (tiny viewport keeps the title bar, content may compress to 0). Window resize re-centers/re-clamps without closing or replaying; node-size changes (content-chrome explicit width/height via `applyExternal`) recompute geometry and update content props; `LiftOptions` changes recompute immediately; `animation.lift` changes affect only the next run.
+
+### Animation (the `animation.lift` group)
+
+| Field | Default | Meaning |
+|---|---|---|
+| `shape` | `'flip'` | `'flip'` maps the card edge-by-edge to the node's screen rect (non-uniform, `transform-origin:0 0`); `'grow'` grows uniformly from the node center (`opacity 0.35→1`); `'center'` fades in at the screen center from `fromScale` |
+| `duration` | `640` | Opening duration (ms) |
+| `easing` | `'spring'` | 05 `ANIM_EASING.spring` |
+| `exitDuration` | `160` | Exit fade (ms), not part of the opening promise |
+| `fromScale` | `0.94` | `'center'` only |
+
+The FLIP start is the node's whole-block screen rect (including a low-tier block); if the node is fully outside the viewport its center is clamped into the viewport (no flying in from off screen). `mode:'none'` / reduced motion under `'system'` / zero duration / no driver -> terminal state directly, and **no exit animation**. Data updates and programmatic camera changes do not interrupt the opening run.
+
+### Close contract
+
+| Event | Behavior |
+|---|---|
+| Esc | Closes, keeps selection, focus returns to the canvas root; a second Esc clears the selection |
+| Backdrop pointerdown/click | Closes, keeps selection; the event is swallowed (no selection/drag through) |
+| Backdrop wheel/drag | Closes and swallows that gesture (no zoom/pan) |
+| Card content gestures | Belong to the host content component; the card root isolates seven events and never closes |
+| Selection change (Tab/programmatic/subgraph nav) | Closes |
+| Node data/size updates, `setViewport`/`animate`/`fitView` | **Do not** close |
+| Node deletion / container switch / undo removal | **Instant** close (no exit), sidecar cleared, focus returned |
+| Viewport resize | Does not close; re-centers/re-clamps |
+| readOnly flip | Card stays; content `readOnly` follows; built-in trigger follows the posture |
+| View unmount | Opening run `disposed`; controller sidecar retained |
+
+No pinning, no multi-card, no drag/resize, no z-order management; one preview at a time.
+
+### Layer and visuals
+
+The card and backdrop live inside `.fl-canvas` but outside `.fl-world` (screen-space, unaffected by zoom/pan). The card ships a neutral skin: `--fl-lift-bg` / `--fl-lift-border` / `--fl-lift-radius` / `--fl-lift-shadow` (defaults tied to `--fl-panel-*` and neutral values), `--fl-lift-z` (20) / `--fl-lift-backdrop-z` (19). **The library does not dim/blur/perspective the base map** - "3D depth" means backdrop dim/blur plus a big card shadow, all host CSS:
+
+```css
+/* Host stylesheet: dim + blur the backdrop; the card already carries a large shadow */
+.fl-canvas[data-fl-lift-active] [data-fl-lift-backdrop] {
+  background: rgb(15 23 42 / 32%);
+  backdrop-filter: blur(3px);
+}
+```
+
+Card structure = 32px title bar (category band + `displayNodeTitle` + type label) + content area; **no** port rows/widget rows/chevron/badge/progress bar. The content area has no padding and the host content component fills it.
+
+Public hooks: card root `data-fl-lift` / `data-fl-lift-node` / `data-fl-lift-type` / `data-fl-satellite`; title bar `data-fl-lift-head`; content area `data-fl-lift-content`; backdrop `data-fl-lift-backdrop`; canvas root `data-fl-lift-active="true"` (covers the exit window).
+
+### Accessibility and seams
+
+- Card root `role="dialog"` / `aria-modal="true"` / `aria-labelledby="<liftPrefix>-title"` / `tabindex="-1"` / `id="<liftPrefix>-card"`; backdrop `aria-hidden="true"`. `liftPrefix` is a random prefix independent of the node-id prefix (`fl-lift-...`) - a node literally named `lift` never collides with the card id. The card is not a node: no `role="group"`, no node `aria-label`, no `aria-activedescendant` change.
+- On open, focus moves to the first focusable element inside the card (or the card root); Tab/Shift+Tab cycle inside; Esc returns focus to the canvas root. Other keys stop at the card root - canvas commands (Delete/undo/...) never fire while the dialog is open. Focusables inside host content are the content component's responsibility; shadow DOM is not collected; content must not use graph ids as DOM ids.
+- The content component **mounts a second time**: props = `{ id, typeId, data, selected, width, height, lod:'full', readOnly }`, keyed by `liftedId` (old unmounts, new mounts), 1:1 with open/close (still mounted during the exit window); an unregistered content component = empty content area, the card still opens.
+- focus/dim never lands on the card; culling excludes the card, does not pin the lifted node, and `data-fl-mounted-*` excludes card/content; export/serialization/toUiFormat/undo never include the card.
+- LOD: the base node keeps its current tier; the lifted node is **exempt from "selection -> full"** (`full = selected && selectionFull !== false && id !== liftedId || titleEdit || fullIds`); the card is always `lod:'full'`. Observation windows typically pass `lod={{ selectionFull: false }}`: selection keeps only its visual, the base stays low, and after closing the selection remains with the base still low.
+- **Boundaries**: no pinning/multi-card/drag-resize card, no base-map miniature/perspective, no fourth shape, no generic keyframe engine, no built-in double-click lift on editable canvases, no default-chrome clone card, no top-right close button, no touch long-press, no automatic camera flight. With multiple views sharing one controller the 05 single-slot conventions apply.
+
 ## Satellite components
 
 **Properties panel `PropertiesPanel`**: a shell-free satellite (bring your own panel container). With exactly one node selected it renders parameter controls from the registry's widget declarations; edits write data with exactly one snapshot; unregistered types / widget-less nodes fall back to read-only JSON display.
@@ -499,7 +939,7 @@ controller.applyExternal({
 });
 ```
 
-Field policy (externals write semantics, not craft): node data is replaced wholesale (defaulting to `{}`; canvas hand-edits being overwritten by the next sync is exactly mirror semantics); typeId/geometry-view fields (x/y/width/height/collapse) are never written on existing nodes (re-typing = remove+add, two envelopes); edges are connectable-writable, waypoint-not; group membership lists are writable, box geometry automatic. New-node placement takes a three-step ladder: ① x/y in the envelope are used as-is → ② the `near` hint (one step right of the anchor, vertically centered, stepping +x when occupied) → ③ deterministic default (one step right of the content bounding box, vertically centered; origin on an empty graph; the same state and envelope always replay to the same spot). Three-state preservation: the camera doesn't move; the selection prunes; an in-flight drag colliding with ingestion is harmlessly wasted. The domain is the root container; malformed envelopes throw loudly naming the field, with zero side effects.
+Field policy (externals write semantics, not craft): node data is replaced wholesale (defaulting to `{}`; canvas hand-edits being overwritten by the next sync is exactly mirror semantics); typeId/x/y/collapse are never written on existing nodes (re-typing = remove+add, two envelopes); **width/height are writable only for content-chrome types** (rich-node geometry belongs to the host; a default-chrome node carrying width/height throws a teaching error on the strict path and skips the size while still applying data on the resilient path — see [Rich content nodes](#rich-content-nodes)); edges are connectable-writable, waypoint-not; group membership lists are writable, box geometry automatic. New-node placement takes a four-step ladder: ① x/y in the envelope are used as-is → ② the `below` hint (anchor bottom + 80, left-aligned, `x` overridable by the host; overlap allowed, no auto-connect) → ③ the `near` hint (one step right of the anchor, vertically centered, stepping +x when occupied; centering and overlap checks use the incoming node's size) → ④ deterministic default (one step right of the content bounding box, vertically centered; origin on an empty graph; the same state and envelope always replay to the same spot). Three-state preservation: the camera doesn't move; the selection prunes; an in-flight drag colliding with ingestion is harmlessly wasted. The domain is the root container; malformed envelopes throw loudly naming the field, with zero side effects.
 
 State and structure, two seams: state goes through the `nodeStates` prop (live, zero pollution); structure goes through this gate — split one source-of-truth dataset into two envelopes.
 
@@ -515,7 +955,7 @@ controller.setNodeLocks({ ids: ['t27', 't31'] });
 // Both forms supplied = union; remove with controller.setNodeLocks(undefined)
 ```
 
-What locks lock: locked nodes can't be deleted or wired/unwired; edges on them are frozen whole; Delete on a mixed selection filters (deleting only the editable part); copy is allowed, cut = host-composed copy + Delete; paste products always carry fresh ids (the id-set form never locks them; the predicate form derives naturally from cloned data); subgraph conversion containing a locked node is a whole-envelope no-op; the auto-connect of drag-to-empty respects the lockset. Dual to external ingestion: locks intercept user gestures and canvas commands on the canvas; the external gates don't check them (the source of truth freely mutates locked nodes), and the host's direct imperative APIs don't either. A fully read-only canvas is the degenerate always-true predicate (`predicate: () => true`).
+What locks lock: locked nodes can't be deleted or wired/unwired; edges on them are frozen whole; Delete on a mixed selection filters (deleting only the editable part); copy is allowed, cut = host-composed copy + Delete; paste products always carry fresh ids (the id-set form never locks them; the predicate form derives naturally from cloned data); subgraph conversion containing a locked node is a whole-envelope no-op; the auto-connect of drag-to-empty respects the lockset. Dual to external ingestion: locks intercept user gestures and canvas commands on the canvas; the external gates don't check them (the source of truth freely mutates locked nodes), and the host's direct imperative APIs don't either. A fully read-only canvas is **not** an always-true predicate — locks only freeze the structural half while still allowing move/rename/collapse/group/layout, so the coverage doesn't match; see the [read-only posture](#read-only-posture) section (`setReadOnly`).
 
 **Host reactive wiring**: host UIs (sidebars/inspectors) following "the current selection" use the read-only store `createSelectionStore(controller)` (a `svelte/store` readable in a plain `.ts` module), consumed directly as `$selection`:
 
@@ -530,6 +970,21 @@ const selection = createSelectionStore(controller); // value = array of selected
 Contract: the subscription source is controller.subscribe — no second source of truth (the store is a projection, not a copy); element-level emission debouncing (immutable value semantics: an unchanged node keeps its reference; viewport pans and graph changes not involving the selection emit nothing); read-only discipline = `subscribe` only. Sharing the same controller with PropertiesPanel: panel edits commit one snapshot, the sidebar sees the new data through the store simultaneously; deleting the selected node prunes the selection and emits the new value without dangling.
 
 **Teachable errors**: public-gate throw messages carry three elements (cause + legal options + recovery verb) — runtime documentation written for agents. Feeding a wrong shape (e.g. pouring a `getState()` product straight back into the whole-graph gate) yields an error naming the field and the way out, not a silent no-op. Known graph-state keys (subgraphs/selection/version/semantic/layout/viewport) get targeted hints (suspected graph-state shape → strip machine fields via projection / pass unmirrored sets explicitly as [] / switch incremental sources to the changeset gate).
+
+## Read-only posture
+
+Read-only posture (`readOnly` / `controller.setReadOnly()`) keeps viewing and navigation and blocks every user-initiated graph write. The source of truth lives on the controller (a sidecar: never in graph data/undo/semanticHash/UI format/export, never snapshotted, never flushed by applyExternal, never persisted — a host preference stays host-owned). Two entries share the slot: the `CanvasView` `readOnly` prop is the declarative binding (undefined = take no position, don't touch the slot; true/false = bind it on mount/change, reset false on unmount or back to undefined); use `controller.setReadOnly(bool)` / `controller.isReadOnly()` for runtime control and self-checks — **do not mix the two**.
+
+```js
+mount(CanvasView, { target, props: { controller, readOnly: true } }); // declarative
+controller.setReadOnly(true); // runtime toggle (same value = no notify; a flip notifies exactly once)
+```
+
+- **Kept**: click / Ctrl·Shift additive select / box select, wheel and command zoom, space/middle-button pan, context menu (host items stay open; the library ships zero built-ins and doesn't filter), hover tooltip / adjacent-edge highlight / aria / Tab traversal / Enter activation / subscription notifications, double-click or Enter into a subgraph, copy, export, navigation.
+- **Locked**: node and group-frame drags, link create/reconnect drags, edge-click insertion / reroute-dot drags (swallowed with no action, selection untouched), Delete, double-click/Enter rename (the host `onNodeDoubleClick` hook still fires), double-click empty search, drag-drop placement, the collapse chevron (not rendered), built-in edit commands (undo/redo/paste/delete-selection/group-toggle/convert-subgraph/auto-layout/nudge×8 blocked by id and returning false — `setRunner` overrides are blocked too), SelectionToolbox (hidden whole), built-in five widget kinds (disabled, values visible, node height unchanged), custom widgets/content components receive the additive `readOnly` prop and own their read-only face.
+- **Programmatic writes always pass**: `applyExternal`/`applyExternalGraph`/`applyGraph`/`addNode`/`removeNode`/`addEdge`/`moveNode`/`setNodeData`/`toggleNodeCollapsed`/`placeNode(Connected)`/`paste`/`undo`/`redo`/layout/subgraph conversion/`setNodeLocks`/viewport/navigation all keep working — read-only only guarantees the library's own UI doesn't write; host code calling write APIs is the host's hand (same discipline as locks).
+- **A flip takes effect and settles immediately**: an in-flight drag or reroute settles as if released (the displacement already written lands exactly one snapshot; a newly inserted reroute point is kept), a link gesture aborts (zero writes, zero snapshots), a box-select cancels (selection unchanged), the context menu closes; the search panel / title editor (no commit) close with the notification in the rendering layer. The selection survives the flip; flipping back to false only re-enables entries.
+- **Visuals**: the canvas root only carries `data-fl-read-only="true"` (present only when true) — zero built-in CSS / `--fl-*` variables; dimming and cursor are the host's call; no `aria-readonly`. Read-only and `nodeLocks` are two independent sidecars (no priority, no coupling): read-only blocks the user's hand, locks block node existence + connections.
 
 ## Persistence
 
@@ -652,13 +1107,16 @@ The full public surface of controller and CanvasView props (verified against the
 | Subscribe | `subscribe(listener) → unsubscribe fn` |
 | Graph writes (exactly one snapshot) | `addNode(node)` / `removeNode(id)` / `addEdge(edge)` / `moveNode(id,x,y)` / `setNodeData(id,patch)` / `toggleNodeCollapsed(id)` |
 | Placement | `placeNode(typeId,x,y)` / `placeNodeConnected(typeId,x,y,origin)` (seeded when registry `initialData` is present) |
-| External ingestion (always zero snapshots) | `applyExternal(changes)` changeset primary name / `applyExternalGraph(graph)` whole-graph primary name / `applyGraph(graph)` whole-graph alias (≡applyExternalGraph) |
+| External ingestion (always zero snapshots) | `applyExternal(changes)` changeset primary name / `applyExternalGraph(graph)` whole-graph primary name / `applyGraph(graph)` whole-graph alias (≡applyExternalGraph); both gates accept an `{ animate }` overload returning the entry promise |
+| Animation | `animate(plan, opts?) → Promise<AnimationResult>` (camera flight); `viewportLimits` (read-only viewport limits); `animationDriver` (renderer driver seam, hosts normally need not touch it) |
+| Lift peek | `lift(nodeId) → Promise<AnimationResult>` / `closeLift()` / `getLiftedId()` (sidecar; zero snapshots/serialization) |
 | Clipboard | `copySelection()` / `paste(text?)` |
-| Groups & layout | `toggleGroupSelection()` / `fitGroupsToContents()` / `alignSelection(axis)` / `distributeSelection(axis)` / `autoLayout(options?)` / `autoLayoutSelection(options?)` |
+| Groups & layout | `toggleGroupSelection()` / `fitGroupsToContents()` / `alignSelection(axis)` / `distributeSelection(axis)` / `autoLayout(options?)` / `autoLayoutSelection(options?)` / `stackNodes(ids, options?)` |
 | Subgraphs | `convertSelectionToSubgraph()` / `enterSubgraph(id,fitSize?)` / `exitSubgraph(fitSize?)` / `navigateTo(path,fitSize?)` / `navigateBack()` |
 | Viewport (never in undo) | `setViewport(viewport)` / `fitView(width,height,margin?)` |
 | Input | `dispatchInput(event)` (normalized event, direct feed for headless) |
 | Side declarations (zero snapshots, zero notifications) | `setNodeLocks(locks?)` / `setConnectionRules(rules?)` / `setEdgeShape(shape?)` |
+| Read-only posture | `setReadOnly(bool)` / `isReadOnly()` (a flip notifies exactly once; same value no notify) |
 | History | `undo()` / `redo()` |
 | Context menu | `closeContextMenu()` |
 | Export | `exportSVG(options?) → string` / `exportPNG(options?) → Promise<Blob>` |
@@ -676,6 +1134,12 @@ The full public surface of controller and CanvasView props (verified against the
 | `edgeShape` | edge-shape global default |
 | `edgeJump` | cross-over bridge switch |
 | `labels` | library-produced aria-label overrides |
+| `focus` | focus/dim set (`FocusSet` attribute hooks, pure presentation; absent = off) |
+| `readOnly` | read-only posture (undefined = don't touch the slot; true/false = declarative binding, reset false on unmount) |
+| `animation` | animation config (plain data / serializable / versioned; omitted = the full 06 defaults; turn off with `mode:'none'`) |
+| `cull` | viewport culling (omitted = off; `true` = defaults; object form: `overscanPx` keep-ring in screen px + `pinnedIds` host-resident ids) |
+| `lod` | zoom-tier LOD (omitted / `false` = off; `true` = three-tier defaults; object form: `lowBelowScale` / `midBelowScale` (`false` = two tiers) / `fullIds` / `selectionFull`) |
+| `lift` | lift peek (omitted / `false` = off; `true` = default cap; object form: `maxSize` / `margin` - read-only double-click/Enter opens a content detail card) |
 
 ### Consumption guides
 
@@ -699,9 +1163,9 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 @keyframes fl-pulse { 50% { opacity: 0.35; } }
 ```
 
-**The `data-fl-node` deterministic selector** (per-node-id tinting/highlighting/dual-canvas isolation): the node root always carries `data-fl-node="{id}"` (stable, mount-independent). Select nodes by id with `[data-fl-node="n1"]`; isolate same-page dual canvases by container scope (`.canvas-a [data-fl-node="n1"]`). Note the DOM `id` attribute carries a per-mount random prefix (`fl-{random6}-{nodeId}`, the a11y `aria-activedescendant` anti-collision design), and `idPrefix` is not a public prop: never use DOM ids as selectors — `data-fl-node` is the stable selection surface.
+**The `data-fl-node` deterministic selector** (per-node-id tinting/highlighting/dual-canvas isolation): the node root always carries `data-fl-node="{id}"` (stable, mount-independent). Select nodes by id with `.fl-node[data-fl-node="n1"]`; isolate same-page dual canvases by container scope (`.canvas-a .fl-node[data-fl-node="n1"]`). Port dots also carry `data-fl-node`/`data-fl-type` (hosts hide invisible ports per type), so always scope node styling with `.fl-node`. Note the DOM `id` attribute carries a per-mount random prefix (`fl-{random6}-{nodeId}`, the a11y `aria-activedescendant` anti-collision design), and `idPrefix` is not a public prop: never use DOM ids as selectors — `data-fl-node` is the stable selection surface.
 
-**Port hit-zone geometry** (the measured recipe for automated tests / Playwright drags): hitting is coordinate-based — the port dot is SVG (`pointer-events:none`), the port label doesn't respond; dragging the label center does nothing. Expanded-state anchor formula (kernel `portPositions` single source): input ports x = node left edge, output ports x = node right edge, y = `node.y + 24 (title bar) + i×20 (row height) + 10 (row center)` — the first row is `y+34`; hit radius 8px (screen coordinates). Collapsed ports distribute `(i+1)/(n+1)` along the collapsed strip. Compute coordinates with the kernel pure functions, not pixel formulas: `import { portPositions, nodeSize } from 'flowloom/kernel'`, or judge hits directly with `hitTestPort`.
+**Port hit-zone geometry** (the measured recipe for automated tests / Playwright drags): hitting is coordinate-based — the port dot is SVG (`pointer-events:none`), the port label doesn't respond; dragging the label center does nothing. Expanded-state anchor formula (kernel `portPositions` single source): input ports x = node left edge, output ports x = node right edge, y = `node.y + 24 (title bar) + i×20 (row height) + 10 (row center)` — the first row is `y+34`; hit radius 8px (screen coordinates). Collapsed ports distribute `(i+1)/(n+1)` along the collapsed strip; content-chrome ports distribute `24 + (i+1)/(n+1)×(height−24)` along the content area. Compute coordinates with the kernel pure functions, not pixel formulas: `import { portPositions, nodeSize } from 'flowloom/kernel'`, or judge hits directly with `hitTestPort`.
 
 **subscribe teardown** (Svelte hosts, leak-proofing): subscribe inside `$effect` and return the unsubscribe function — component unmount cleans up automatically; for "current selection" following, use `createSelectionStore` (no manual teardown):
 
@@ -738,13 +1202,17 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 | `integration.html` | integration demo I: six faces on one canvas (context menu / diversion / state / ingestion / arrows / locks) |
 | `selection.html` | host reactive wiring: $selection sidebar following + emission discipline |
 | `custom-widget.html` | custom widgets for complex structures: register → render → edit write-back |
+| `content-nodes.html` | rich content nodes: fixed-size image preview + grid view resized via applyExternal |
 | `a11y.html` | the a11y keyboard face + aria readouts |
 | `edge-shapes.html` | the four edge shapes compared + registry per-type override |
 | `edge-jump.html` | cross-over bridges: crossing arcs + switch comparison |
+| `cull.html` | viewport-culling pressure page: 5000 nodes + cull switch + keep-ring slider + zoom + mounted/frame-time readouts |
+| `lod.html` | zoom-tier LOD pressure page: 5000 nodes + two presets + cull/LOD switches + threshold sliders + per-tier/accessory/DOM/frame-p95/reduction/round-trip readouts |
 | `connection-rules.html` | connection validation: matrix example + predicate example + readouts |
 | `export.html` | PNG·SVG export: both themes + transparent background + pixelRatio |
 | `dist.html` | the dist distribution face: a whole page importing via the dist entry |
 | `integration2.html` | integration demo II: an approval flow, six faces on one canvas (the README screenshots) |
+| `observation.html` | observation-window acceptance carrier: a fake manifest live stream with all eight capabilities on one canvas (rich content / animation / focus / read-only / culling / incremental layout / zoom tiers / lift peek) plus assertion and probe readouts |
 
 ## dist entry and source consumption
 

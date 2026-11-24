@@ -1,6 +1,6 @@
 {
   "name": "flowloom",
-  "version": "1.32.1",
+  "version": "1.33.0",
   "private": true,
   "type": "module",
   "description": "Full-featured node-editor canvas library: framework-agnostic kernel + Svelte 5 rendering layer",
@@ -14,6 +14,8 @@
     "check:rules": "node tools/check/code_limits.mjs",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run test && npm run check:rules",
     "play": "vite --config playground/vite.config.mjs",
+    "play:proto": "vite --config playground/vite.config.mjs --open /observation-proto.html",
+    "play:lift": "vite --config playground/vite.config.mjs --open /lift-proto.html",
     "play:build": "vite build --config playground/vite.config.mjs",
     "dist:build": "node tools/dist-build.mjs"
   },

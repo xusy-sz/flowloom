@@ -108,7 +108,8 @@ function edgeSvgs(edges: LinkRenderModel['edges'], tokens: ExportTokens): string
   const out: string[] = [];
   for (const edge of edges) {
     out.push(`<path d="${edge.d}" fill="none" stroke="${tokens.link}" stroke-width="3"/>`);
-    out.push(`<path d="${edge.arrow}" fill="${tokens.link}"/>`);
+    // 导出恒全量（图模型面，不经 LOD 档）：`arrow` 在低配档渲染面才是 undefined
+    if (edge.arrow !== undefined) out.push(`<path d="${edge.arrow}" fill="${tokens.link}"/>`);
   }
   return out;
 }

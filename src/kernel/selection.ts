@@ -18,7 +18,7 @@ import type {
 } from './types';
 import type { NodeRegistry } from './registry';
 import { deletableIds, type NodeLocks } from './locks';
-import { hitTestGroup, hitTestNode, nodesIntersectingRect } from './hittest';
+import { hitTestGroup, hitTestNode, hitTestPort, nodesIntersectingRect } from './hittest';
 import { moveNodes, removeNodes } from './graph';
 import { screenToGraph, type Point } from './viewport';
 import type { Rect } from './geometry';
@@ -55,13 +55,16 @@ export interface SelectionMachineResult {
 
 /** 选区机的图面环境（一包传递——票 21 增 registry/subgraphs：命中矩形=派生尺寸
  * 需词表源；LinkWorld 同构先例，兼合参数红线。locks=结构面锁单[票 36 旁边声明，
- * Delete 过滤面消费；缺省无锁=交互零变化]）。 */
+ * Delete 过滤面消费；缺省无锁=交互零变化]。readOnly=只读姿态[票 14 旁边声明，
+ * 缺省 false=交互零变化]：按压照常改选区但不起拖动、pointer-move 零图写、
+ * Delete 忽略；框选与 Escape 照旧——选区是交互态不是图写）。 */
 export interface SelectionWorld {
   graph: CanvasGraphState;
   viewport: CanvasViewport;
   registry: NodeRegistry;
   subgraphs?: readonly CanvasSubgraph[];
   locks?: NodeLocks;
+  readOnly?: boolean;
 }
 
 /** 派发一个抽象输入事件：迁移手势/选区状态，产出图效果与 commit 信号；纯函数。 */
@@ -169,40 +172,51 @@ function pointerDown(
     additive: event.modifiers.includes('ctrl') || event.modifiers.includes('shift'),
     hitId: hitTestNode(viewport, world, graph.nodes, event)?.id,
   };
-  if (spot.hitId !== undefined) return downOnNode(state, graph, spot, spot.hitId);
+  if (spot.hitId !== undefined) return downOnNode(state, world, spot, spot.hitId);
+  // 只读（票 14）：端口点外半圈在节点矩形外——按压仍落该节点（连线机不起手势后
+  // 端口按压的选区语义=照常选中节点，不当空白清选区）
+  const port = world.readOnly
+    ? hitTestPort(
+        viewport,
+        { registry: world.registry, nodes: graph.nodes, subgraphs: world.subgraphs },
+        event,
+      )
+    : undefined;
+  if (port !== undefined) return downOnNode(state, world, spot, port.nodeId);
   const group = hitTestGroup(viewport, graph.groups, event);
-  if (group !== undefined) return downOnGroup(state, graph, spot, group);
+  if (group !== undefined) return downOnGroup(state, world, spot, group);
   return downOnEmpty(state, graph, spot);
 }
 
 /** 点组框（票 09）：普通=成员全选+起整组拖动（复用选区拖动路——moveNodes 的组面
- * 不变量使组框随成员刚性平移）；增选键=成员并入现选不起拖（与点节点增选同构）。 */
+ * 不变量使组框随成员刚性平移）；增选键=成员并入现选不起拖（与点节点增选同构）。
+ * 只读（票 14）：成员照常选中，手势落 idle——按压选中、不起拖动。 */
 function downOnGroup(
   state: SelectionMachineState,
-  graph: CanvasGraphState,
+  world: SelectionWorld,
   spot: DownSpot,
   group: CanvasGroup,
 ): SelectionMachineResult {
+  const graph = world.graph;
   if (spot.additive) {
     const next = new Set(state.selected);
     for (const id of group.memberIds) next.add(id);
     return { state: { selected: next, gesture: { kind: 'idle' } }, graph, commit: false };
   }
   const selected = new Set(group.memberIds);
-  return {
-    state: { selected, gesture: { kind: 'drag', last: spot.point, ids: selected } },
-    graph,
-    commit: false,
-  };
+  const gesture = world.readOnly ? { kind: 'idle' as const } : dragAt(spot, selected);
+  return { state: { selected, gesture }, graph, commit: false };
 }
 
-/** 点节点：增选键=切换成员（不起拖）；普通=未选中先独选、已选中保留整集——均起拖动。 */
+/** 点节点：增选键=切换成员（不起拖）；普通=未选中先独选、已选中保留整集——均起拖动。
+ * 只读（票 14）：选中语义照旧，手势落 idle（不写图）。 */
 function downOnNode(
   state: SelectionMachineState,
-  graph: CanvasGraphState,
+  world: SelectionWorld,
   spot: DownSpot,
   nodeId: string,
 ): SelectionMachineResult {
+  const graph = world.graph;
   if (spot.additive) {
     const next = new Set(state.selected);
     if (next.has(nodeId)) next.delete(nodeId);
@@ -210,11 +224,13 @@ function downOnNode(
     return { state: { selected: next, gesture: { kind: 'idle' } }, graph, commit: false };
   }
   const selected = state.selected.has(nodeId) ? state.selected : new Set([nodeId]);
-  return {
-    state: { selected, gesture: { kind: 'drag', last: spot.point, ids: selected } },
-    graph,
-    commit: false,
-  };
+  const gesture = world.readOnly ? { kind: 'idle' as const } : dragAt(spot, selected);
+  return { state: { selected, gesture }, graph, commit: false };
+}
+
+/** 选区拖动起手（节点/组两路同形收口）。 */
+function dragAt(spot: DownSpot, ids: ReadonlySet<string>): SelectionGesture {
+  return { kind: 'drag', last: spot.point, ids };
 }
 
 /** 点空白：普通=即清现选（单击空白=清场），增选键=现选保留为并集基底；均起框选。 */
@@ -246,6 +262,7 @@ function pointerMove(
     return { state: { ...state, gesture: next }, graph, commit: false };
   }
   if (gesture.kind !== 'drag') return noOp(state, graph);
+  if (world.readOnly) return noOp(state, graph); // 只读：pointer-move 永不写图
   // 拖动位移：图坐标域增量（缩放折算含于坐标变换），一次 move 一个新图（暂存不 commit）
   const p = screenToGraph(viewport, event);
   const dx = p.x - gesture.last.x;
@@ -287,6 +304,7 @@ function keyDown(
 ): SelectionMachineResult {
   const graph = world.graph;
   if (key === ESCAPE_KEY) return escapeGesture(state, graph);
+  if (key === DELETE_KEY && world.readOnly) return noOp(state, graph); // 只读：Delete 忽略
   if (key === DELETE_KEY && state.selected.size > 0) {
     const doomed = deletableIds(world.locks, graph, state.selected);
     if (doomed.size === 0) return noOp(state, graph);

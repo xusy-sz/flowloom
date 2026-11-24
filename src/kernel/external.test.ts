@@ -1,6 +1,6 @@
 // kernel external.ts（票 34，吃票 29 裁定）：变更单应用纯函数面——分栏信封三集
 // upsert+remove、字段政策（data 整包替换/typeId 恒不换/几何恒不写/拐点不写）、
-// 新节点落位三级阶梯（坐标照用→近旁→确定性默认）、形状守卫指明字段、子图辖域
+// 新节点落位四级阶梯（坐标照用→below→近旁→确定性默认）、形状守卫指明字段、子图辖域
 // 冲突 fail-loud、resilient 栈再锚路跳过不可应用项。
 import { describe, expect, it } from 'vitest';
 import { createNodeRegistry } from './registry';

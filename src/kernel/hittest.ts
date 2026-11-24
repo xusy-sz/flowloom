@@ -7,6 +7,8 @@ import { graphToScreen, screenToGraph } from './viewport';
 import {
   NODE_HEADER_HEIGHT,
   PORT_ROW_HEIGHT,
+  nodeChrome,
+  nodeContentSize,
   nodePorts,
   nodeRect,
   nodeSize,
@@ -92,6 +94,9 @@ export type PortSource = DefSource;
 /** 端口热区命中的图面参数（查询源+节点表供层叠序）。 */
 export interface PortWorld extends PortSource {
   nodes: readonly CanvasNode[];
+  /** id→节点索引（票 15 裁定 B，可选）：渲染层每趟建一次、逐边锚定 O(1)；缺省=
+   * 线性 find 回退（内核加法、向后兼容——不传索引的存量调用零变化）。 */
+  nodeIndex?: ReadonlyMap<string, CanvasNode>;
 }
 
 /** 端口几何（图坐标）：入在左缘、出在右缘，**行心锚定**（票 22 chrome 行化——第 i
@@ -101,7 +106,9 @@ export interface PortWorld extends PortSource {
  * 表、边界代理=typeId 定侧+data.portId 定口）。行自顶起算与总高无关——存储形下限
  * 胜出时余量成底部留白，锚点不漂移。折叠分支（票 26）：端口沿折叠高 (i+1)/(n+1)
  * 均分（每侧按自家口数）——行心式在 32px 折叠条内行数>1 会溢出，均分保端口全可达
- * （ComfyUI node.collapsed 同构）。 */
+ * （ComfyUI node.collapsed 同构）。content 档（票 04）：标题条保留，端口沿**内容区**
+ * 左右缘垂直均分（单口=内容区垂直中心）——行心式锚在标题条下会贴顶，内容区高度
+ * 才是内容组件的可视面。 */
 export function portPositions(source: PortSource, node: CanvasNode): PortPosition[] {
   const { inputs, outputs } = nodePorts(source, node);
   const spots = (defs: readonly PortDef[], side: PortSide, x: number): PortPosition[] =>
@@ -112,6 +119,19 @@ export function portPositions(source: PortSource, node: CanvasNode): PortPositio
       y: node.y + NODE_HEADER_HEIGHT + i * PORT_ROW_HEIGHT + PORT_ROW_HEIGHT / 2,
       typeId: p.typeId,
     }));
+  if (nodeChrome(source, node) === 'content') {
+    const { width, height } = nodeContentSize(source, node);
+    const top = node.y + NODE_HEADER_HEIGHT;
+    const spread = (defs: readonly PortDef[], side: PortSide, x: number): PortPosition[] =>
+      defs.map((p, i) => ({
+        portId: p.portId,
+        side,
+        x,
+        y: top + ((i + 1) / (defs.length + 1)) * height,
+        typeId: p.typeId,
+      }));
+    return [...spread(inputs, 'input', node.x), ...spread(outputs, 'output', node.x + width)];
+  }
   if (node.collapsed === true) {
     const { width, height } = nodeSize(source, node);
     const spread = (defs: readonly PortDef[], side: PortSide, x: number): PortPosition[] =>
@@ -166,9 +186,11 @@ export function hitTestPort(
 
 /** 端口锚点（图坐标）：portPositions 单一几何源；未注册型/词表漂移（端口已不存在）
  * 回退节点中心——旧数据遇上新词表不炸（spec story 9 同源姿态）。边端点锚定
- * （渲染层连线渲染）与 reroute 边路径命中（票 11）共用本单点。 */
+ * （渲染层连线渲染）与 reroute 边路径命中（票 11）共用本单点。节点查找优先走
+ * `PortWorld.nodeIndex`（票 15 裁定 B：渲染层每趟建一次索引，避免 O(E×N)），
+ * 未传/未命中回退线性 find。 */
 export function portAnchor(world: PortWorld, ref: PortRef, side: PortSide): Point {
-  const node = world.nodes.find((n) => n.id === ref.nodeId);
+  const node = world.nodeIndex?.get(ref.nodeId) ?? world.nodes.find((n) => n.id === ref.nodeId);
   if (node === undefined) return { x: 0, y: 0 };
   const port = portPositions(world, node).find((p) => p.portId === ref.portId && p.side === side);
   if (port !== undefined) return { x: port.x, y: port.y };

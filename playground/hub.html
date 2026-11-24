@@ -327,6 +327,64 @@
       </section>
 
       <section>
+        <h2><a href="./cull.html">视口剔除</a> <code>cull.html</code></h2>
+        <p class="hub-note">
+          长图长流的 DOM 压力面：5600 节点+约 7300 边，只挂当前画面与保留圈内的内容。
+          剔除开关/保留圈滑杆（屏幕 px）/缩放钮+节点与边的挂载数、帧耗时读数。
+        </p>
+        <ul>
+          <li>节点按派生矩形、边按路径包围盒、组按组框相交；端口点随节点 <i>（票 15）</i></li>
+          <li>钉住只为正确性：读屏锚点/编辑中/连线与 reroute 手势/动画 run/宿主 pinnedIds</li>
+          <li>缺省关（DOM 零变化）；fail-open：尺寸未发布全量挂载；只压 DOM 不压图模型</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2><a href="./lod.html">缩放档低配</a> <code>lod.html</code></h2>
+        <p class="hub-note">
+          全貌档的 DOM 压力面：5000 节点+约 8400 边，按 <code>viewport.scale</code>
+          自动切全量/中间/低配三档（低配只剩节点占位矩形）；选中/标题编辑/宿主点名回全量，
+          边在低配档只留骨架。两套预设（内容型/控件型）对照全量→低配 DOM 降幅门槛。
+        </p>
+        <ul>
+          <li>
+            <code>lod</code> prop opt-in（缺省关=DOM 零变化）；阈值即控制口（low≤0.3 / mid≤0.6）
+          </li>
+          <li>
+            低配块=<code>data-fl-lod='low'</code>+<code>--fl-node-cat</code> 宿主 CSS；库侧仅去阴影
+          </li>
+          <li>剔除照常决定成员；低配边无箭头/中继点/桥，端口点只给回全量节点（票 20）</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2><a href="./observation.html">观察窗验收载体</a> <code>observation.html</code></h2>
+        <p class="hub-note">
+          八项能力同场收口：假 manifest 流（视频 → 抽帧 → 帧图片列 → 每帧网格视图 →
+          更新结果）一次性灌入历史、新事件带入场动画与
+          <code>controller.animate</code> 镜头；列内插入/删头用
+          <code>stackNodes</code> 收列。只读姿态下选择/聚焦/缩放/
+          平移照常，编辑入口全锁；点节点置中并聚焦谱系，右键「从这里开始看」切视角根；
+          剔除/缩放档/抬升查看各有页内探针与断言读数。
+        </p>
+        <ul>
+          <li>
+            增量布局不变量：既有坐标零变化、reroute 零清空、<code>applyExternal</code>
+            快照零增长、<code>stackNodes</code> 恰 +1（页内断言 +
+            <code>window.flObservation</code>）
+          </li>
+          <li>
+            全貌档双击/Enter 低配块开细节卡；<code>lod.selectionFull:false</code> 下底层保持
+            <code>data-fl-lod='low'</code>，挂载数不变、卡片内容挂/卸回基线
+          </li>
+          <li>
+            剔除读数（<code>data-fl-mounted-node-count</code>）、逐档计数、内容组件实例、
+            快照栈深/动画结果/抬升 id/只读状态齐全（票 17）
+          </li>
+        </ul>
+      </section>
+
+      <section>
         <h2><a href="./export.html">PNG·SVG 导出</a> <code>export.html</code></h2>
         <p class="hub-note">
           全图导出为自包含 SVG 串/PNG Blob（<code>controller.exportSVG()/exportPNG()</code>
@@ -375,6 +433,25 @@
           </li>
           <li>双入口同一注册位：PropertiesPanel 与 CanvasView 同形 props <i>（票 21、46）</i></li>
           <li>值宽松读不炸（data 无此键/缺键读兜底）；README 样例与本页组件逐字同源</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2><a href="./content-nodes.html">富内容节点</a> <code>content-nodes.html</code></h2>
+        <p class="hub-note">
+          词表 <code>chrome:'content'</code> 型=标题条恒在、标题条以下整块内容区交宿主组件 （注册位
+          <code>nodeComponents</code>，typeId→组件）；图片预览固定尺寸+网格视图经
+          <code>applyExternal</code> 切尺寸两活例。
+        </p>
+        <ul>
+          <li>内容组件 props=id/typeId/data/selected/内容区宽高（高=节点高−24）<i>（票 04）</i></li>
+          <li>
+            尺寸权威：显式 width/height &gt; 词表 defaultSize &gt; 默认常量；external 写尺寸恒零快照
+          </li>
+          <li>
+            无折叠/不改名；端口沿内容区均分、端口点 data-fl-node/data-fl-type
+            钩；导出=标题条+空内容区
+          </li>
         </ul>
       </section>
 

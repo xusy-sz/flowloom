@@ -1,5 +1,5 @@
-/** 排布数学（票 13）：对齐/分布/自动排布的纯函数——零 DOM/零词表依赖（只吃节点
- * 几何与边结构，typeId 不看；纯度由 purity.test.ts 扫描机械钉死）。三项票内裁定：
+/** 排布数学（票 13）：对齐/分布/自动排布/局部列重码的纯函数——零 DOM/零词表依赖（只吃节点
+ * 几何与边结构，typeId 不看；纯度由 purity.test.ts 扫描机械钉死）。票 13 三项裁定：
  * - 对齐=选区包围盒基准（六轴：left/center-x/right 对 x、top/center-y/bottom 对 y，
  *   Figma 同构）；不足两节点数学恒等 → 同引用 no-op。
  * - 分布=等间隙（相邻节点边到边间隙相等），首末两端不动；不足三节点无间隙可言 →
@@ -12,12 +12,14 @@
  * 实际主尺寸（票 21 widget 长高/票 26 折叠高随动，非常数假设）、间隙常量随轴走
  * （横向恒 GAP_X、纵向恒 GAP_Y）。排布时所涉边中继点清空重置（票 23 owner 裁定
  * ——边随新分层直接走新路径；票 13 已知边界解销）。
- * 三命令全走批量位移助手 moveNodesTo（绝对坐标单趟落位）+涉及组重适配（票 09
+ * 四命令全走批量位移助手 moveNodesTo（绝对坐标单趟落位）+涉及组重适配（票 09
  * fitSelectedGroupsToContents 复用——排布后组框恒贴合内容）。对齐/分布只动节点
  * x/y；自动排布另清域内边中继点（布局半边关注点）——semanticHash 恒不变（双格式
- * 红线，layout.test.ts 钉死）。no-op 同引用契约同 group.ts（门面据此零快照）。 */
+ * 红线，layout.test.ts 钉死）。no-op 同引用契约同 group.ts（门面据此零快照）。
+ * 票 16 缝：stackNodes=既有节点按名单序重码一列（名单序即列序、不清 reroute——
+ * 与自动排布的清点路互斥）。 */
 import type { CanvasEdge, CanvasGraphState, CanvasNode } from './types';
-import { moveNodesTo } from './graph';
+import { moveNodesTo, nodeById } from './graph';
 import { fitSelectedGroupsToContents } from './group';
 import { nodeSize, nodesBounding } from './geometry';
 import { semanticEdge } from './serialize';
@@ -37,6 +39,14 @@ export type AutoLayoutDirection = 'lr' | 'tb';
 /** 自动排布选项（公共面形）：direction 缺省='lr'。 */
 export interface AutoLayoutOptions {
   direction?: AutoLayoutDirection;
+}
+
+/** 列锚（缺省=名单首节点当前位，即「原地锚」）。 */
+export interface StackNodesOptions {
+  /** 列首左上角 y（图坐标）；缺省=首节点当前 y。 */
+  top?: number;
+  /** 列左缘 x（图坐标）；缺省=首节点当前 x。 */
+  left?: number;
 }
 
 /** 间隙常量随轴走（方向对调的轴义）：GAP_X=横向相邻间隙、GAP_Y=纵向相邻间隙
@@ -124,6 +134,44 @@ export function autoLayoutNodes(
     options?.direction ?? 'lr',
   );
   return clearReroutes(applyMoves(source, graph, targets), new Set(involved));
+}
+
+/** 既有节点局部重码一列（票 16）：名单序即列序（绝不按图数组序）；首节点落
+ * (left ?? 首.x, top ?? 首.y)，其后 x 全员同点、y_i = y_{i-1} + 前驱实际高 +
+ * AUTO_LAYOUT_GAP_Y（与 below/autoLayout 同一份间隙与尺寸派生）。走 applyMoves
+ * （组框重适配随动）、不清 reroute（不同于 autoLayout 的分层清点）。死 id 跳过、
+ * 重复 id 去重保首见（external aliveMembers 同口径）；全在目标位=同引用 no-op，
+ * 空名单（含 options）=同引用。 */
+export function stackNodes(
+  source: DefSource,
+  graph: CanvasGraphState,
+  ids: readonly string[],
+  options?: StackNodesOptions,
+): CanvasGraphState {
+  const members = aliveInOrder(graph, ids);
+  if (members.length === 0) return graph;
+  const first = members[0]!;
+  const x = options?.left ?? first.x;
+  let y = options?.top ?? first.y;
+  const targets = new Map<string, Point>();
+  for (const node of members) {
+    if (x !== node.x || y !== node.y) targets.set(node.id, { x, y });
+    y += nodeSize(source, node).height + AUTO_LAYOUT_GAP_Y;
+  }
+  return applyMoves(source, graph, targets);
+}
+
+/** 名单→活节点（死 id 跳过、重复去重保首见——aliveMembers 同口径）。 */
+function aliveInOrder(graph: CanvasGraphState, ids: readonly string[]): CanvasNode[] {
+  const seen = new Set<string>();
+  const out: CanvasNode[] = [];
+  for (const id of ids) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const node = nodeById(graph, id);
+    if (node !== undefined) out.push(node);
+  }
+  return out;
 }
 
 /** 所涉边（两端点皆在排布域内——autoLayoutNodes 单点已滤，边身份集传入免二次

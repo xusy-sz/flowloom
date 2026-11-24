@@ -7,11 +7,14 @@ import type { Component } from 'svelte';
 import type { WidgetDef } from '../kernel/index';
 
 /** 自定义 widget 组件的 props 契约：当前值+词表项描述+提交回调。组件只产值不碰图——
- * onCommit 由 PropertiesPanel 接 controller.setNodeData（恰一张快照可撤销）。 */
+ * onCommit 由 PropertiesPanel 接 controller.setNodeData（恰一张快照可撤销）。
+ * readOnly（票 14 加性）：只读姿态下库把 onCommit 包成 no-op 并透传此位——宿主
+ * 组件自行呈现只读脸（禁用态/灰化归组件；库内建五型走 disabled）。 */
 export interface WidgetComponentProps {
   value: unknown;
   def: WidgetDef;
   onCommit: (value: unknown) => void;
+  readOnly?: boolean;
 }
 
 export type WidgetComponent = Component<WidgetComponentProps>;

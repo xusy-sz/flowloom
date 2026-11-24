@@ -23,9 +23,12 @@ import type {
   PortHit,
   RerouteMachineState,
   SelectionMachineState,
+  StackNodesOptions,
   ViewportLimits,
   ViewportMachineState,
 } from '../kernel/index';
+import type { AnimationResult } from '../kernel/index';
+import type { AnimatedApplyOptions, AnimationDriver, FlyPlan } from './animation-types';
 import type { FitSize } from './subgraph-navigation';
 import type { ViewSizeSlot } from './view-size';
 import type { ExportEnvSlot } from './export-actions';
@@ -54,6 +57,13 @@ export interface CanvasControllerOptions {
  * 形 data 宿主改 type alias 入槽）。 */
 export interface CanvasController<TNode extends CanvasNode<unknown, string> = CanvasNode> {
   readonly registry: NodeRegistry;
+  /** 视口缩放上下限的只读公共面（票 12，05 §2：镜头目标夹取用；impl 既有 limits
+   * 字段的开放面——写入面不开放，构造期 options.viewportLimits 定值）。 */
+  readonly viewportLimits: ViewportLimits;
+  /** 动画驱动缝（票 12，onLinkEmptyDrop 先例）：**渲染层内部面**——CanvasView 挂载
+   * 时赋值、卸载时清空（仅仍是自己时）；多视图共享 controller 时最后挂载者生效
+   * （多实例隔离沿用现约定，不做广播）。宿主一般不需要读写本字段。 */
+  animationDriver: AnimationDriver | undefined;
   /** 命令注册制面（票 14，story 27/28）：内建九命令已注册（撤销/重做/复制/粘贴/
    * 删除选中/取消手势/适配全图/成组解组/转子图——量测与系统桥类执行体由 CanvasView
    * 挂载时覆写）+默认键位表在册；宿主 register 注册自家命令、bind/unbind 换键位、
@@ -111,10 +121,19 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
    * prune 收缩（选中票被同步删即剔出）/在途手势终止（票 04 已知边界——拖拽中同步
    * 撞入这一下白拖不炸）。字段政策：data 整包替换（缺省读 {}）、typeId/几何视图字
    * 段既有节点恒不写、边连通可写拐点不写（换端点旧拐点消亡）、组名单可写框自适应；
-   * 新节点落位三级阶梯=坐标照用→near 近旁提示→内容包围盒右外缘一步（空图原点，
+   * 新节点落位四级阶梯=坐标照用→below 正下方→near 近旁提示→内容包围盒右外缘一步（空图原点，
    * 确定性重放恒同）。辖域=根容器（导航无关）；子图容器居民 id 冲突与保留型铸造/
    * 涂写 fail-loud；形状坏抛错指明字段（抛错零副作用）。 */
   applyExternal(changes: ExternalChangeSet): void;
+  /** 入场动画糖（票 12，05 §2 入口一）：应用同一批变更并**同步武装**入场 run，返回
+   * 「本批视觉轨道走完」的一条 Promise（永不 reject——失败路径皆 resolve + reason）。
+   * 目标=吸收后根态 id 差集（含级联 prune；保留型/机器边剔除）；空目标/关档/减动/
+   * 无驱动层 → `{completed:true, instant:true}`；`signal` 取消 → 图照应用、resolve
+   * `reason:'aborted'`。不传 options 的重载保持 void（存量零变化）。 */
+  applyExternal(
+    changes: ExternalChangeSet,
+    options: AnimatedApplyOptions,
+  ): Promise<AnimationResult>;
   /** 外部静默摄入·整图门（糖）：incoming 全量对根容器按编号对账差分成变更单，再走
    * applyExternal 同一条执行路（两门一道语义一份）。「册上没有=删除」——残缺全量按
    * 删除清场（三集列皆必填：不镜像的集显式 []，或按数据源完整度改走变更单门）；保
@@ -122,12 +141,41 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
    * 重放零通知零状态变）。undo/快照/三态语义同 applyExternal。短名别名 `applyGraph`
    * 同参同效（票 58——JSDoc 互指，本名恒主名）。 */
   applyExternalGraph(graph: ExternalGraph): void;
+  /** 入场动画糖（整图门同款）：差集取整图差分后的同一批变更；语义同
+   * `applyExternal(changes, options)` 重载。 */
+  applyExternalGraph(graph: ExternalGraph, options: AnimatedApplyOptions): Promise<AnimationResult>;
   /** applyExternalGraph 的别名（票 58，AI 可发现性）：同参同效同门（恒零快照/栈再
    * 锚/三集契约全随行），**applyExternalGraph 恒主名**。缘由：JS 宿主（尤其 agent）
    * 自然猜 applyGraph——方法不存在是裸 TypeError，任何报错机制都拦不到库代码运行
    * 之前，猜错的 catch 吞错即静默死腿（两处消费者实测）；别名让合理猜测直接命
    * 中，对吞错误的宿主也有效。 */
   applyGraph(graph: ExternalGraph): void;
+  /** 别名同款的入场动画糖（票 12）：`applyGraph(graph, { animate })` ≡
+   * `applyExternalGraph(graph, { animate })`。 */
+  applyGraph(graph: ExternalGraph, options: AnimatedApplyOptions): Promise<AnimationResult>;
+  /** 镜头飞行（票 12 入口二，05 §2）：只移动视口不动图；无驱动层 → instant；
+   * `signal` 取消 → resolve `reason:'aborted'`（永不 reject）。plan.to 支持节点 id
+   * 并集/图坐标点/矩形；scale 绝对（缺省保持当前=纯平移）、anchor 缺省
+   * camera.anchor、duration 缺省 camera.focusDuration、easing 缺省 camera.easing。 */
+  animate(plan: FlyPlan, opts?: { signal?: AbortSignal }): Promise<AnimationResult>;
+  /** 抬升查看（票 22，21 §7 加性面）：把当前容器内的 content 档节点抬成细节卡。
+   * **旁挂侧车**（lift-slot.ts 先例 read-only-slot）：liftedId 不进图数据/undo/
+   * 序列化/semanticHash/getState/toUiFormat/剪贴板、恒不落快照、不被 applyExternal
+   * 整包替换冲掉（节点不存在/切容器才清）。有效 lift=节点存在+非保留型+
+   * chrome:'content'；无效 → `{completed:false, reason:'noop'}` 零状态变化零通知。
+   * 动效只在**关→开**跑，返回开场 run 的 `finished`（永不 reject：完成
+   * `completed:true`；`closeLift()` 中途 → `aborted`；切换节点顶替 → `superseded`；
+   * 视图卸载 → `disposed`；关档/减动/无驱动/无 lift 视图面 → `instant`）。开着时
+   * `lift(id2)` 瞬时换内容不再 FLIP；重激活同一节点 no-op（在途返回其 finished）。
+   * `getLiftedId()` 在关闭开始时立即 undefined（退场窗口内 DOM 仍在）；通知经
+   * subscribe 开/关/切换/失效各恰一次，同值不通知。不改选区——内建手势只在
+   * CanvasView `lift` 开启且只读姿态下由双击/Enter 触发（编辑态只走本方法）。 */
+  lift(nodeId: string): Promise<AnimationResult>;
+  /** 收起细节卡（票 22）：立即清侧车、`aborted` 在途开场 run、焦点由渲染层立即
+   * 归还画布根；退场淡出不 await（160ms 归视图层）。未开 no-op 零通知。 */
+  closeLift(): void;
+  /** 当前抬升节点 id（未开 undefined；关闭一开始即 undefined）。 */
+  getLiftedId(): string | undefined;
   /** widget 编辑回写（票 07）：浅合并 patch 进节点 data（kernel updateNodeData），
    * 恰一张快照可撤销。提交粒度=命令式（票 07 票内定）：控件「值已定」的提交
    * （change 语义）一次一张快照，控件本地键入态不进 undo；未知节点/空 patch
@@ -140,7 +188,8 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
   /** 节点折叠/放开 toggle（票 26，标题条 chevron 的命令路）：恰一张快照可撤销
    * （折叠/放开各一张——连折多节点=多张快照，ComfyUI 同款）；折叠态=纯视图关注点
    * （序列化住布局半边、semanticHash 恒不含、剪贴板不携——粘贴默认展开）。
-   * 未知节点 no-op 零快照零订阅返回 false。 */
+   * content 档节点（票 04）不支持折叠：no-op 零快照返回 false（存储 collapsed 亦被
+   * 几何忽略）。未知节点 no-op 零快照零订阅返回 false。 */
   toggleNodeCollapsed(nodeId: string): boolean;
   /** 复制当前选区（票 05）：序列化为剪贴板格式文本并缓存为本页粘贴源；空选区返回
    * undefined（无操作）。保留型节点（子图占位/边界代理）不进载荷（票 10 票内裁定
@@ -177,6 +226,13 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
    * 域外节点不动、跨界边不参与分层（其中继点也保留）。方向/快照语义同 autoLayout。
    * 空选区 no-op 返回 false。 */
   autoLayoutSelection(options?: AutoLayoutOptions): boolean;
+  /** 既有节点局部重码一列（票 16，增量布局原语）：ids 名单序即列序（绝不按图数组
+   * 序）；首节点落 (left ?? 首.x, top ?? 首.y)，其后 x 全员同点、y 按前驱实际高
+   * （nodeSize——折叠/widget 行随动）+ AUTO_LAYOUT_GAP_Y 递进。只动名单内、不清
+   * reroute、涉及组框随动；恰一张快照可撤销，no-op 返回 false 零快照。**列 x 与列宽
+   * 宿主自管、gap 不可覆写（v1 有意——与 autoLayout/below 同源）**。程序化面恒
+   * 放行：不注册内建命令 id，只读姿态（票 14）不拦。 */
+  stackNodes(ids: readonly string[], options?: StackNodesOptions): boolean;
   /** 选中集→子图（票 10，Ctrl+Shift+E 的图效果）：成员+内边迁入新记录、边界边拆
    * 占位口/代理配对、组员 ⊆ 选中集的组随迁；恰一张快照可撤销（undo 即回平图）；
    * 转换后选区=占位（不自动进入）。空选区 no-op 零快照返回 false。 */
@@ -200,6 +256,26 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
   fitView(width: number, height: number, margin?: number): boolean;
   /** 归一化输入事件派发进内核交互机（票 01 起「归一化事件→内核」唯一入口）。 */
   dispatchInput(event: KernelInputEvent): void;
+  /** 只读姿态开关（票 14，票 08 定稿）：**旁挂声明，非图数据；真源住 controller**。
+   * 只保留看与导航（点选/框选/缩放/平移/右键菜单/键盘导航/订阅通知），拦用户发起
+   * 的一切图写入（拖节点与组、拖线/改连、reroute 点边、Delete、双击改名/空白搜索/
+   * 拖放落位、折叠 chevron、内建编辑命令、供件控件提交）；**程序化写面恒放行**
+   * （applyExternal/addNode/setNodeData/undo/paste/排布…——观察窗直播是生命线；
+   * 锁单同款边界：只读只保证库自己的 UI 不写图，宿主代码调写 API 是宿主的手）。
+   * 翻转立即生效并收场：拖动/rereoute 按松手收尾（已产生位移落**恰一张快照**，
+   * reroute 新插点保留）、连线中止（全程零写入无快照）、框选取消（选区不变）、
+   * 右键菜单关闭；搜索面板/改名框（不提交）由渲染层观察通知关闭。值语义通知：
+   * 翻转恰一次经 subscribe（收场合并进此次），同值不通知——三张旁挂单的有意偏离
+   * （渲染面消费：chevron/面板/工具条/控件 disabled/data-fl-read-only）。旁挂纪律：
+   * 不进 node.data/undo/semanticHash/UI 格式/导出、恒不落快照、不被 applyExternal
+   * 整包替换冲掉、不持久化（宿主偏好，存储归宿主）。入参布尔化（!!，undefined
+   * 按 opt-out 惯例 false）。与 nodeLocks 两套独立旁挂：无优先级、无耦合——只读
+   * 不是「锁单谓词恒真」的退化用法。CanvasView `readOnly` prop 是同槽的声明式
+   * 绑定（undefined=不表态不碰槽；true/false=挂载/变更写槽、卸载或回 undefined
+   * 复位 false）——**不要与手调本方法混用**（同一槽两套写入语义）。 */
+  setReadOnly(readOnly: boolean): void;
+  /** 当前只读姿态（渲染层/宿主命令自检消费——宿主命令可查此值自定处置）。 */
+  isReadOnly(): boolean;
   /** 结构面锁单（票 36，票 30 裁 4）：旁边声明「节点存在性+其边连接不可变」——
    * 谓词主形（入参=节点对象，读宿主自家 data 字段照常；applyExternal 新进节点
    * 自动覆盖）+编号集糖（readonly 数组/ReadonlySet 双收）两形同供取并（任一谓
@@ -292,3 +368,14 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
    * canvas 实现（jsdom）即拒；exportSVG headless 全可用。 */
   exportPNG(options?: ExportPngOptions): Promise<Blob>;
 }
+
+/** 动画触发面类型（票 12）：外置 animation-types.ts 守 400 行红线，此处 re-export
+ * 保持 `controller-types` 的既有引用面（宿主 type-only 引用不断）。 */
+export type {
+  AnimatedApplyOptions,
+  AnimationDriver,
+  EntryRunOptions,
+  EntryTargets,
+  FlyPlan,
+  FlyTarget,
+} from './animation-types';

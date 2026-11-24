@@ -40,10 +40,13 @@ describe('渲染盒几何对齐（票 18——DOM 盒=kernel 矩形）', () => {
 
   it('三段形几何单源（票 21/22）：标题条/端口行/行高/块尾自 kernel 常量内联，CSS 不立第二源', () => {
     const nodes = componentSource('CanvasNodes.svelte');
-    expect(nodes).toContain('style:height="{NODE_HEADER_HEIGHT}px"');
-    expect(nodes).toContain('style:height="{PORT_ROW_HEIGHT}px"');
-    expect(nodes).toContain('style:height="{widgetRowHeight(w)}px"');
-    expect(nodes).toContain('style:padding-bottom="{WIDGET_BLOCK_TAIL}px"');
+    const header = componentSource('NodeHeader.svelte'); // 票 14 标题条抽件
+    const ports = componentSource('NodePortRows.svelte'); // 票 20 端口行抽件
+    const widgetRows = componentSource('NodeWidgetRows.svelte'); // 票 20 widget 行抽件
+    expect(header).toContain('style:height="{NODE_HEADER_HEIGHT}px"');
+    expect(ports).toContain('style:height="{PORT_ROW_HEIGHT}px"');
+    expect(widgetRows).toContain('style:height="{widgetRowHeight(w)}px"');
+    expect(widgetRows).toContain('style:padding-bottom="{WIDGET_BLOCK_TAIL}px"');
     // 盒契约四规则（header/端口行/widget 行/块容器）不得出现纵向几何的 CSS 数值
     // 声明（填充型 height:100% 除外——填满包裹格不是第二数值源；硬编码纵向值即第
     // 二几何源）
@@ -53,7 +56,13 @@ describe('渲染盒几何对齐（票 18——DOM 盒=kernel 矩形）', () => {
       '.fl-node-widget',
       '.fl-node-widgets',
     ]);
-    for (const [selectors, body] of styleRules(nodes)) {
+    const rules = [
+      ...styleRules(nodes),
+      ...styleRules(header),
+      ...styleRules(ports),
+      ...styleRules(widgetRows),
+    ];
+    for (const [selectors, body] of rules) {
       const hit = selectors
         .split(',')
         .map((s) => s.trim())
@@ -65,8 +74,8 @@ describe('渲染盒几何对齐（票 18——DOM 盒=kernel 矩形）', () => {
     }
     // 覆盖位标记分名在场（隔离机制——值=参数名，布尔判定按属性在场）且不混用
     // 卫星标记（票内裁定：分名）
-    expect(nodes).toContain('data-fl-widget={w.name}');
-    const script = nodes.match(/<script[\S\s]*<\/script>/)?.[0] ?? '';
+    expect(widgetRows).toContain('data-fl-widget={w.name}');
+    const script = widgetRows.match(/<script[\S\s]*<\/script>/)?.[0] ?? '';
     expect(script.match(/data-fl-satellite/g), '节点控件不挂卫星标记').toBeNull();
   });
 });

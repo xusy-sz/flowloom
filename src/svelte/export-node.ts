@@ -12,6 +12,7 @@ import {
   displayNodeTitle,
   isNodeLocked,
   nodeCategoryColor,
+  nodeChrome,
   nodeSize,
   nodeWidgets,
   portRowPairs,
@@ -138,7 +139,9 @@ export function nodeSvg(ctx: NodeCtx, index: number): string {
   );
   lines.push(`<g clip-path="url(#fl-export-clip-${index})">`);
   lines.push(headerSvg(ctx));
-  if (node.collapsed !== true) {
+  // content 档（票 04）：内容组件不可光栅化——标题条以下留空（诚实呈现；端口行/
+  // widget 行不画，与交互面同构）。尺寸自动吃 nodeSize（显式/defaultSize 同源）。
+  if (nodeChrome(ctx.input.source, node) === 'default' && node.collapsed !== true) {
     lines.push(portRowsSvg(ctx));
     lines.push(widgetRowsSvg(ctx));
   }
@@ -160,7 +163,9 @@ function headerSvg(ctx: NodeCtx): string {
   }
   const cy = node.y + NODE_HEADER_HEIGHT / 2;
   const fg = ctx.subgraph ? tokens.subgraphFg : tokens.nodeHeaderFg;
-  const rich = nodeWidgets(ctx.input.source, node).length > 0;
+  const rich =
+    nodeChrome(ctx.input.source, node) === 'default' &&
+    nodeWidgets(ctx.input.source, node).length > 0;
   if (rich) {
     const left = node.x + TITLE_X;
     const points =

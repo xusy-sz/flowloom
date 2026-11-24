@@ -79,7 +79,7 @@ describe('CanvasView 复制粘贴键接线（票 05）', () => {
       await drainAsync();
       expect(m.canvas.getAttribute('data-fl-node-count')).toBe('2');
       const pastedId = m.controller.getState().nodes[1]!.id;
-      const node = m.target.querySelector(`[data-fl-node="${pastedId}"]`) as HTMLElement;
+      const node = m.target.querySelector(`.fl-node[data-fl-node="${pastedId}"]`) as HTMLElement;
       expect(node.classList.contains('fl-selected')).toBe(true); // 新集即选区
       expect(node.style.left).toBe('30px'); // a(10,10)+PASTE_OFFSET_PX 一档
       expect(node.style.top).toBe('30px');

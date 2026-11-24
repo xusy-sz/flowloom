@@ -57,6 +57,17 @@ describe('UI 格式序列化 + 语义 hash（双格式分离）', () => {
     );
   });
 
+  it('宽高只住布局半边：改显式尺寸 hash 不变（票 04 显式尺寸的语义面）', () => {
+    const g = addNode(createGraph(), { id: 'a', typeId: 't1', x: 10, y: 20, data: {} });
+    const sized = { ...g, nodes: [{ ...g.nodes[0]!, width: 400, height: 300 }] };
+    const viewport = { scale: 1, offsetX: 0, offsetY: 0 };
+    expect(semanticHash(toUiFormat(sized, viewport))).toBe(semanticHash(toUiFormat(g, viewport)));
+    expect(toUiFormat(sized, viewport).layout.nodes['a']).toMatchObject({
+      width: 400,
+      height: 300,
+    });
+  });
+
   it('JSON 存储形往返不丢节点尺寸键（票 06：localStorage 形——undefined 键被 JSON 丢弃后仍复原）', () => {
     const g0 = addNode(createGraph(), {
       id: 'a',

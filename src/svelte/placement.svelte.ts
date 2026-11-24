@@ -10,6 +10,7 @@ import {
   hitTestEdgePath,
   hitTestNode,
   graphToScreen,
+  nodeChrome,
   screenToGraph,
   selectionAnchor,
   SUBGRAPH_TYPE_ID,
@@ -37,6 +38,9 @@ export interface PlacementDeps {
   /** 双击命中普通节点的分派（票 15 标题编辑接线；未注入=忽略如旧——测试宿主
    * 可省）。保留型（占位/代理）不走此路：占位=进入子图、代理=忽略。 */
   editTitle?(node: CanvasNode, screen: Point): void;
+  /** content 档激活的抬升缝（票 22，21 §1）：只读且 lift 开档时开卡；返回是否开卡。
+   * 宿主 onNodeDoubleClick 返回 true（吃掉）时不调用。 */
+  liftContent?(node: CanvasNode): boolean;
 }
 
 /** 搜索面板开面：双锚——图坐标定落位、屏幕坐标定面板位置；面板存续期间
@@ -74,6 +78,7 @@ export function createNodePlacement(deps: PlacementDeps): NodePlacement {
   }
 
   function onDrop(e: DragEvent): void {
+    if (deps.controller.isReadOnly()) return; // 只读（票 14）：拖放落位入口不响应
     const typeId = draggedTypeId(deps, e);
     if (typeId === undefined) return;
     e.preventDefault();
@@ -91,7 +96,7 @@ export function createNodePlacement(deps: PlacementDeps): NodePlacement {
       return search;
     },
     onDblClick,
-    onDragOver: dragOverGuard,
+    onDragOver: (e: DragEvent) => dragOverGuard(deps, e),
     onDrop,
     closeSearch,
     openLinkSearch,
@@ -136,15 +141,35 @@ function dblClickSpot(
   if (hitTestEdgePath(deps.viewport(), linkWorldOf(deps, view), local) !== undefined) {
     return undefined;
   }
+  if (deps.controller.isReadOnly()) return undefined; // 只读（票 14）：不弹搜索面板
   return { screen: local, graph: screenToGraph(deps.viewport(), local) };
 }
 
 /** 命中节点的激活路（票 50 双击/Enter 双入口共用——「Enter=双击面完整等效」的
  * 单一实现）：子图占位=进入该子图（票 10）；普通节点=改道钩子优先、缺省回落
- * 原位改名（票 32/票 15）；保留代理=忽略。 */
+ * 原位改名（票 32/票 15）；保留代理=忽略。content 档（票 04）不进入原位改名——
+ * 内容区归宿主，双击/Enter 先问 onNodeDoubleClick（不吃则 no-op）。 */
 function activateNodeAt(deps: PlacementDeps, node: CanvasNode, local: Point): void {
-  if (node.typeId === SUBGRAPH_TYPE_ID) enterHitSubgraph(deps, node.id);
-  else if (!isReservedNode(node)) routeTitleEdit(deps, node, local);
+  if (node.typeId === SUBGRAPH_TYPE_ID) {
+    enterHitSubgraph(deps, node.id);
+    return;
+  }
+  if (isReservedNode(node)) return;
+  if (isContentNode(deps, node)) {
+    // 只读抬升（票 22）：宿主显式返回 true=吃掉双击；否则内建手势开卡（可编辑
+    // 画布的 liftContent 恒 false——抬升只走 controller.lift(id)）。
+    if (deps.controller.onNodeDoubleClick?.(node, local) === true) return;
+    deps.liftContent?.(node);
+    return;
+  }
+  routeTitleEdit(deps, node, local);
+}
+
+/** content 档判定（票 04）：与渲染层同一词表源（kernel nodeChrome），分派不另立口径。 */
+function isContentNode(deps: PlacementDeps, node: CanvasNode): boolean {
+  const view = deps.graph();
+  const source = { registry: deps.controller.registry, subgraphs: view.subgraphs };
+  return nodeChrome(source, node) === 'content';
 }
 
 /** 双击普通节点的改道收口（票 32）：onNodeDoubleClick 钩子在位且非显式拒接
@@ -153,6 +178,7 @@ function activateNodeAt(deps: PlacementDeps, node: CanvasNode, local: Point): vo
 function routeTitleEdit(deps: PlacementDeps, node: CanvasNode, local: Point): void {
   const hook = deps.controller.onNodeDoubleClick;
   if (hook !== undefined && hook(node, local) !== false) return; // 宿主接管
+  if (deps.controller.isReadOnly()) return; // 只读（票 14）：钩子照触发、不回落改名
   deps.editTitle?.(node, local);
 }
 
@@ -175,8 +201,10 @@ function enterHitSubgraph(deps: PlacementDeps, id: string): void {
 }
 
 /** 拖放放行判定：dragover 只按 types 判（此阶段 getData 受保护），命中才
- * preventDefault（否则浏览器按默认处理拖放，drop 不会来）。 */
-function dragOverGuard(e: DragEvent): void {
+ * preventDefault（否则浏览器按默认处理拖放，drop 不会来）。只读（票 14）:
+ * 不放行——落位入口整体不响应。 */
+function dragOverGuard(deps: PlacementDeps, e: DragEvent): void {
+  if (deps.controller.isReadOnly()) return;
   const dt = e.dataTransfer;
   if (dt !== null && isNodeDragDataTransfer(dt)) {
     e.preventDefault();

@@ -187,7 +187,7 @@ describe('aria 注入（票 50——application+跟随最小集）', () => {
     try {
       expect(m.canvas.getAttribute('role')).toBe('application');
       expect(m.canvas.getAttribute('aria-label')).toBe('画布'); // 缺省中文
-      const nodeA = m.target.querySelector('[data-fl-node="a"]')!;
+      const nodeA = m.target.querySelector('.fl-node[data-fl-node="a"]')!;
       expect(nodeA.getAttribute('role')).toBe('group');
       expect(nodeA.getAttribute('aria-label')).toBe('步骤'); // 词表 label 单源
       expect(nodeA.id).toMatch(/^fl-[a-z0-9]{2,8}-a$/); // 实例前缀+节点 id
@@ -202,7 +202,7 @@ describe('aria 注入（票 50——application+跟随最小集）', () => {
       expect(m.canvas.hasAttribute('aria-activedescendant')).toBe(false); // 空选区不落
       selectNode(m, 'a');
       const pointed = m.canvas.getAttribute('aria-activedescendant')!;
-      const nodeA = m.target.querySelector('[data-fl-node="a"]');
+      const nodeA = m.target.querySelector('.fl-node[data-fl-node="a"]');
       expect(document.getElementById(pointed)).toBe(nodeA); // id 引用成立且指向该节点
       // 增选 a+c：多选只指一个=图序末位（c）
       firePointer(m.canvas, 'pointerdown', {
@@ -214,13 +214,13 @@ describe('aria 注入（票 50——application+跟随最小集）', () => {
       firePointer(m.canvas, 'pointerup', { shiftKey: true, clientX: 80, clientY: 224 });
       flushSync();
       expect(m.canvas.getAttribute('aria-activedescendant')).toBe(
-        m.target.querySelector('[data-fl-node="c"]')!.id,
+        m.target.querySelector('.fl-node[data-fl-node="c"]')!.id,
       );
       // Tab 遍历跟随：自锚 c 步进 wrap 到 a
       fireKey(m.canvas, { key: 'Tab' });
       flushSync();
       expect(m.canvas.getAttribute('aria-activedescendant')).toBe(
-        m.target.querySelector('[data-fl-node="a"]')!.id,
+        m.target.querySelector('.fl-node[data-fl-node="a"]')!.id,
       );
     } finally {
       m.teardown();
@@ -251,7 +251,7 @@ describe('键盘隔离守卫（票 50——票 47 裁 7 双保险：控件域键
   /** 控件域输入框（节点 a 的 text widget）。 */
   function widgetInput(m: Mounted): HTMLInputElement {
     selectNode(m, 'a');
-    return m.target.querySelector('[data-fl-node="a"] [data-fl-widget="note"] input')!;
+    return m.target.querySelector('.fl-node[data-fl-node="a"] [data-fl-widget="note"] input')!;
   }
 
   it('控件内 Tab 不被吞（defaultPrevented=false、遍历不触发）、Ctrl+Z 不撤销', () => {

@@ -34,6 +34,9 @@ export interface CommandHost {
   nudgeSelection(dx: number, dy: number): boolean;
   /** 步进缩放（票 50——视口中心锚/无头回退屏幕原点，视口域不入 undo）。 */
   zoomBy(factor: number): boolean;
+  /** 只读姿态查询（票 14 加性可选——内建编辑命令按 id 拦的判据；宿主命令不筛）。
+   * 缺省=可编辑（既有自建 CommandHost 的宿主零破坏）。 */
+  isReadOnly?(): boolean;
 }
 
 /** 键盘缩放步进因子（票 50 票内定）：×1.2/按——与滚轮一档 1.105 相邻偏粗的键面档。 */
@@ -69,6 +72,29 @@ export const BUILTIN_COMMANDS = {
   zoomIn: 'fl:zoom-in',
   zoomOut: 'fl:zoom-out',
 } as const;
+
+/** 只读姿态下按 id 拦死的内建编辑命令（票 14 §4，票 08 定稿）：undo/redo/paste/
+ * delete/group-toggle/convert-subgraph/auto-layout+nudge×8。**按 id 拦**——即便
+ * 宿主 setRunner/register 覆写了执行体也拦（返回 false=未执行）；其余命令（copy/
+ * fit-view/cancel-gesture/遍历/激活/缩放）与一切宿主注册命令照跑（宿主可查
+ * isReadOnly() 自定处置）。 */
+const READ_ONLY_BLOCKED_IDS: ReadonlySet<string> = new Set([
+  BUILTIN_COMMANDS.undo,
+  BUILTIN_COMMANDS.redo,
+  BUILTIN_COMMANDS.paste,
+  BUILTIN_COMMANDS.deleteSelection,
+  BUILTIN_COMMANDS.groupToggle,
+  BUILTIN_COMMANDS.convertSubgraph,
+  BUILTIN_COMMANDS.autoLayout,
+  BUILTIN_COMMANDS.nudgeUp,
+  BUILTIN_COMMANDS.nudgeDown,
+  BUILTIN_COMMANDS.nudgeLeft,
+  BUILTIN_COMMANDS.nudgeRight,
+  BUILTIN_COMMANDS.nudgeUpLarge,
+  BUILTIN_COMMANDS.nudgeDownLarge,
+  BUILTIN_COMMANDS.nudgeLeftLarge,
+  BUILTIN_COMMANDS.nudgeRightLarge,
+]);
 
 /** 无头占位（fit-view 量容器/activate-selection 需屏幕坐标——CanvasView setRunner 覆写）。 */
 const noMeasure = (): void => {};
@@ -187,8 +213,10 @@ function keyboardNavBuiltins(host: CommandHost): CommandRecord[] {
 
 export class CommandActions {
   private readonly table: CommandTable;
+  private readonly host: CommandHost;
 
   constructor(host: CommandHost) {
+    this.host = host;
     this.table = createCommandTable(
       [
         ...commandBuiltins(host),
@@ -215,8 +243,10 @@ export class CommandActions {
     this.table.register({ ...record, run });
   }
 
-  /** 执行命令：命中即跑（返回 true）；未注册 id 返回 false（绑定先于注册的路）。 */
+  /** 执行命令：命中即跑（返回 true）；未注册 id 返回 false（绑定先于注册的路）。
+   * 只读姿态下内建编辑命令按 id 拦（返回 false，setRunner 覆写亦拦——票 14）。 */
   executeCommand(id: string): boolean {
+    if (this.host.isReadOnly?.() === true && READ_ONLY_BLOCKED_IDS.has(id)) return false;
     const record = this.table.lookup(id);
     if (record === undefined) return false;
     record.run();

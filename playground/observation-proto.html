@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PROTOTYPE · 观察窗动画手感（wayfinder 06）</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./observation-proto.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="bar">
+        <div class="brand">
+          <span class="proto">PROTOTYPE · 保留</span>
+          <strong>观察窗动画手感</strong>
+          <span class="sub">wayfinder 06 · 假数据 · 参数即 05 候选配置 · 不进 dist / 不进单测</span>
+        </div>
+        <div class="bar-actions">
+          <span id="clock" class="clock">0000 ms</span>
+          <button id="replay" class="primary">▶ 重放 <kbd>Space</kbd></button>
+          <button id="pause">⏸ 暂停</button>
+          <button id="history">⟳ 历史 8 列</button>
+        </div>
+      </header>
+      <nav id="tabs" class="tabs" aria-label="问题场景"></nav>
+      <main class="main">
+        <section id="stage" class="stage">
+          <div id="world" class="world">
+            <svg id="edges" class="edges" aria-hidden="true"></svg>
+            <div id="nodes"></div>
+          </div>
+          <div id="note" class="note"></div>
+          <div class="watermark">PROTOTYPE · 调参台种子</div>
+          <div id="hud" class="hud"></div>
+          <div class="flight">
+            <button id="prev" title="上一个镜头">←</button>
+            <button id="next" title="下一个镜头">→</button>
+            <button id="latest" title="飞到最新列">⇥ 最新</button>
+          </div>
+          <div id="cal" class="cal" hidden></div>
+        </section>
+        <aside class="panel">
+          <section class="group">
+            <h2>调参 <span class="hint">改动即时生效，按重放</span></h2>
+            <div id="controls"></div>
+          </section>
+          <section class="group">
+            <h2>时间线 <span class="hint">三层同一条时间线</span></h2>
+            <div id="gantt" class="gantt"></div>
+            <input id="scrub" class="scrub" type="range" min="0" max="1000" value="0" step="1" />
+            <div id="readout" class="readout"></div>
+          </section>
+          <section class="group">
+            <h2>导出判定</h2>
+            <p class="tiny">填完 verdict 后复制，贴回 06 号票；标定结果会一并带上。</p>
+            <div class="export-actions">
+              <button id="refresh-export">刷新</button>
+              <button id="copy-export">复制参数</button>
+            </div>
+            <pre id="export" class="export"></pre>
+          </section>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="./observation-proto.js"></script>
+  </body>
+</html>

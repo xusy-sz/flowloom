@@ -13,17 +13,20 @@ import type {
   EdgeShape,
   DefSource,
   DistributeAxis,
-  ExternalChangeSet,
-  ExternalGraph,
   KernelInputEvent,
   NodeLockInput,
   NodeRegistry,
   Point,
   PortHit,
   SnapshotStore,
+  StackNodesOptions,
   ViewportLimits,
 } from '../kernel/index';
-import type { CanvasController, CanvasControllerOptions } from './controller-types';
+import type {
+  AnimationDriver,
+  CanvasController,
+  CanvasControllerOptions,
+} from './controller-types';
 import type { DispatchLoop } from './dispatch-loop';
 import { createGraphIdSource } from './ids';
 import type { LayoutCommands } from './layout-actions';
@@ -34,19 +37,22 @@ import type { ExternalGate } from './external-actions';
 import { CommandActions } from './command-actions';
 import { wiringHostOf, wireCommands, wireController } from './controller-wiring';
 import { createViewSizeSlot } from './view-size';
-import { ExportActions, createExportEnvSlot, type ExportHost } from './export-actions';
+import { ReadOnlySlot } from './read-only-slot';
+import { LiftSlot } from './lift-slot';
+import { AnimationFacade } from './animation-gate';
+import { ExportActions, createExportEnvSlot, exportHostOf } from './export-actions';
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
 import { SubgraphNavigation, breadcrumbOf, type FitSize } from './subgraph-navigation';
+import { fitViewOf } from './viewport-actions';
 import {
   DEFAULT_VIEWPORT_LIMITS,
-  FIT_VIEW_MARGIN,
   addEdge,
   addNode,
   containerViewAt,
   createGraph,
   createSnapshotStore,
-  fitView as fitViewKernel,
   moveNode,
+  nodeChrome,
   pruneSelection,
   pruneSubgraphCascades,
   removeNode,
@@ -57,7 +63,7 @@ import {
   withContainer,
 } from '../kernel/index';
 
-class CanvasControllerImpl implements CanvasController {
+class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   readonly registry: NodeRegistry;
   /** 根态（快照/序列化/记录集持有面）。装配面公开（ControllerInternals 内部缝——类不出模块）。 */
   root: CanvasGraphState;
@@ -74,10 +80,22 @@ class CanvasControllerImpl implements CanvasController {
   private readonly placement: Placement;
   private readonly layout: LayoutCommands;
   private readonly subgraph: SubgraphCommands;
-  private readonly external: ExternalGate;
+  protected readonly external: ExternalGate;
   /** 票 14 起命令注册制面（命令表+绑定表+内建命令执行体——command-actions.ts）。 */
   readonly commands: CommandActions;
   readonly viewSize = createViewSizeSlot();
+  /** 只读姿态旁挂槽（票 14）：真源住本槽，派发环与命令面只读镜像。 */
+  private readonly readOnlySlot = new ReadOnlySlot(
+    () => this.loop,
+    () => this.notify(),
+  );
+  /** 抬升侧车（票 22）：liftedId+开场 run——旁挂纪律见 lift-slot.ts（零快照零序列化）。 */
+  protected readonly liftSlot = new LiftSlot({
+    view: () => this.graph,
+    source: () => this.sizeSource(),
+    driver: () => this.animationDriver,
+    notify: () => this.notify(),
+  });
   /** 三机派发环（视口机+连线机+选区机状态与 dispatchInput 织入——dispatch-loop.ts）。 */
   readonly loop: DispatchLoop;
   /** 票 05 粘贴状态对（票 21 起 Pasteboard 承载——clipboard.ts）。 */
@@ -86,9 +104,12 @@ class CanvasControllerImpl implements CanvasController {
   readonly exportEnv = createExportEnvSlot();
   private readonly exports: ExportActions;
   onLinkEmptyDrop: ((origin: PortHit, at: Point) => void) | undefined;
+  /** 动画驱动缝（票 12；渲染层挂/卸赋值/清空——语义见 controller-types）。 */
+  animationDriver: AnimationDriver | undefined;
   onNodeDoubleClick: ((node: CanvasNode, screen: Point) => boolean | void) | undefined;
 
   constructor(options: CanvasControllerOptions) {
+    super();
     this.registry = options.registry;
     // subgraphs 缺省归一：JS 宿主的 initialGraph 可能缺第四键（TS 面类型必填）
     const initial = options.initialGraph;
@@ -112,17 +133,7 @@ class CanvasControllerImpl implements CanvasController {
     this.graph = containerViewAt(this.root, []);
     this.snapshots = createSnapshotStore(this.root, options.undoLimit ?? 100);
     this.commands = wireCommands(this, wired.keyboard);
-    this.exports = new ExportActions(this.exportHost());
-  }
-
-  private exportHost(): ExportHost {
-    return {
-      registry: this.registry,
-      view: () => this.graph,
-      locks: () => this.loop.locks,
-      edgeShape: () => this.loop.edgeShape,
-      env: this.exportEnv,
-    };
+    this.exports = new ExportActions(exportHostOf(this));
   }
 
   getState(): CanvasGraphState {
@@ -156,14 +167,6 @@ class CanvasControllerImpl implements CanvasController {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-  applyExternal(changes: ExternalChangeSet): void {
-    this.external.apply(changes);
-  }
-  applyExternalGraph(graph: ExternalGraph): void {
-    this.external.applyGraph(graph);
-  }
-  /** 别名（票 58）：applyGraph ≡ applyExternalGraph——语义见 controller-types 同名 JSDoc。 */
-  applyGraph = (graph: ExternalGraph) => this.applyExternalGraph(graph);
 
   addNode(node: CanvasNode): void {
     this.mutate(addNode(this.graph, node));
@@ -201,27 +204,19 @@ class CanvasControllerImpl implements CanvasController {
   }
 
   toggleNodeCollapsed(nodeId: string): boolean {
+    // content 档无折叠档（票 04）：no-op 零快照——存储 collapsed 也由几何忽略。
+    const node = this.graph.nodes.find((n) => n.id === nodeId);
+    if (node !== undefined && nodeChrome(this.sizeSource(), node) === 'content') return false;
     const next = toggleNodeCollapse(this.graph, nodeId);
     if (next === this.graph) return false;
     this.mutate(next);
     return true;
   }
 
-  copySelection(): string | undefined {
-    return this.pasteboard.copy();
-  }
-
-  paste(text?: string): ReadonlySet<string> | undefined {
-    return this.pasteboard.paste(text);
-  }
-
-  toggleGroupSelection(): boolean {
-    return this.layout.toggleGroup();
-  }
-
-  fitGroupsToContents(): number {
-    return this.layout.fitGroups();
-  }
+  copySelection = (): string | undefined => this.pasteboard.copy();
+  paste = (text?: string): ReadonlySet<string> | undefined => this.pasteboard.paste(text);
+  toggleGroupSelection = (): boolean => this.layout.toggleGroup();
+  fitGroupsToContents = (): number => this.layout.fitGroups();
 
   alignSelection(axis: AlignAxis): boolean {
     return this.layout.align(axis);
@@ -237,6 +232,10 @@ class CanvasControllerImpl implements CanvasController {
 
   autoLayoutSelection(options?: AutoLayoutOptions): boolean {
     return this.layout.autoLayoutSelection(options);
+  }
+
+  stackNodes(ids: readonly string[], options?: StackNodesOptions): boolean {
+    return this.layout.stack(ids, options);
   }
 
   convertSelectionToSubgraph(): boolean {
@@ -284,24 +283,18 @@ class CanvasControllerImpl implements CanvasController {
     this.notify();
   }
 
-  fitView(width: number, height: number, margin: number = FIT_VIEW_MARGIN): boolean {
-    const next = fitViewKernel(
-      this.sizeSource(),
-      this.graph.nodes,
-      { width, height },
-      {
-        margin,
-        limits: this.limits,
-      },
-    );
-    if (next === undefined) return false;
-    this.setViewport(next);
-    return true;
+  fitView(width: number, height: number, margin?: number): boolean {
+    return fitViewOf(this, width, height, margin);
   }
 
   dispatchInput(event: KernelInputEvent): void {
     this.loop.dispatch(event);
   }
+  /** 只读姿态（票 14）：旁挂开关/查询——语义见 controller-types 同名 JSDoc。 */
+  setReadOnly(readOnly: boolean): void {
+    this.readOnlySlot.set(readOnly);
+  }
+  isReadOnly = (): boolean => this.readOnlySlot.value;
   setNodeLocks(locks: NodeLockInput | undefined): void {
     this.loop.setLocks(locks);
   }
@@ -385,6 +378,7 @@ class CanvasControllerImpl implements CanvasController {
   }
 
   notify(): void {
+    this.liftSlot.reconcile(); // 节点消亡/切容器：清侧车+abort（通知归本次）
     for (const listener of [...this.listeners]) listener();
   }
 }

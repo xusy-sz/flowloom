@@ -1,0 +1,758 @@
+diff --git a/src/kernel/external-diff.ts b/src/kernel/external-diff.ts
+index aa97ec3..b507712 100644
+--- a/src/kernel/external-diff.ts
++++ b/src/kernel/external-diff.ts
+@@ -27,13 +27,17 @@ import {
+   isPlainObject,
+ } from './external-guard';
+ 
+-/** 整图节点项：typeId 必填（新客面）；x/y 可选（新客坐标直通阶梯第 1 档）。 */
++/** 整图节点项：typeId 必填（新客面）；x/y 可选（新客坐标直通阶梯第 1 档）；
++ * width/height 可选（票 04——content 档新客尺寸直通；既有节点尺寸变更走变更单门，
++ * 整图镜像不差既有几何，与 x/y 同档）。 */
+ export interface ExternalGraphNode {
+   id: string;
+   typeId: string;
+   data?: Record<string, unknown>;
+   x?: number;
+   y?: number;
++  width?: number;
++  height?: number;
+ }
+ 
+ /** 整图（全量三集）：nodes/edges/groups 列皆必填——「册上没有=删除」的清场语义
+@@ -97,6 +101,8 @@ function newNodeChange(node: ExternalGraphNode): ExternalNodeChange {
+     entry.x = node.x;
+     entry.y = node.y;
+   }
++  if (node.width !== undefined) entry.width = node.width;
++  if (node.height !== undefined) entry.height = node.height;
+   return entry;
+ }
+ 
+diff --git a/src/kernel/external-guard.ts b/src/kernel/external-guard.ts
+index d06cfd2..56bfb43 100644
+--- a/src/kernel/external-guard.ts
++++ b/src/kernel/external-guard.ts
+@@ -78,12 +78,13 @@ function assertCollection(
+   }
+ }
+ 
+-/** 节点项呈现派生字段（票 58 定向提示）：宽高/折叠由词表+几何单源派生，不由外部门写入。 */
+-const NODE_DERIVED_FIELDS: ReadonlySet<string> = new Set(['width', 'height', 'collapsed']);
++/** 节点项呈现派生字段（票 58 定向提示；票 04 收窄——宽高已对 content 档开放，
++ * 折叠仍由词表/视图派生，不由外部门写入）。 */
++const NODE_DERIVED_FIELDS: ReadonlySet<string> = new Set(['collapsed']);
+ 
+ export function assertNodeChange(raw: unknown, at: string): void {
+   if (!isPlainObject(raw)) throw new Error(`变更单形状坏：${at} 须为对象（改递条目对象）`);
+-  assertKnownKeys(raw, at, ['id', 'typeId', 'data', 'x', 'y', 'near'], NODE_DERIVED_FIELDS);
++  assertKnownKeys(raw, at, ['id', 'typeId', 'data', 'x', 'y', 'width', 'height', 'near'], NODE_DERIVED_FIELDS);
+   assertId(raw.id, `${at}.id`);
+   if (raw.typeId !== undefined) assertString(raw.typeId, `${at}.typeId`);
+   if (raw.data !== undefined && !isPlainObject(raw.data)) {
+@@ -91,6 +92,8 @@ export function assertNodeChange(raw: unknown, at: string): void {
+   }
+   if (raw.x !== undefined) assertFinite(raw.x, `${at}.x`);
+   if (raw.y !== undefined) assertFinite(raw.y, `${at}.y`);
++  if (raw.width !== undefined) assertPositive(raw.width, `${at}.width`);
++  if (raw.height !== undefined) assertPositive(raw.height, `${at}.height`);
+   if (raw.near !== undefined) assertString(raw.near, `${at}.near`);
+ }
+ 
+@@ -120,7 +123,7 @@ function assertPortRef(raw: unknown, at: string): void {
+ }
+ 
+ /** 未知字段拒绝（笔误面）：已知键集外的字段大声报错——静默吞=猜着修。命中呈现
+- * 派生字段名单（width/height/collapsed）时给定向指引（票 58——尺寸由词表派生不外摄）。 */
++ * 派生字段名单（折叠）时给定向指引（票 58——折叠由词表/视图派生不外摄）。 */
+ function assertKnownKeys(
+   raw: Record<string, unknown>,
+   at: string,
+@@ -131,7 +134,7 @@ function assertKnownKeys(
+     if (allowed.includes(key)) continue;
+     if (derivedFields?.has(key)) {
+       throw new Error(
+-        `变更单形状坏：${at} 未知字段「${key}」（宽高/折叠是词表派生的呈现字段不由外摄——字段∈${allowed.join('/')}）`,
++        `变更单形状坏：${at} 未知字段「${key}」（折叠是词表派生的呈现字段不由外摄——字段∈${allowed.join('/')}）`,
+       );
+     }
+     throw new Error(
+@@ -156,6 +159,13 @@ function assertFinite(raw: unknown, at: string): void {
+   }
+ }
+ 
++/** 宽高形状（票 04）：正有限数——零/负数宽高是坏几何，不猜着修。 */
++function assertPositive(raw: unknown, at: string): void {
++  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
++    throw new Error(`变更单形状坏：${at} 须为正有限数（改递 >0 的数——宽高是节点几何）`);
++  }
++}
++
+ export function isPlainObject(raw: unknown): raw is Record<string, unknown> {
+   return typeof raw === 'object' && raw !== null && !Array.isArray(raw);
+ }
+diff --git a/src/kernel/external-place.ts b/src/kernel/external-place.ts
+index 4e1043c..82151d3 100644
+--- a/src/kernel/external-place.ts
++++ b/src/kernel/external-place.ts
+@@ -14,27 +14,42 @@ import type { Point } from './viewport';
+ /** 近旁/默认档的「一步」间距（图坐标 px——与 AUTO_LAYOUT_GAP_X 同值的横向呼吸位）。 */
+ export const EXTERNAL_PLACE_GAP = 60;
+ 
+-/** 三级阶梯造节点：坐标照用（存储坐标=左上角）→近旁→确定性默认。 */
++/** 三级阶梯造节点：坐标照用（存储坐标=左上角）→近旁→确定性默认。宽高（票 04
++ * content 档）随节点落存储形，并作为阶梯候选尺寸（重叠检查/垂直居中按该尺寸算）。 */
+ export function externalNode(
+   source: DefSource,
+   graph: CanvasGraphState,
+   entry: ExternalNodeChange,
+   typeId: string,
+ ): CanvasNode {
++  const size = sizeFields(entry);
+   if (entry.x !== undefined && entry.y !== undefined) {
+-    return { id: entry.id, typeId, x: entry.x, y: entry.y, data: { ...(entry.data ?? {}) } };
++    return { id: entry.id, typeId, x: entry.x, y: entry.y, ...size, data: { ...(entry.data ?? {}) } };
+   }
+   const anchor = entry.near === undefined ? undefined : nodeById(graph, entry.near);
++  const candidate = candidateSize(source, typeId, size);
+   const spot =
+     anchor === undefined
+-      ? defaultSpot(source, graph, typeId)
+-      : nearSpot(source, graph, anchor, typeId);
+-  return { id: entry.id, typeId, x: spot.x, y: spot.y, data: { ...(entry.data ?? {}) } };
++      ? defaultSpot(source, graph, candidate)
++      : nearSpot(source, graph, anchor, candidate);
++  return { id: entry.id, typeId, x: spot.x, y: spot.y, ...size, data: { ...(entry.data ?? {}) } };
+ }
+ 
+-/** 候选新客的派生尺寸（注册表驱动——未注册型走缺省尺寸同放置路）。 */
+-function candidateSize(source: DefSource, typeId: string): Size {
+-  return nodeSize(source, { id: '', typeId, x: 0, y: 0, data: {} });
++/** 节点单宽高键投影（只取递单字段——未递的一侧走词表缺省）。 */
++function sizeFields(entry: ExternalNodeChange): { width?: number; height?: number } {
++  const size: { width?: number; height?: number } = {};
++  if (entry.width !== undefined) size.width = entry.width;
++  if (entry.height !== undefined) size.height = entry.height;
++  return size;
++}
++
++/** 候选新客尺寸（注册表+递单尺寸驱动——未注册型走缺省尺寸同放置路）。 */
++function candidateSize(
++  source: DefSource,
++  typeId: string,
++  size: { width?: number; height?: number },
++): Size {
++  return nodeSize(source, { id: '', typeId, x: 0, y: 0, data: {}, ...size });
+ }
+ 
+ /** 阶梯第 2 档：锚右缘一步、垂直居中锚心；落点被占沿 +x 步进（步幅=新宽+一步）。 */
+@@ -42,9 +57,8 @@ function nearSpot(
+   source: DefSource,
+   graph: CanvasGraphState,
+   anchor: CanvasNode,
+-  typeId: string,
++  size: Size,
+ ): Point {
+-  const size = candidateSize(source, typeId);
+   const rect = nodeRect(source, anchor);
+   let x = rect.x + rect.width + EXTERNAL_PLACE_GAP;
+   const y = rect.y + rect.height / 2 - size.height / 2;
+@@ -57,10 +71,9 @@ function nearSpot(
+ 
+ /** 阶梯第 3 档：内容包围盒右外缘一步、垂直居中（右缘之外无客必空免占检查）；空图
+  * 落原点。确定性：只吃图内容不吃镜头/时间——同态同单重放恒同。 */
+-function defaultSpot(source: DefSource, graph: CanvasGraphState, typeId: string): Point {
++function defaultSpot(source: DefSource, graph: CanvasGraphState, size: Size): Point {
+   if (graph.nodes.length === 0) return { x: 0, y: 0 };
+   const bounds = nodesBounding(source, graph.nodes);
+-  const size = candidateSize(source, typeId);
+   return {
+     x: bounds.x + bounds.width + EXTERNAL_PLACE_GAP,
+     y: bounds.y + bounds.height / 2 - size.height / 2,
+diff --git a/src/kernel/external.ts b/src/kernel/external.ts
+index a330f38..a8aad96 100644
+--- a/src/kernel/external.ts
++++ b/src/kernel/external.ts
+@@ -2,9 +2,10 @@
+  * 函数面。变更单=分栏信封（节点/边/组三集各「新增修改列 upsert+删除编号列
+  * remove」——显式删缺位不隐含删）；undo 边界（恒零快照+快照栈再锚）归门面
+  * external-actions.ts，本模块零状态。
+- * 字段政策（裁 5——外部写语义不写手艺）：data 整包替换（缺省读 {}——信封权威，
+- * 宿主不想改就不递该节点）、typeId 既有节点恒不换（换型表达法=宿主删旧加新两张
+- * 单）、几何视图字段（x/y/宽高/折叠）既有节点恒不写、边连通可写拐点恒不写（换端
++ * 字段政策（裁 5——外部写语义不写手艺；票 04 定向修订）：data 整包替换（缺省读 {}——
++ * 信封权威，宿主不想改就不递该节点）、typeId 既有节点恒不换（换型表达法=宿主删旧加新
++ * 两张单）、x/y 既有节点恒不写、**宽高仅 content 档可写**（新客+既有：富内容节点
++ * 几何归宿主；default 档尺寸仍词表派生）、折叠恒不写、边连通可写拐点恒不写（换端
+  * 点旧拐点随旧边消亡——对齐既有改连「删旧边建新边」语义）、组=成员名单可写框几
+  * 何自动（成员包围盒+GROUP_PADDING，偷员互斥/组空即散沿票 09 规矩）。
+  * 新节点落位三级阶梯（裁 4）：坐标照用（x/y=存储坐标左上角）→「近旁」提示
+@@ -17,9 +18,9 @@
+  * 面——不得铸造/涂写（fail-loud），组写入保留型成员随旧籍保留（真源不识机器面）。
+  * 应用序=先 remove（节点级联边/组）后 upsert（节点→边→组）；同栏 upsert∩remove
+  * 属宿主矛盾由形状守卫拒。形状守卫（票 28 同款纪律）大声报错指明字段路径。 */
+-import type { CanvasEdge, CanvasGraphState, CanvasGroup, PortRef } from './types';
++import type { CanvasEdge, CanvasGraphState, CanvasGroup, CanvasNode, PortRef } from './types';
+ import type { DefSource } from './geometry';
+-import { nodesBounding } from './geometry';
++import { nodeChrome, nodesBounding } from './geometry';
+ import {
+   addEdge,
+   addNode,
+@@ -41,7 +42,9 @@ export interface ExternalCollection<TUpsert> {
+ }
+ 
+ /** 节点单：新节点 typeId 必填（既有节点恒不消费——typeId 恒不换）；data 整包替换
+- * （缺省读 {}）；x/y=新节点存储坐标（阶梯第 1 档，既有节点恒不写）；near=「近旁」
++ * （缺省读 {}）；x/y=新节点存储坐标（阶梯第 1 档，既有节点恒不写）；width/height=
++ * 富内容节点尺寸（票 04——仅 content 档词表型可写：新客入存储形并供落位阶梯吃，
++ * 既有节点写尺寸；default 档型携宽高严格路抛错/resilient 跳尺寸）；near=「近旁」
+  * 提示（阶梯第 2 档运单说明：锚节点 id，落位完成即弃）。 */
+ export interface ExternalNodeChange {
+   id: string;
+@@ -49,6 +52,8 @@ export interface ExternalNodeChange {
+   data?: Record<string, unknown>;
+   x?: number;
+   y?: number;
++  width?: number;
++  height?: number;
+   near?: string;
+ }
+ 
+@@ -157,7 +162,8 @@ function withoutIds<T>(items: T[], ids: ReadonlySet<string>, idOf: (item: T) =>
+   return items.filter((item) => !ids.has(idOf(item)));
+ }
+ 
+-/** 节点 upsert：既有=纯 data 整包替换（同值保引用），保留型拒绝涂写；新客=阶梯落位。 */
++/** 节点 upsert：既有=data 整包替换（同值保引用）+ content 档宽高写入；保留型拒绝
++ * 涂写；新客=阶梯落位。 */
+ function upsertNodes(
+   source: DefSource,
+   graph: CanvasGraphState,
+@@ -178,16 +184,62 @@ function upsertNodes(
+           `——真源请勿混入画布生成的占位/代理 id`,
+       );
+     }
+-    const data = { ...(entry.data ?? {}) }; // 浅拷贝防宿主对象别名（不可变值语义）
+-    if (dataEquals(existing.data, data)) continue; // 同值 no-op：幂等重放同引用
+-    next = {
+-      ...next,
+-      nodes: next.nodes.map((n) => (n.id === entry.id ? { ...n, data } : n)),
+-    };
++    const writeSizes = writableSizes(source, existing, entry, resilient);
++    next = patchExternalNode(next, existing, entry, writeSizes);
+   }
+   return next;
+ }
+ 
++/** 既有节点宽高写入裁决（票 04）：content 档可写（富节点几何归宿主）；default 档
++ * 严格路抛教学错、resilient 路跳尺寸仍应用 data。返回是否写尺寸。 */
++function writableSizes(
++  source: DefSource,
++  node: CanvasNode,
++  entry: ExternalNodeChange,
++  resilient: boolean,
++): boolean {
++  if (entry.width === undefined && entry.height === undefined) return false;
++  if (nodeChrome(source, node) === 'content') return true;
++  if (resilient) return false;
++  throw new Error(
++    `变更单 nodes.upsert「${entry.id}」：宽高只对 content 档节点开放` +
++      `（该型为 default 档，尺寸由词表派生）——改词表 chrome:'content' 或用 defaultSize`,
++  );
++}
++
++/** 既有节点写入（data 与/或宽高的最小差分；全同值返回原图引用）。 */
++function patchExternalNode(
++  graph: CanvasGraphState,
++  existing: CanvasNode,
++  entry: ExternalNodeChange,
++  writeSizes: boolean,
++): CanvasGraphState {
++  const data = { ...(entry.data ?? {}) };
++  const dataChanged = !dataEquals(existing.data, data);
++  const widthChanged = writeSizes && entry.width !== undefined && entry.width !== existing.width;
++  const heightChanged = writeSizes && entry.height !== undefined && entry.height !== existing.height;
++  if (!dataChanged && !widthChanged && !heightChanged) return graph;
++  let patched = dataChanged ? { ...existing, data } : existing;
++  if (widthChanged || heightChanged) patched = withExternalSize(patched, entry);
++  return { ...graph, nodes: graph.nodes.map((n) => (n.id === existing.id ? patched : n)) };
++}
++
++/** 宽高键写入（只落递单字段——未递的一侧保存储值）。 */
++function withExternalSize(node: CanvasNode, entry: ExternalNodeChange): CanvasNode {
++  const next = { ...node };
++  if (entry.width !== undefined) next.width = entry.width;
++  if (entry.height !== undefined) next.height = entry.height;
++  return next;
++}
++
++/** 剥宽高（resilient 路 default 档新客照落——尺寸不设信）。 */
++function withoutSize(entry: ExternalNodeChange): ExternalNodeChange {
++  const next = { ...entry };
++  delete next.width;
++  delete next.height;
++  return next;
++}
++
+ /** 新客落位（三重 fail-loud 守卫：typeId 缺位/子图辖域冲突/保留型铸造）+阶梯几何
+  * （external-place.ts——坐标照用→近旁→确定性默认）。 */
+ function addExternalNode(
+@@ -217,6 +269,16 @@ function addExternalNode(
+         `——fl: 前缀归画布，请用宿主词表 typeId`,
+     );
+   }
++  const hasSize = entry.width !== undefined || entry.height !== undefined;
++  if (hasSize && source.registry.lookup(entry.typeId)?.chrome !== 'content') {
++    if (!resilient) {
++      throw new Error(
++        `变更单 nodes.upsert「${entry.id}」：新建节点携宽高但类型「${entry.typeId}」不是 content 档` +
++          `——宽高只对富内容节点开放（default 档请用词表 defaultSize）`,
++      );
++    }
++    return addNode(graph, externalNode(source, graph, withoutSize(entry), entry.typeId));
++  }
+   return addNode(graph, externalNode(source, graph, entry, entry.typeId));
+ }
+ 
+diff --git a/src/kernel/geometry.ts b/src/kernel/geometry.ts
+index 4bd591e..07cd280 100644
+--- a/src/kernel/geometry.ts
++++ b/src/kernel/geometry.ts
+@@ -5,7 +5,7 @@
+  * ——ComfyUI slots→widgets 纵向栈同构）——端口零控件节点也走派生；零端口
+  * 零控件仍存储形原样（无行可派生）。票 26 折叠分支：折叠态高=标题条+底 padding
+  * 常量（宽不变）——派生公式分支非 CSS 藏行，禁 display:none（盒契约）。 */
+-import type { CanvasNode, CanvasSubgraph, PortDef, WidgetDef } from './types';
++import type { CanvasNode, CanvasSubgraph, NodeChrome, PortDef, WidgetDef } from './types';
+ import type { NodeRegistry } from './registry';
+ import { effectiveNodeDef } from './subgraph-ports';
+ 
+@@ -102,10 +102,16 @@ export interface Rect extends Size {
+ }
+ 
+ export function nodeSize(source: DefSource, node: CanvasNode): Size {
+-  const widgets = nodeWidgets(source, node);
+-  const rows = portRowCount(source, node);
+-  const width = node.width ?? NODE_DEFAULT_WIDTH;
+-  const height = node.height ?? NODE_DEFAULT_HEIGHT;
++  const def = effectiveNodeDef(source.registry, source.subgraphs ?? [], node);
++  const widgets = def?.widgets ?? [];
++  const rows = Math.max(def?.inputs.length ?? 0, def?.outputs.length ?? 0);
++  const width = node.width ?? def?.defaultSize?.width ?? NODE_DEFAULT_WIDTH;
++  const height = node.height ?? def?.defaultSize?.height ?? NODE_DEFAULT_HEIGHT;
++  // content 档（票 04）：精确尺寸——跳过 widget 最小宽/端口行/widget 块/折叠分支；
++  // 高度下限=标题条高（标题条恒在，节点身份优先——用户裁定）。
++  if (def?.chrome === 'content') {
++    return { width, height: Math.max(NODE_HEADER_HEIGHT, height) };
++  }
+   const derivedWidth = widgets.length > 0 ? Math.max(width, WIDGET_MIN_WIDTH) : width;
+   // 折叠分支（票 26）：宽不变、高=折叠常量——存储形下限被折叠高取代（折叠是收缩
+   // 态，展开 floor 语义不适用）；零端口零控件同受折叠态辖（机制服状态不看词表面）。
+@@ -122,6 +128,21 @@ export function nodeSize(source: DefSource, node: CanvasNode): Size {
+   };
+ }
+ 
++/** 节点 chrome 档（票 04）：未注册/保留型/未声明=default——坏值回退安全档
++ * （color/edgeShape 同款姿态）。渲染层选内容组件与端口锚点分支共用。 */
++export function nodeChrome(source: DefSource, node: CanvasNode): NodeChrome {
++  return effectiveNodeDef(source.registry, source.subgraphs ?? [], node)?.chrome === 'content'
++    ? 'content'
++    : 'default';
++}
++
++/** 内容区尺寸（票 04）：标题条以下整块——渲染层内容组件 props 与端口锚点共用。
++ * 仅在 content 档有意义；高度下限 0（标题条吃掉全部高度时退化空内容区）。 */
++export function nodeContentSize(source: DefSource, node: CanvasNode): Size {
++  const size = nodeSize(source, node);
++  return { width: size.width, height: Math.max(0, size.height - NODE_HEADER_HEIGHT) };
++}
++
+ export function nodeRect(source: DefSource, node: CanvasNode): Rect {
+   const size = nodeSize(source, node);
+   return { x: node.x, y: node.y, ...size };
+diff --git a/src/kernel/hittest.ts b/src/kernel/hittest.ts
+index a29dfd3..d8e8c66 100644
+--- a/src/kernel/hittest.ts
++++ b/src/kernel/hittest.ts
+@@ -7,6 +7,8 @@ import { graphToScreen, screenToGraph } from './viewport';
+ import {
+   NODE_HEADER_HEIGHT,
+   PORT_ROW_HEIGHT,
++  nodeChrome,
++  nodeContentSize,
+   nodePorts,
+   nodeRect,
+   nodeSize,
+@@ -101,7 +103,9 @@ export interface PortWorld extends PortSource {
+  * 表、边界代理=typeId 定侧+data.portId 定口）。行自顶起算与总高无关——存储形下限
+  * 胜出时余量成底部留白，锚点不漂移。折叠分支（票 26）：端口沿折叠高 (i+1)/(n+1)
+  * 均分（每侧按自家口数）——行心式在 32px 折叠条内行数>1 会溢出，均分保端口全可达
+- * （ComfyUI node.collapsed 同构）。 */
++ * （ComfyUI node.collapsed 同构）。content 档（票 04）：标题条保留，端口沿**内容区**
++ * 左右缘垂直均分（单口=内容区垂直中心）——行心式锚在标题条下会贴顶，内容区高度
++ * 才是内容组件的可视面。 */
+ export function portPositions(source: PortSource, node: CanvasNode): PortPosition[] {
+   const { inputs, outputs } = nodePorts(source, node);
+   const spots = (defs: readonly PortDef[], side: PortSide, x: number): PortPosition[] =>
+@@ -112,6 +116,19 @@ export function portPositions(source: PortSource, node: CanvasNode): PortPositio
+       y: node.y + NODE_HEADER_HEIGHT + i * PORT_ROW_HEIGHT + PORT_ROW_HEIGHT / 2,
+       typeId: p.typeId,
+     }));
++  if (nodeChrome(source, node) === 'content') {
++    const { width, height } = nodeContentSize(source, node);
++    const top = node.y + NODE_HEADER_HEIGHT;
++    const spread = (defs: readonly PortDef[], side: PortSide, x: number): PortPosition[] =>
++      defs.map((p, i) => ({
++        portId: p.portId,
++        side,
++        x,
++        y: top + ((i + 1) / (defs.length + 1)) * height,
++        typeId: p.typeId,
++      }));
++    return [...spread(inputs, 'input', node.x), ...spread(outputs, 'output', node.x + width)];
++  }
+   if (node.collapsed === true) {
+     const { width, height } = nodeSize(source, node);
+     const spread = (defs: readonly PortDef[], side: PortSide, x: number): PortPosition[] =>
+diff --git a/src/kernel/types.ts b/src/kernel/types.ts
+index 66427a9..6cb6c75 100644
+--- a/src/kernel/types.ts
++++ b/src/kernel/types.ts
+@@ -202,6 +202,11 @@ export interface WidgetDef {
+  * smoothstep=step 圆角档。对标 SF 同名四型。 */
+ export type EdgeShape = 'bezier' | 'straight' | 'step' | 'smoothstep';
+ 
++/** 节点 chrome 档（票 04）：default=三段式（标题条+端口行+widget 行，既有）；
++ * content=富内容档（标题条恒在——节点身份优先；内容区由宿主组件填满，无端口行/
++ * widget 行/折叠钮）。纯词表数据，内核只搬运不解释。 */
++export type NodeChrome = 'default' | 'content';
++
+ /** 注册表项：节点型描述（宿主数据红线的类型面——词表开放集）。 */
+ export interface PortDef {
+   portId: string;
+@@ -221,6 +226,15 @@ export interface NodeTypeDef {
+   /** 节点类别色（hex，票 22 可选声明面）：渲染层据此染节点标题带（未声明走中性
+    * token——ComfyUI 全中性先例）；边框不吃类别色。词表宿主数据透传，内核只搬运。 */
+   color?: string;
++  /** chrome 档（票 04 可选声明面，缺省 'default'）：'content'=富内容节点——标题条
++   * 恒在、标题条以下整块内容区交渲染层 nodeComponents 内容组件填满；无端口标签行/
++   * widget 行/折叠钮。内核据此切 nodeSize 精确档与端口锚点（内容区垂直均分），
++   * 纯数据、零 Svelte。 */
++  chrome?: NodeChrome;
++  /** 基础尺寸（票 04 可选声明面）：节点未显式带 width/height 时的尺寸来源。
++   * content 档=精确缺省（高度下限=标题条高）；default 档=派生公式的下限基础
++   * （与既有 node.width/height 下限语义叠加）。 */
++  defaultSize?: { width: number; height: number };
+   /** 出边形状（票 52 可选声明面）：**该型节点作为源时**其出边的形状（「边属性挂源」
+    * 先例=类型色挂源端口 typeId）。解析优先级=词表 per-type > 全局缺省 > 'bezier'；
+    * 未声明/坏字面量回退（color 同款姿态）。kernel schema 与序列化零变化——纯渲染
+diff --git a/src/svelte/CanvasLinks.svelte b/src/svelte/CanvasLinks.svelte
+index 1eb5344..b2382b6 100644
+--- a/src/svelte/CanvasLinks.svelte
++++ b/src/svelte/CanvasLinks.svelte
+@@ -85,6 +85,8 @@
+     <circle
+       class="fl-port"
+       data-fl-port-side={dot.side}
++      data-fl-node={dot.nodeId}
++      data-fl-type={dot.nodeTypeId}
+       cx={dot.x}
+       cy={dot.y}
+       r="4"
+diff --git a/src/svelte/CanvasNodes.svelte b/src/svelte/CanvasNodes.svelte
+index dc9f87b..ee97ae9 100644
+--- a/src/svelte/CanvasNodes.svelte
++++ b/src/svelte/CanvasNodes.svelte
+@@ -22,7 +22,10 @@
+    * 形状守卫）+结构位两件（徽章恒渲染纯结构钩/进度条 vars.progress 键在场才渲
+    * 染）——几何不变：两位皆既有盒内 overlay 零高度，nodeSize 不知情。票 50 增
+    * aria 面：节点根 role="group"+aria-label=displayNodeTitle 单源+DOM id
+-   * （aria-activedescendant 引用面）；折叠钮两态文案经 labels 覆写贯入。 */
++   * （aria-activedescendant 引用面）；折叠钮两态文案经 labels 覆写贯入。票 04 增
++   * 富内容档：词表 chrome:'content' 型恒渲染标题条（节点身份优先——用户裁定），
++   * 标题条以下内容区交 nodeComponents[typeId] 组件填满；无端口行/widget 行/折叠
++   * 钮；未注册组件=空内容区（不回退三段式——内核几何/锚点已按 content 算）。 */
+   import type { CanvasController } from './controller';
+   import type { CanvasGraphState, WidgetDef } from '../kernel/index';
+   import {
+@@ -31,12 +34,15 @@
+     WIDGET_BLOCK_TAIL,
+     displayNodeTitle,
+     nodeCategoryColor,
++    nodeChrome,
++    nodeContentSize,
+     nodeSize,
+     nodeWidgets,
+     portRowPairs,
+     widgetRowHeight,
+   } from '../kernel/index';
+   import { hasProgressVar, nodeStateTransport, type NodeState } from './node-states';
++  import type { NodeComponent } from './node-components';
+   import { satelliteIsolation } from './satellite';
+   import WidgetControl from './WidgetControl.svelte';
+   import type { WidgetComponent } from './widgets';
+@@ -47,6 +53,7 @@
+     selected,
+     panYield = false,
+     widgetComponents = {},
++    nodeComponents = {},
+     nodeStates,
+     idPrefix = 'fl-node',
+     collapseLabel = '折叠节点',
+@@ -59,6 +66,9 @@
+     panYield?: boolean;
+     /** 自定义 widget 注册位（kind→组件）——覆盖内建通用件（PropertiesPanel 同形）。 */
+     widgetComponents?: Record<string, WidgetComponent>;
++    /** 富内容节点组件注册位（typeId→组件，票 04）：content 档内容区填满组件；
++     * 未注册=空内容区（不回退三段式——内核几何/锚点已按 content 算）。 */
++    nodeComponents?: Record<string, NodeComponent>;
+     /** 节点状态袋（票 33）：nodeId→NodeState 双轨透传落节点根；活图更新=替换袋对象。 */
+     nodeStates?: Record<string, NodeState>;
+     /** 节点 DOM id 前缀（票 50）：`${idPrefix}-${node.id}`——aria-activedescendant 引用面。 */
+@@ -88,17 +98,22 @@
+ 
+ {#each graph.nodes as node (node.id)}
+   {@const size = nodeSize(source, node)}
++  {@const chrome = nodeChrome(source, node)}
++  {@const contentSize = nodeContentSize(source, node)}
++  {@const Content = chrome === 'content' ? nodeComponents[node.typeId] : undefined}
+   {@const widgets = nodeWidgets(source, node)}
+   {@const portRows = portRowPairs(source, node)}
+   {@const category = nodeCategoryColor(source, node)}
+   {@const state = nodeStates?.[node.id]}
+   <div
+     class="fl-node"
+-    class:fl-node-rich={widgets.length > 0}
+-    class:fl-node-collapsed={node.collapsed === true}
++    class:fl-node-rich={chrome === 'default' && widgets.length > 0}
++    class:fl-node-collapsed={chrome === 'default' && node.collapsed === true}
++    class:fl-node-content={chrome === 'content'}
+     class:fl-selected={selected.has(node.id)}
+     data-fl-node={node.id}
+     data-fl-type={node.typeId}
++    data-fl-chrome={chrome}
+     id={`${idPrefix}-${node.id}`}
+     role="group"
+     aria-label={nodeLabel(node)}
+@@ -110,7 +125,7 @@
+     style:--fl-node-cat={category}
+   >
+     <div class="fl-node-header" data-fl-node-header style:height="{NODE_HEADER_HEIGHT}px">
+-      {#if widgets.length > 0}
++      {#if chrome === 'default' && widgets.length > 0}
+         <!-- 折叠开关（票 26）：三段形才供件（退化形默认不供）；事件自吞
+              （satelliteIsolation 机制复用——不与拖动/双击改名冲突，平移态让位） -->
+         <button
+@@ -132,7 +147,7 @@
+            即不可见；data-fl-state-* 在场与否不改变渲染面），视觉面全宿主 CSS -->
+       <span class="fl-node-badge" data-fl-node-badge aria-hidden="true"></span>
+     </div>
+-    {#if node.collapsed !== true && portRows.length > 0}
++    {#if chrome === 'default' && node.collapsed !== true && portRows.length > 0}
+       <!-- 端口标签行（票 22 chrome）：行内左入右出对排（ComfyUI NodeSlots 同构）；
+            行心=端口锚点单一几何源（kernel portRowPairs 配对与 portPositions 同式） -->
+       <div class="fl-node-ports">
+@@ -154,7 +169,7 @@
+         {/each}
+       </div>
+     {/if}
+-    {#if node.collapsed !== true && widgets.length > 0}
++    {#if chrome === 'default' && node.collapsed !== true && widgets.length > 0}
+       <div class="fl-node-widgets" style:padding-bottom="{WIDGET_BLOCK_TAIL}px">
+         {#each widgets as w (w.name)}
+           <!-- 隔离包裹层：七事件自吞（satelliteIsolation 机制复用；平移态让位不吞）
+@@ -179,6 +194,22 @@
+         {/each}
+       </div>
+     {/if}
++    {#if chrome === 'content'}
++      <!-- 内容区（票 04）：标题条以下整块交宿主内容组件；标题条保留=节点身份优先
++           （用户裁定）。未注册组件=空内容区，不回退三段式。 -->
++      <div class="fl-node-content-body" data-fl-node-content>
++        {#if Content !== undefined}
++          <Content
++            id={node.id}
++            typeId={node.typeId}
++            data={node.data}
++            selected={selected.has(node.id)}
++            width={contentSize.width}
++            height={contentSize.height}
++          />
++        {/if}
++      </div>
++    {/if}
+     {#if hasProgressVar(state)}
+       <!-- 进度条位（票 33）：底缘 overlay——vars.progress 键在场才渲染（机械键在场
+            检查非值解释；键退场即拆），fill width 消费约定变量（CSS 面单源） -->
+@@ -331,6 +362,21 @@
+     align-items: center;
+     justify-content: flex-end;
+   }
++  /* 富内容节点内容区（票 04）：标题条以下整块——flex 子项填满剩余高；内容组件
++   * 根经直接子代选择器拉伸（宿主根无需自设宽高；边框 1px 含在节点盒内） */
++  .fl-node-content-body {
++    position: relative;
++    display: flex;
++    flex: 1;
++    min-height: 0;
++    overflow: hidden;
++    border-radius: 0 0 5px 5px;
++  }
++  .fl-node-content-body > :global(*) {
++    flex: 1 1 auto;
++    min-width: 0;
++    min-height: 0;
++  }
+   /* 节点状态结构位（票 28 裁定、票 33 入库）：结构 CSS 入库、视觉面零预置（色/动效
+    * 全宿主 CSS——宿主不写即不可见）；几何不变——两位皆既有盒内 overlay 零高度，
+    * kernel nodeSize 不知情（盒契约），断言节点高不随状态/结构位变。徽章=纯结构钩
+diff --git a/src/svelte/CanvasView.svelte b/src/svelte/CanvasView.svelte
+index e552eaf..a493744 100644
+--- a/src/svelte/CanvasView.svelte
++++ b/src/svelte/CanvasView.svelte
+@@ -26,11 +26,13 @@
+   import { createTitleEdit } from './title-edit.svelte';
+   import { attachViewSizePublish } from './view-size';
+   import { boxRect, graphToScreen, nodeSize } from '../kernel/index';
++  import type { NodeComponent } from './node-components';
+   import type { WidgetComponent } from './widgets';
+ 
+   let {
+     controller,
+     widgetComponents = {},
++    nodeComponents = {},
+     contextMenuItems,
+     nodeStates,
+     nodeLocks,
+@@ -43,6 +45,9 @@
+     /** 自定义 widget 注册位（kind→组件，词表项 kind 指名）——节点体控件覆盖
+      * （票 21；PropertiesPanel 同形贯入——两入口同一覆盖面）。 */
+     widgetComponents?: Record<string, WidgetComponent>;
++    /** 富内容节点组件注册位（typeId→组件，票 04）：词表 `chrome:'content'` 型
++     * 的内容区由该组件填满（标题条仍由库渲染）；未注册=空内容区，不回退三段式。 */
++    nodeComponents?: Record<string, NodeComponent>;
+     /** 右键菜单 items 注入源（票 31）：getItems 回调为主+静态数组糖，库零预置项；未注入=opt-out 原生菜单。 */
+     contextMenuItems?: ContextMenuItemsSource;
+     /** 节点状态袋（票 33）：nodeId→{data,vars} 双轨透传落节点根（零 kernel/undo 污染）。 */
+@@ -296,6 +301,7 @@
+       selected={selection.selected}
+       panYield={machine.panning || machine.spaceDown}
+       {widgetComponents}
++      {nodeComponents}
+       {nodeStates}
+       {idPrefix}
+       collapseLabel={ariaLabels.collapseNode}
+diff --git a/src/svelte/export-node.ts b/src/svelte/export-node.ts
+index 8c3bcda..e2d209f 100644
+--- a/src/svelte/export-node.ts
++++ b/src/svelte/export-node.ts
+@@ -12,6 +12,7 @@ import {
+   displayNodeTitle,
+   isNodeLocked,
+   nodeCategoryColor,
++  nodeChrome,
+   nodeSize,
+   nodeWidgets,
+   portRowPairs,
+@@ -138,7 +139,9 @@ export function nodeSvg(ctx: NodeCtx, index: number): string {
+   );
+   lines.push(`<g clip-path="url(#fl-export-clip-${index})">`);
+   lines.push(headerSvg(ctx));
+-  if (node.collapsed !== true) {
++  // content 档（票 04）：内容组件不可光栅化——标题条以下留空（诚实呈现；
++  // 端口行/widget 行不画，与交互面同构）。
++  if (nodeChrome(ctx.input.source, node) === 'default' && node.collapsed !== true) {
+     lines.push(portRowsSvg(ctx));
+     lines.push(widgetRowsSvg(ctx));
+   }
+@@ -160,7 +163,7 @@ function headerSvg(ctx: NodeCtx): string {
+   }
+   const cy = node.y + NODE_HEADER_HEIGHT / 2;
+   const fg = ctx.subgraph ? tokens.subgraphFg : tokens.nodeHeaderFg;
+-  const rich = nodeWidgets(ctx.input.source, node).length > 0;
++  const rich = nodeChrome(ctx.input.source, node) === 'default' && nodeWidgets(ctx.input.source, node).length > 0;
+   if (rich) {
+     const left = node.x + TITLE_X;
+     const points =
+diff --git a/src/svelte/index.ts b/src/svelte/index.ts
+index 1ae71eb..8865808 100644
+--- a/src/svelte/index.ts
++++ b/src/svelte/index.ts
+@@ -33,6 +33,7 @@ export type { FitSize } from './subgraph-navigation';
+ export type { CommandActions, CommandHost } from './command-actions';
+ export { BUILTIN_COMMANDS, KEYBOARD_ZOOM_FACTOR } from './command-actions';
+ export type { WidgetComponent, WidgetComponentProps } from './widgets';
++export type { NodeComponent, NodeContentProps } from './node-components';
+ export type { NodeState } from './node-states';
+ export type { CanvasLabels } from './labels';
+ export type { ExportImageOptions, ExportPngOptions, ExportTheme } from './export-image';
+diff --git a/src/svelte/link-render.ts b/src/svelte/link-render.ts
+index bbfb7c1..13c3b87 100644
+--- a/src/svelte/link-render.ts
++++ b/src/svelte/link-render.ts
+@@ -174,9 +174,12 @@ export interface LinkPreviewView {
+ }
+ 
+ /** 端口点视图（注册表驱动逐节点展开；key=节点:侧:端口 供 each 键控；typeId=词表
+- * 可选透传——渲染层类型色消费，票 22）。 */
++ * 可选透传——渲染层类型色消费，票 22；nodeId/nodeTypeId=票 04 宿主样式钩——按型
++ * 隐藏不可见端口点，DOM 面不收窄几何/命中）。 */
+ export interface PortDotView {
+   key: string;
++  nodeId: string;
++  nodeTypeId: string;
+   x: number;
+   y: number;
+   side: PortSide;
+@@ -354,6 +357,8 @@ function portDotViews(world: PortWorld, graph: CanvasGraphState): PortDotView[]
+     for (const port of portPositions(world, node)) {
+       ports.push({
+         key: `${node.id}:${port.side}:${port.portId}`,
++        nodeId: node.id,
++        nodeTypeId: node.typeId,
+         x: port.x,
+         y: port.y,
+         side: port.side,
+diff --git a/src/svelte/placement.svelte.ts b/src/svelte/placement.svelte.ts
+index 1314f98..20d458c 100644
+--- a/src/svelte/placement.svelte.ts
++++ b/src/svelte/placement.svelte.ts
+@@ -10,6 +10,7 @@ import {
+   hitTestEdgePath,
+   hitTestNode,
+   graphToScreen,
++  nodeChrome,
+   screenToGraph,
+   selectionAnchor,
+   SUBGRAPH_TYPE_ID,
+@@ -141,10 +142,25 @@ function dblClickSpot(
+ 
+ /** 命中节点的激活路（票 50 双击/Enter 双入口共用——「Enter=双击面完整等效」的
+  * 单一实现）：子图占位=进入该子图（票 10）；普通节点=改道钩子优先、缺省回落
+- * 原位改名（票 32/票 15）；保留代理=忽略。 */
++ * 原位改名（票 32/票 15）；保留代理=忽略。content 档（票 04）不进入原位改名——
++ * 标题条保留但内容区归宿主，双击交 onNodeDoubleClick（不吃则 no-op）。 */
+ function activateNodeAt(deps: PlacementDeps, node: CanvasNode, local: Point): void {
+-  if (node.typeId === SUBGRAPH_TYPE_ID) enterHitSubgraph(deps, node.id);
+-  else if (!isReservedNode(node)) routeTitleEdit(deps, node, local);
++  if (node.typeId === SUBGRAPH_TYPE_ID) {
++    enterHitSubgraph(deps, node.id);
++    return;
++  }
++  if (isReservedNode(node)) return;
++  if (isContentNode(deps, node)) {
++    deps.controller.onNodeDoubleClick?.(node, local);
++    return;
++  }
++  routeTitleEdit(deps, node, local);
++}
++
++/** content 档判定（票 04）：与渲染层同一词表源，双击分派不另立口径。 */
++function isContentNode(deps: PlacementDeps, node: CanvasNode): boolean {
++  const view = deps.graph();
++  return nodeChrome({ registry: deps.controller.registry, subgraphs: view.subgraphs }, node) === 'content';
+ }
+ 
+ /** 双击普通节点的改道收口（票 32）：onNodeDoubleClick 钩子在位且非显式拒接

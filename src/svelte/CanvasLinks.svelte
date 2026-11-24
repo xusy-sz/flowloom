@@ -5,17 +5,25 @@
    * 实时预览，模型单源 link-render（端口源含根记录集——占位/代理口合成，票 10；
    * reroute 机态供拖点高亮，票 11）。票 22 增类型色消费点：端口点/连线按词表
    * typeId 取 --fl-port-{typeId}/--fl-link-{typeId}（宿主 CSS 供值的开放集；未声明
-   * 走中性缺省）。不出 barrel——CanvasView 私有。 */
+   * 走中性缺省）。票 13 增聚焦/调暗标记：focus prop 自查 id 落边轨道 path+箭头
+   * path 的 data-fl-focus/data-fl-dim（箭头随边；零内建视觉）。票 15 增剔除面：
+   * cull prop 过滤边/端口点/中继点与跨线桥输入集，svg 携挂载边数读数。票 20 增
+   * 缩放档：低配档只留骨架路径（无箭头/中继点/桥、端口点只给回全量节点），svg 根
+   * `data-fl-lod`=基准档（不受逐节点覆盖影响）。不出 barrel。 */
   import type {
+    Bounds,
     CanvasGraphState,
     CanvasSubgraph,
+    EdgeCullOptions,
     EdgeShape,
     LinkGesture,
     NodeRegistry,
     RerouteGesture,
   } from '../kernel/index';
   import RerouteDots from './RerouteDots.svelte';
+  import { focusMark, type FocusSet } from './focus-props';
   import { linkRenderModel } from './link-render';
+  import type { LodView } from './lod-view.svelte';
 
   let {
     registry,
@@ -27,6 +35,9 @@
     scale = 1,
     edgeShape,
     edgeJump = false,
+    focus,
+    cull,
+    lod,
   }: {
     registry: NodeRegistry;
     subgraphs: readonly CanvasSubgraph[];
@@ -40,7 +51,18 @@
     edgeShape?: EdgeShape;
     /** 跨线桥开关（票 53）：边-边交叉处半圆弧跳过；缺省 false 零行为变化。 */
     edgeJump?: boolean;
+    /** 聚焦/调暗集（票 13）：逐元素自查落属性；缺省=关闭（无标记）。 */
+    focus?: FocusSet | null;
+    /** 视口剔除（票 15）：rect=剔除矩形+边粗筛参数；缺省=关（全量逐字不变）。
+     * 过滤边/端口点/中继点与跨线桥输入集（gesture/pinned 边由接线层钉住）。 */
+    cull?: EdgeCullOptions & { rect: Bounds };
+    /** 缩放档（票 20，19 §5）：低配档边=骨架（路径保留；无箭头/中继点/桥，
+     * 端口点只给回全量节点）；`data-fl-lod` 挂 svg 根=基准档（不受逐节点覆盖）。 */
+    lod?: LodView;
   } = $props();
+
+  /** 边侧基准档（票 20，19 §5）：只有 low 退化；关档/中间档与全量逐字相同。 */
+  const lodTier = $derived(lod?.enabled === true ? lod.baseTier : 'full');
 
   const links = $derived(
     linkRenderModel({ registry, subgraphs }, graph, linkGesture, {
@@ -49,6 +71,9 @@
       scale,
       edgeShape,
       edgeJump,
+      cull,
+      lod: lodTier,
+      lodFullNodeIds: lodTier === 'low' ? lod?.fullIds : undefined,
     }),
   );
 
@@ -61,30 +86,43 @@
   }
 </script>
 
-<svg class="fl-edges">
+<svg
+  class="fl-edges"
+  data-fl-mounted-edge-count={links.edges.length}
+  data-fl-lod={lod?.enabled === true ? lodTier : undefined}
+>
   {#each links.edges as view (view.id)}
     <path
       d={view.d}
       data-fl-edge={view.id}
+      data-fl-focus={focusMark(focus?.edges, view.id)}
+      data-fl-dim={focusMark(focus?.dim?.edges, view.id)}
       class:fl-edge-highlighted={view.highlighted}
       style:--fl-link-own={typeColorVar('link', view.typeId)}
       vector-effect="non-scaling-stroke"
     />
   {/each}
-  {#each links.edges as view (view.id)}
-    <!-- to 端箭头（票 35）：层序=边路径之上端口点之下（点压箭头尖=箭入端口） -->
-    <path
-      class="fl-arrow"
-      data-fl-arrow={view.id}
-      class:fl-edge-highlighted={view.highlighted}
-      d={view.arrow}
-      style:--fl-link-own={typeColorVar('link', view.typeId)}
-    />
-  {/each}
+  {#if lodTier !== 'low'}
+    {#each links.edges as view (view.id)}
+      <!-- to 端箭头（票 35）：层序=边路径之上端口点之下（点压箭头尖=箭入端口）；
+           低配档整趟不挂（票 20，19 §5） -->
+      <path
+        class="fl-arrow"
+        data-fl-arrow={view.id}
+        data-fl-focus={focusMark(focus?.edges, view.id)}
+        data-fl-dim={focusMark(focus?.dim?.edges, view.id)}
+        class:fl-edge-highlighted={view.highlighted}
+        d={view.arrow}
+        style:--fl-link-own={typeColorVar('link', view.typeId)}
+      />
+    {/each}
+  {/if}
   {#each links.ports as dot (dot.key)}
     <circle
       class="fl-port"
       data-fl-port-side={dot.side}
+      data-fl-node={dot.nodeId}
+      data-fl-type={dot.nodeTypeId}
       cx={dot.x}
       cy={dot.y}
       r="4"
@@ -92,7 +130,9 @@
       vector-effect="non-scaling-stroke"
     />
   {/each}
-  <RerouteDots dots={links.reroutes} />
+  {#if lodTier !== 'low'}
+    <RerouteDots dots={links.reroutes} />
+  {/if}
   {#if links.preview}
     <path
       class="fl-link-preview"

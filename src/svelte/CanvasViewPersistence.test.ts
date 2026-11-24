@@ -70,7 +70,7 @@ describe('CanvasView 视口持久化恢复（存档装配直挂——票 06）',
   it('重开恢复三者：布局位置与尺寸键、连线、视口变换如实渲染', () => {
     const f = mountRestored();
     try {
-      const n1 = f.target.querySelector('[data-fl-node="n1"]') as HTMLElement;
+      const n1 = f.target.querySelector('.fl-node[data-fl-node="n1"]') as HTMLElement;
       expect(n1.style.left).toBe('8px');
       expect(n1.style.top).toBe('9px');
       expect(n1.style.width).toBe('240px');
@@ -93,7 +93,7 @@ describe('CanvasView 视口持久化恢复（存档装配直挂——票 06）',
       flushSync();
       const world = f.target.querySelector('.fl-world') as HTMLElement;
       expect(world.style.transform).toContain('scale(2)');
-      const n1 = f.target.querySelector('[data-fl-node="n1"]') as HTMLElement;
+      const n1 = f.target.querySelector('.fl-node[data-fl-node="n1"]') as HTMLElement;
       expect(n1.style.left).toBe('500px');
     } finally {
       f.teardown();

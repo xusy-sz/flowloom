@@ -33,6 +33,19 @@ export type { FitSize } from './subgraph-navigation';
 export type { CommandActions, CommandHost } from './command-actions';
 export { BUILTIN_COMMANDS, KEYBOARD_ZOOM_FACTOR } from './command-actions';
 export type { WidgetComponent, WidgetComponentProps } from './widgets';
+export type { NodeComponent, NodeContentProps } from './node-components';
 export type { NodeState } from './node-states';
+export type { FocusSet } from './focus-props';
 export type { CanvasLabels } from './labels';
+export type { LodOptions, LodProp } from './lod-props';
+export type { LiftOptions, LiftProp } from './lift-props';
+export type { CullOptions } from './canvas-props';
 export type { ExportImageOptions, ExportPngOptions, ExportTheme } from './export-image';
+export type {
+  AnimatedApplyOptions,
+  AnimationDriver,
+  EntryRunOptions,
+  EntryTargets,
+  FlyPlan,
+  FlyTarget,
+} from './animation-types';
