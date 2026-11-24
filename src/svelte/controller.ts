@@ -9,6 +9,7 @@ import type {
   CanvasUiFormat,
   CanvasViewport,
   ConnectionRules,
+  ContextHit,
   ContextMenuOpen,
   EdgeShape,
   DefSource,
@@ -42,6 +43,7 @@ import { LiftSlot } from './lift-slot';
 import { AnimationFacade } from './animation-gate';
 import { ExportActions, createExportEnvSlot, exportHostOf } from './export-actions';
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
+import type { CanvasInputPointer, ResolvedInputPointer } from './input-props';
 import { SubgraphNavigation, breadcrumbOf, type FitSize } from './subgraph-navigation';
 import { fitViewOf } from './viewport-actions';
 import {
@@ -157,9 +159,7 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   getRerouteState() {
     return this.loop.rerouteState;
   }
-  getNavPath(): readonly string[] {
-    return this.nav.current;
-  }
+  getNavPath = (): readonly string[] => this.nav.current;
   getBreadcrumb(): { id: string; name: string }[] {
     return breadcrumbOf(this.root, this.nav.current);
   }
@@ -304,6 +304,11 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   setEdgeShape(shape: EdgeShape | undefined): void {
     this.loop.setEdgeShape(shape);
   }
+  setInputPointer(pointer: CanvasInputPointer | undefined): void {
+    this.loop.setInputPointer(pointer);
+  }
+  getInputPointer = (): ResolvedInputPointer => this.loop.inputPointer;
+  getContextHitAt = (x: number, y: number): ContextHit => this.loop.contextHitAt(x, y);
   getContextMenuState(): ContextMenuOpen | undefined {
     return this.loop.contextMenu;
   }

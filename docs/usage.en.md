@@ -60,7 +60,7 @@ if (choice === 'dark' || choice === 'light') {
 } // no value = follow the system
 ```
 
-One controller per canvas. Satellite components (NodeSearchBox / PropertiesPanel / Minimap / SelectionToolbox / ContextMenu) share the same controller as the canvas; mount each where you need it. `CanvasView` ships its own DOM event normalization pipeline: wheel zoom (pointer-anchored), space/middle-drag panning, and FitView work out of the box.
+One controller per canvas. Satellite components (NodeSearchBox / PropertiesPanel / Minimap / SelectionToolbox / ContextMenu) share the same controller as the canvas; mount each where you need it. `CanvasView` ships its own DOM event normalization pipeline: wheel zoom (pointer-anchored), empty-canvas left-drag/space/middle-drag panning, Ctrl-drag box select, and FitView work out of the box.
 
 Three commonly missed items: ① `tokens.css` must be imported (otherwise components fall back to built-in light values); ② the theme attribute goes on `<html>`; ③ container sizes are measured by the host (except Minimap — see [Satellite components](#satellite-components)).
 
@@ -164,7 +164,7 @@ Scope: three routes check, four gates never do. Checked: new-link gestures, re-w
 
 ## Selection, copy, and undo
 
-**Selection**: box select, Ctrl-click to add/remove, drag as a whole, Delete — all with gesture-level snapshot granularity (drag frames never enqueue; releasing commits exactly one snapshot).
+**Selection**: box select (Ctrl-drag on empty canvas by default; plain empty drag with `emptyDrag:'box'`), Ctrl-click to add/remove, drag as a whole, Delete — all with gesture-level snapshot granularity (drag frames never enqueue; releasing commits exactly one snapshot).
 
 **Copy-paste**: with the canvas focused, Ctrl/Cmd+C copies the selection, Ctrl/Cmd+V pastes. Ids are fully remapped, intra-set edges are kept, extra-set edges are dropped, repeated pastes offset each time, one snapshot each. The clipboard is a versioned JSON contract (unknown versions are rejected without crashing); cross-tab and cross-app paste works out of the box:
 
@@ -284,7 +284,7 @@ Default bindings: Delete / Escape (cancels gestures; with no gesture and no sele
 |---|---|
 | Registration/data | `controller`'s `nodeComponents` / `widgetComponents` / `contextMenuItems` / `nodeStates` / `nodeLocks` / `connectionRules` |
 | Presentation | `focus` / `edgeShape` / `edgeJump` / `labels` / `cull` / `lod` / `lift` / `animation` + focus-ring token |
-| Input/posture | `readOnly` + `input.keyboard` (`tabTraversal` in this release) |
+| Input/posture | `readOnly` + `input.keyboard` (`tabTraversal`) + `input.pointer` (`emptyDrag` / `boxModifier`) |
 | Keybindings | `controller.commands` (`bind` / `unbind` / `match` / `bindings` + `condition`) |
 
 ```svelte
@@ -292,6 +292,30 @@ Default bindings: Delete / Escape (cancels gestures; with no gesture and no sele
 ```
 
 `input.keyboard.tabTraversal` is the Tab traversal switch; default `true`. With `false`, Tab/Shift+Tab are no longer consumed by the canvas and the browser's native tab order passes through (in-canvas controls/collapse buttons still stop there, then the canvas is left); `true` returns verbatim to graph-order traversal (selection and `aria-activedescendant` follow). Declarative semantics: omitting `input` leaves the controller slot untouched; a partial object only overrides the keys it names; unmounting or returning to `undefined` restores the pre-mount value (never clobbers a host's manual setting). Not persisted, never enters graph data/undo/serialization/`semanticHash`; each canvas resolves its own.
+
+**Pointer (`input.pointer`)**: the top-level mode for left-dragging from empty canvas (it only affects the route taken when the press starts on empty canvas; presses/drags on nodes, ports, edges, reroute dots, and groups behave exactly as before).
+
+| Input | Default (`emptyDrag:'pan'`) | `emptyDrag:'box'` (1.33.0 compatibility) |
+|---|---|---|
+| Plain left-drag from empty | Pan the canvas (same viewport-machine route as space/middle) | Box select |
+| Plain left-click on empty (total movement ≤3px) | Clear the selection | Clear the selection |
+| `boxModifier` (Ctrl by default) + drag empty | **Replace** box select (clears on press, empty base) | Additive box select |
+| Shift + drag empty | **Additive** box select (current selection as base) | Additive box select |
+| Middle-drag / space+drag | Pan | Pan |
+| Double-click empty | Node search panel | Node search panel |
+
+```svelte
+<CanvasView {controller} input={{ pointer: { emptyDrag: 'pan', boxModifier: 'ctrl' } }} />
+<!-- Keep the 1.33.0 box-select default: plain drag = box, Ctrl/Shift additive -->
+<CanvasView {controller} input={{ pointer: { emptyDrag: 'box' } }} />
+```
+
+- `emptyDrag` defaults to `'pan'`; `'box'` returns verbatim to 1.33.0 (`boxModifier` is ignored in that mode).
+- `boxModifier` defaults to `'ctrl'`, with `'meta'` / `'alt'` available. On macOS, Ctrl+left is commonly treated as a right-click by the system — use `boxModifier: 'meta'` when box select is needed.
+- A press on empty released within 3px of total movement is a click: it clears the selection and never pans. More than 3px starts panning. Two ≤3px clicks never pan, and native double-click still opens search.
+- Touch: no modifiers, so the default is panning; hosts that need box selection on touch set `emptyDrag:'box'` (no touch-specific gestures or two-finger pan in this release).
+- Cursor hook: the canvas root carries `data-fl-empty-drag="pan"` **only** in that mode, for host CSS; the library does not force a canvas-wide `cursor: grab` (node/edge/group semantics differ and would mislead) and keeps the existing `.fl-panning` `grabbing` during a drag.
+- Same declarative semantics as `input.keyboard`: omitting it leaves the slot untouched; a partial object only overrides the keys it names (**unspecified keys take defaults, not previous values**); unmounting or returning to `undefined` restores the pre-mount value; multiple canvases resolve independently.
 
 **Progressive disclosure: ordinary hosts only touch the switch; only custom-keymap hosts touch conditions.** Under the hood the switch is a serializable activation condition on the two default Tab/Shift+Tab bindings (`condition: 'tabTraversal'`), not a binding removal; `bindings()` and the keybinding archive carry the field faithfully. The condition surface is needed only when hosts assemble conditioned bindings themselves:
 
@@ -1210,7 +1234,7 @@ The full public surface of controller and CanvasView props (verified against the
 | `labels` | library-produced aria-label overrides |
 | `focus` | focus/dim set (`FocusSet` attribute hooks, pure presentation; absent = off) |
 | `readOnly` | read-only posture (undefined = don't touch the slot; true/false = declarative binding, reset false on unmount) |
-| `input` | input configuration (`keyboard.tabTraversal`; undefined = don't touch the condition slot, changes write through, unmount/back-to-undefined restores the pre-mount value) |
+| `input` | input configuration (`keyboard.tabTraversal` + `pointer.emptyDrag` / `pointer.boxModifier`; undefined = don't touch the slot, changes write through, unmount/back-to-undefined restores the pre-mount value) |
 | `animation` | animation config (plain data / serializable / versioned; omitted = the full 06 defaults; turn off with `mode:'none'`) |
 | `cull` | viewport culling (omitted = off; `true` = defaults; object form: `overscanPx` keep-ring in screen px + `pinnedIds` host-resident ids) |
 | `lod` | zoom-tier LOD (omitted / `false` = off; `true` = three-tier defaults; object form: `lowBelowScale` / `midBelowScale` (`false` = two tiers) / `fullIds` / `selectionFull`) |
