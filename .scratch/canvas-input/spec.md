@@ -294,7 +294,7 @@ interface KeyBinding {
 ## 交付记录
 
 - 2026-11-24：`1.34.0` 发布完成（维护者钉 minor + 行为审计，非 major）。票 01–05 全部 resolved。
-- 门禁：`npm run check` 全绿——130 文件 / 1237 测试，code_limits 0 违规；`npm run dist:build` 四件套 + 形状断言通过（`kernel.js` 零 import、`svelte.js` 仅 bare `svelte`、tokens 与源码逐字节同）；`npm run play:build` 通过。
-- 真浏览器：CDP/Chromium 148 经 HTTP 复验 `playground/a11y.html`——Tab 开关 22/22、出口与焦点环 16/16、指针 29/29，零页面 JS 异常/console error；V1–V3 与 P1–P4 全过，V4 由 usage 无障碍节交付。
+- 门禁：`npm run check` 全绿——131 文件 / 1240 测试（含复核修订新增 3 面），code_limits 0 违规；`npm run dist:build` 四件套 + 形状断言通过（`kernel.js` 零 import、`svelte.js` 仅 bare `svelte`、tokens 与源码逐字节同）；`npm run play:build` 通过。
+- 真浏览器：CDP/Chromium 148 经 HTTP 复验——Tab 开关 22/22、出口与焦点环 16/16、指针 29/29、菜单开面 Esc 10/10，零页面 JS 异常/console error；V1–V3 与 P1–P4 全过，V4 由 usage 无障碍节交付。
 - 交接：`.scratch/canvas-input/handoff-1.34.0.md`（下游 lattice / lar `FLOWLOOM_MIN_VERSION >=1.34.0`）。
 - 版本文件：`package.json` / `package-lock.json`（root + `packages[""]`）= 1.34.0；CHANGELOG、ADR 三份、usage/README 双语同批。
