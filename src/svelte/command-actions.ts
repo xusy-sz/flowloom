@@ -8,6 +8,7 @@
  * setRunner 覆写（渲染层职责——门面无头零 DOM）。 */
 import {
   DEFAULT_KEY_BINDINGS,
+  TAB_TRAVERSAL_CONDITION,
   createCommandTable,
   type CommandRecord,
   type CommandTable,
@@ -15,6 +16,9 @@ import {
   type KeyBindingScope,
   type KeyCombo,
 } from '../kernel/index';
+
+/** 条件名常量再出口（票 02）：宿主从 svelte 面装配键位时不必再引 kernel。 */
+export { TAB_TRAVERSAL_CONDITION };
 
 /** 门面注入面（内建命令执行体的宿主回调——controller 闭包）。 */
 export interface CommandHost {
@@ -71,6 +75,9 @@ export const BUILTIN_COMMANDS = {
   activateSelection: 'fl:activate-selection',
   zoomIn: 'fl:zoom-in',
   zoomOut: 'fl:zoom-out',
+  /** 画布出口（票 03）：DOM 焦点转移；无头 no-op，CanvasView 挂载时覆写。 */
+  exitCanvas: 'fl:exit-canvas',
+  exitCanvasBackward: 'fl:exit-canvas-backward',
 } as const;
 
 /** 只读姿态下按 id 拦死的内建编辑命令（票 14 §4，票 08 定稿）：undo/redo/paste/
@@ -117,6 +124,9 @@ function commandBuiltins(host: CommandHost): CommandRecord[] {
       run: () => host.dispatchKey('Escape'),
     },
     { id: BUILTIN_COMMANDS.fitView, label: '适配全图', run: noMeasure },
+    // 出口命令（票 03）：焦点转移是渲染层职责，无头与 fit-view 同档占位（no-op）
+    { id: BUILTIN_COMMANDS.exitCanvas, label: '离开画布（向前）', run: noMeasure },
+    { id: BUILTIN_COMMANDS.exitCanvasBackward, label: '离开画布（向后）', run: noMeasure },
     { id: BUILTIN_COMMANDS.autoLayout, label: '自动排布', run: () => host.autoLayout() },
     {
       id: BUILTIN_COMMANDS.groupToggle,
@@ -257,9 +267,17 @@ export class CommandActions {
     return this.table.all();
   }
 
-  /** 声明/改写绑定（同组合键+作用域=覆写——宿主换键位单点；作用域缺省画布聚焦域）。 */
-  bind(combo: KeyCombo, commandId: string, scope: KeyBindingScope = 'canvas'): void {
-    this.table.bind({ combo, commandId, scope });
+  /** 声明/改写绑定（同组合键+作用域=覆写——宿主换键位单点；作用域缺省画布聚焦域；
+   * condition 缺省=恒生效，给条件名则受 setCondition 开关约束——票 02）。 */
+  bind(
+    combo: KeyCombo,
+    commandId: string,
+    scope: KeyBindingScope = 'canvas',
+    condition?: string,
+  ): void {
+    const binding: KeyBinding = { combo, commandId, scope };
+    if (condition !== undefined) binding.condition = condition;
+    this.table.bind(binding);
   }
 
   unbind(combo: KeyCombo, scope: KeyBindingScope = 'canvas'): void {
@@ -268,6 +286,16 @@ export class CommandActions {
 
   match(combo: KeyCombo, scope: KeyBindingScope = 'canvas'): KeyBinding | undefined {
     return this.table.match(combo, scope);
+  }
+
+  /** 条件生效开关（票 02）：缺省全开；关闭只让携该条件的绑定不参与 match，
+   * 绑定仍在表里（bindings() 照列）、executeCommand 不受影响。 */
+  setCondition(name: string, enabled: boolean): void {
+    this.table.setCondition(name, enabled);
+  }
+
+  isConditionEnabled(name: string): boolean {
+    return this.table.isConditionEnabled(name);
   }
 
   /** 当前绑定表（拷贝——serializeKeyBindings 存档单源）。 */

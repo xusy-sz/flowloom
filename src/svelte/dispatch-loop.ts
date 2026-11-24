@@ -46,6 +46,11 @@ import {
   resolveNodeLocks,
 } from '../kernel/index';
 import { panOccupied } from './dispatch-guard';
+import {
+  resolveInputPointer,
+  type CanvasInputPointer,
+  type ResolvedInputPointer,
+} from './input-props';
 
 export interface DispatchHost {
   readonly registry: NodeRegistry;
@@ -85,6 +90,10 @@ export class DispatchLoop {
   /** 只读姿态（票 14 旁边声明）：真源在 controller（setReadOnly 单点写入本镜像）；
    * 喂三机世界作 readOnly 参数——机保持纯函数。翻转收场见 settleReadOnly。 */
   readOnly = false;
+  /** 输入指针配置（票 04 旁边声明）：渲染层声明式槽写入、空白拖动路由只读；缺省
+   * pan/ctrl。setInputPointer 单点写入零通知零快照（setEdgeShape 同款——输入配置
+   * 非图数据）。 */
+  inputPointer: ResolvedInputPointer = resolveInputPointer(undefined);
 
   constructor(
     initialViewport: CanvasViewport,
@@ -106,6 +115,19 @@ export class DispatchLoop {
   /** 边形状全局缺省写入（undefined='bezier' 基线——零通知零快照，渲染配置非图数据）。 */
   setEdgeShape(shape: EdgeShape | undefined): void {
     this.edgeShape = shape;
+  }
+
+  /** 输入指针配置写入（票 04）：部分对象按缺省归一（未指定键取缺省非沿用旧值）；
+   * undefined=缺省 pan/ctrl。零通知零快照（输入配置非图数据）。 */
+  setInputPointer(pointer: CanvasInputPointer | undefined): void {
+    this.inputPointer = resolveInputPointer(pointer);
+  }
+
+  /** 左键空白判定（票 04）：与右键菜单同源复合命中（端口→节点→中继点→边→组→
+   * 空白），喂完整 machineWorld（锁单/校验单/边形状齐全）——不另建部分 LinkWorld，
+   * 免边形状/锁面漂移误判。 */
+  contextHitAt(x: number, y: number): ContextHit {
+    return resolveContextHit(this.viewport, this.machineWorld(this.host.view()), { x, y });
   }
 
   /** 静默落镜头（导航复原/适配路——通知归导航收口一次发）。 */

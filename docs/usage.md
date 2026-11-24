@@ -15,6 +15,7 @@
 - [排布与对齐](#排布与对齐)
 - [增量布局](#增量布局)
 - [命令注册制与快捷键](#命令注册制与快捷键)
+- [输入配置（`input`）](#输入配置input)
 - [无障碍（键盘与 aria）](#无障碍键盘与-aria)
 - [节点呈现定制](#节点呈现定制)
 - [观察窗能力一览](#观察窗能力一览)
@@ -59,7 +60,7 @@ if (choice === 'dark' || choice === 'light') {
 } // 无值不挂属性 = 跟随系统
 ```
 
-一张画布一个 controller。卫星组件（NodeSearchBox / PropertiesPanel / Minimap / SelectionToolbox / ContextMenu）与画布共享同一 controller，各自挂载即用。`CanvasView` 自带 DOM 事件归一化管线：滚轮缩放（指针锚定）、空格或中键平移、FitView 开箱即用。
+一张画布一个 controller。卫星组件（NodeSearchBox / PropertiesPanel / Minimap / SelectionToolbox / ContextMenu）与画布共享同一 controller，各自挂载即用。`CanvasView` 自带 DOM 事件归一化管线：滚轮缩放（指针锚定）、空画布左键拖/空格/中键平移、Ctrl+拖框选、FitView 开箱即用。
 
 装配三件易漏项：① `tokens.css` 必须引入（不引则组件走内建浅色回退值）；② 主题属性挂 `<html>` 上；③ 容器尺寸归宿主测量（Minimap 除外，见[卫星组件](#卫星组件)）。
 
@@ -163,7 +164,7 @@ controller.setConnectionRules(undefined); // 撤销（opt-out）
 
 ## 选区、复制与撤销
 
-**选区**：框选、Ctrl 点选增减、整体拖动、Delete 删除（均为手势级快照粒度：拖动帧不入队，松开恰一张）。
+**选区**：框选（缺省 Ctrl+拖空白；`emptyDrag:'box'` 时为 plain 拖空白）、Ctrl 点选增减、整体拖动、Delete 删除（均为手势级快照粒度：拖动帧不入队，松开恰一张）。
 
 **复制粘贴**：画布聚焦时 Ctrl/Cmd+C 复制选中集、Ctrl/Cmd+V 粘贴。id 全量重映射、集内边保留、集外边不带入、连续粘贴逐次偏移、恰一张快照。剪贴板为版本化 JSON 契约（未知版本拒绝不炸），跨标签页/跨应用粘贴开箱成立：
 
@@ -256,7 +257,7 @@ controller.stackNodes(['T-101', 'T-104', 'T-110'], { top: 120, left: 400 });
 
 ## 命令注册制与快捷键
 
-命令（id+label+可执行）与键位绑定分离：内建廿三命令已注册+默认键位表在册；宿主注册自家命令、换键、查表、存档全程不碰库码。键位只在画布聚焦域触发（不劫持宿主全局键）；未命中组合键照常落内核交互机：
+命令（id+label+可执行）与键位绑定分离：内建廿五命令已注册+默认键位表在册；宿主注册自家命令、换键、查表、存档全程不碰库码。键位只在画布聚焦域触发（不劫持宿主全局键）；未命中组合键照常落内核交互机：
 
 ```js
 controller.commands.register({ id: 'host:ping', label: '宿主命令', run: () => {...} });
@@ -268,9 +269,64 @@ const revived = parseKeyBindings(serializeKeyBindings(controller.commands.bindin
 // 键位存档=独立键版本化文档，不入 UI 格式，存储介质归宿主；坏档 undefined→回退默认表
 ```
 
-内建命令：`fl:undo` `fl:redo` `fl:copy` `fl:paste` `fl:delete-selection` `fl:cancel-gesture` `fl:fit-view` `fl:auto-layout` `fl:group-toggle` `fl:convert-subgraph` + 键盘面 `fl:select-next` `fl:select-prev` `fl:nudge-up/down/left/right` 与 `*-large` 八件、`fl:activate-selection` `fl:zoom-in` `fl:zoom-out`。
+内建命令：`fl:undo` `fl:redo` `fl:copy` `fl:paste` `fl:delete-selection` `fl:cancel-gesture` `fl:fit-view` `fl:auto-layout` `fl:group-toggle` `fl:convert-subgraph` + 键盘面 `fl:select-next` `fl:select-prev` `fl:nudge-up/down/left/right` 与 `*-large` 八件、`fl:activate-selection` `fl:zoom-in` `fl:zoom-out` + 出口 `fl:exit-canvas` `fl:exit-canvas-backward`（无头 no-op，`CanvasView` 挂载后为 DOM 焦点转移）。
 
-默认键位：Delete 删除 / Escape 取消手势 / Ctrl+C·V / Ctrl+Z·Ctrl+Shift+Z·Ctrl+Y / F 适配全图 / L 自动排布 / Ctrl+G / Ctrl+Shift+E + 键盘面（Tab·Shift+Tab 遍历 / 方向键 nudge / Shift+方向 大步 / Enter 激活 / +·=·- 缩放）。Delete/Escape 语义住内核交互机，命令是其绑定面别名，解绑后回落机内原语义。
+默认键位：Delete 删除 / Escape 取消手势（无手势无选区时向前出口） / Shift+Esc 向后出口 / Ctrl+C·V / Ctrl+Z·Ctrl+Shift+Z·Ctrl+Y / F 适配全图 / L 自动排布 / Ctrl+G / Ctrl+Shift+E + 键盘面（Tab·Shift+Tab 遍历 / 方向键 nudge / Shift+方向 大步 / Enter 激活 / +·=·- 缩放）。Delete/Escape 语义住内核交互机，命令是其绑定面别名，解绑后回落机内原语义。
+
+## 输入配置（`input`）
+
+`CanvasView` 的 `input` 是唯一新增的输入配置入口；键位仍归 `controller.commands`。分层心智（谁管什么）：
+
+| 层 | 面 |
+|---|---|
+| 注册/数据 | `controller` 的 `nodeComponents` / `widgetComponents` / `contextMenuItems` / `nodeStates` / `nodeLocks` / `connectionRules` |
+| 呈现 | `focus` / `edgeShape` / `edgeJump` / `labels` / `cull` / `lod` / `lift` / `animation` + 焦点环 token |
+| 输入/姿态 | `readOnly` + `input.keyboard`（`tabTraversal`）+ `input.pointer`（`emptyDrag` / `boxModifier`） |
+| 键位 | `controller.commands`（`bind` / `unbind` / `match` / `bindings` + `condition`） |
+
+```svelte
+<CanvasView {controller} input={{ keyboard: { tabTraversal: false } }} />
+```
+
+`input.keyboard.tabTraversal`=Tab 遍历开关，缺省 `true`。`false` 时 Tab/Shift+Tab 不再被画布消费，浏览器原生 tab 序穿过画布（画布内控件/折叠钮照常停靠，最终离开画布）；`true` 逐字回到图序遍历（选区与 `aria-activedescendant` 跟随）。声明式语义：`input` 整体省略=不碰 controller 槽；部分对象只覆盖指定项；卸载或回 `undefined` 恢复挂载前的值（不冲掉宿主手调）。子对象省略（只给 `keyboard` 不给 `pointer`）=该子对象对应的槽不写入（no-touch）；`pointer` 子对象在场时未指定的键按缺省解析（`pointer: {}` 即 pan/ctrl，不沿用上一次值），`keyboard.tabTraversal` 未给则不碰条件槽。不持久化、不进图数据/undo/序列化/`semanticHash`；多画布各自解析。
+
+**指针（`input.pointer`）**：空画布左键拖的总档位（只影响「从空白按下」的路由；点/拖节点、端口、边、中继点、组时既有行为逐字不变）。
+
+| 输入 | 缺省（`emptyDrag:'pan'`） | `emptyDrag:'box'`（1.33.0 兼容档） |
+|---|---|---|
+| plain 左键从空白拖 | 平移画布（与空格/中键同一条视口机路径） | 框选 |
+| plain 左键点空白（总位移 ≤3px） | 清空选区 | 清空选区 |
+| `boxModifier`（缺省 Ctrl；box 档忽略）+ 拖空白 | **替换**框选（按下即清现选、空基底起框） | 追加框选（Ctrl/Shift 均追加；该档忽略 `boxModifier`） |
+| Shift + 拖空白 | **追加**框选（现选为基底） | 追加框选 |
+| 中键拖 / 空格+拖 | 平移 | 平移 |
+| 双击空白 | 节点搜索面板 | 节点搜索面板 |
+
+```svelte
+<CanvasView {controller} input={{ pointer: { emptyDrag: 'pan', boxModifier: 'ctrl' } }} />
+<!-- 保留 1.33.0 框选缺省：plain 拖=框选，Ctrl/Shift 追加 -->
+<CanvasView {controller} input={{ pointer: { emptyDrag: 'box' } }} />
+```
+
+- `emptyDrag` 缺省 `'pan'`；`'box'` 逐字回到 1.33.0（`boxModifier` 在该档忽略）。
+- `boxModifier` 缺省 `'ctrl'`，可选 `'meta'` / `'alt'`；macOS 上 Ctrl+左键常被系统当右键——需要框选时设 `boxModifier: 'meta'`。
+- 空白按下后总位移 ≤3px 松开=点击：清空选区、不产生平移；>3px 才起平移。两次 ≤3px 点击不产生平移，双击空白照常开搜索。
+- 升级迁移：不传 `input.pointer` 的旧宿主升级后得到 `emptyDrag:'pan'` 新缺省；要逐字保留 1.33.0 的 plain 拖=框选，显式设 `emptyDrag:'box'`（`boxModifier` 在该档忽略）。
+- 只读：平移、框选、点空白清选区照常（选区是交互态不是图写）；空白拖动全程零图写、零快照。
+- 触摸：无修饰键，缺省即平移；需要框选的触摸宿主设 `emptyDrag:'box'`（本版不做触摸专用手势/双指平移）。
+- 光标钩：画布根**仅**在 `emptyDrag:'pan'` 档带 `data-fl-empty-drag="pan"`，供宿主 CSS 自定光标；库不强制整块 `cursor: grab`（节点/边/组语义不同会误导），拖拽中沿用 `.fl-panning` 的 `grabbing`。
+- 与 `input.keyboard` 同一套声明式语义：省略不碰槽、部分对象只覆盖指定项（**未指定键取缺省，不沿用旧值**）、卸载/回 `undefined` 恢复挂载前值；多画布各自解析。
+
+**渐进披露：普通宿主只碰开关，自定义键位宿主才碰条件。** 开关在实现上是默认 Tab/Shift+Tab 两条绑定的可序列化生效条件（`condition: 'tabTraversal'`），不删绑定；`bindings()` 与键位存档如实带该字段。只有宿主自己装配条件键位时才需要条件面：
+
+```js
+import { TAB_TRAVERSAL_CONDITION } from 'flowloom/svelte'; // 也可从 flowloom/kernel 取
+controller.commands.bind(combo, 'host:command', 'canvas', 'host:mode'); // 第四参=条件名
+controller.commands.setCondition('host:mode', false); // 条件关=该绑定不参与 match
+controller.commands.isConditionEnabled('host:mode'); // false
+controller.commands.executeCommand('host:command'); // 条件不影响命令执行
+```
+
+条件名缺省全开（含宿主自定义名）；关闭只让携该条件的绑定不参与 `match`，绑定仍在表里、可序列化。`condition` 是键位存档的加性可选字段，`KEYBINDINGS_DOC_VERSION` 不变、旧档照常解析。
 
 ## 无障碍（键盘与 aria）
 
@@ -283,8 +339,56 @@ const revived = parseKeyBindings(serializeKeyBindings(controller.commands.bindin
 - **Enter 激活**：选中节点上 Enter=双击面完整等效（`onNodeDoubleClick` 钩子改道优先，缺省回落原位改名）；子图占位=进入；空选区 no-op。
 - **缩放**：`+`/`=`/`-` 绕视口中心步进 ×1.2。
 - **平移**：空格按住+方向键=屏幕域 50px 步进。
+- **出口**：Esc 三层（手势→取消、选区→清选区、都无→向前出口）；Shift+Esc 向后出口。
 
-Tab 默认绑定是行为变化（升级注意）：画布聚焦时 Tab 从「离开画布」变「遍历节点」，依赖 Tab 跳出画布的宿主可 `controller.commands.unbind({ key: 'tab', ctrl: false, alt: false, shift: false })`。
+### 画布出口（Esc / Shift+Esc）
+
+画布根是单 tab stop 的 `role="application"` 区域，库在接管键盘的同时提供出口。plain Esc（无 Ctrl/Alt/Meta/Shift）按三层判定——仅当它仍指向内建 `fl:cancel-gesture` 或该组合键未绑定时生效：
+
+| 状态 | 行为 |
+|---|---|
+| 有手势（框选/拖动、连线、reroute） | 取消手势（既有语义） |
+| 无手势、有选区 | 清空选区（既有语义） |
+| 无手势、无选区 | 执行 `fl:exit-canvas` 向前出口，不修改选区 |
+
+`Shift+Esc` 默认执行 `fl:exit-canvas-backward`（向后出口）：有在途手势时 no-op（不抢取消手势），有选区照常出口且不清选区；按键 repeat 只消费不执行。两条出口命令都可 `bind` / `unbind` 换绑，只读姿态下照常可用；无头装配下执行为 no-op。
+
+**菜单开面期**：右键菜单开着时，plain Esc 归关菜单（不出口、不清选区）；两条出口命令（含 `Shift+Esc`）此时 no-op——焦点不被从菜单下抽走。
+
+**宿主改绑接管**：把 plain Esc 改绑到任何其他命令后，Esc 完全归宿主，三层出口不再介入；只解绑不另绑时，plain Esc 仍走分层出口（spec 明定的「或该组合键未绑定」）。`Shift+Esc` 与两条出口命令同样可被宿主换绑。
+
+**升级注意**：1.33.0 中「无手势、无选区按 Esc」是无操作，本版起改为向前出口；依赖旧无操作语义的宿主把 plain Esc 改绑到自家命令（含 no-op 命令）即可完全接管。
+
+**出口落点与限制**：在画布所属文档按 DOM 序取画布之后/之前的首个可聚焦元素（与抬升卡同一可聚焦词表），跳过画布根及其子树与 `aria-hidden="true"` / `inert` 区；本向没有则试对侧，两侧都没有则焦点回 body。限制：正 `tabindex` 不重排（按 DOM 序而非 tabindex 值序）、不穿 shadow DOM；目标滚入视口用浏览器默认滚动。
+
+焦点环：画布根键盘聚焦（`:focus-visible`）显示 2px `--fl-focus-ring`（缺省别名 `--fl-selection`，深色自动跟随）内缩 outline；鼠标点选不出现。
+
+### `role="application"` 键盘契约与 Tab 开关
+
+画布根 `role="application"` 的契约：焦点进入画布后键盘由库接管——Tab/Shift+Tab 图序遍历、方向键 nudge、Enter 激活、Esc/Shift+Esc 出口。Tab 遍历开关（`input.keyboard.tabTraversal`，缺省开）关闭时，两条 Tab 绑定仍在表里但不参与匹配，浏览器原生 tab 序穿过画布（画布内折叠钮/widget 输入框成为正常 tab stop）；宿主自绑的 Tab 命令（无 condition）不受开关影响。所有键位仍经 `controller.commands` 可换绑。
+
+Tab 默认绑定是行为变化（升级注意）：画布聚焦时 Tab 从「离开画布」变「遍历节点」。需要 Tab 跳出画布的宿主优先用开关（保留绑定、随时切回，见[输入配置](#输入配置input)）；也可 `controller.commands.unbind({ key: 'tab', ctrl: false, alt: false, shift: false })`。
+
+### 宿主入口：skip link / 入口按钮
+
+库不做库内「进入画布」入口——`role="application"` 仍需要宿主把焦点送进来。两种常见装配：
+
+```svelte
+<script>
+  let host;
+  const focusCanvas = () => host?.querySelector('.fl-canvas')?.focus();
+</script>
+
+<a href="#node-canvas" onclick={(event) => { event.preventDefault(); focusCanvas(); }}>
+  跳到节点画布
+</a>
+<button type="button" onclick={focusCanvas}>进入画布（Esc 出口）</button>
+<div id="node-canvas" bind:this={host}>
+  <CanvasView {controller} />
+</div>
+```
+
+skip link 放文档最前（视觉隐藏、聚焦可见）；入口按钮适合嵌在工具条。焦点进入后 Esc/Shift+Esc 一次即可离开，不会形成键盘陷阱。
 
 aria：画布根 `role="application"` + `aria-label` + `tabindex=0`；`aria-activedescendant` 跟随选区；节点 `role="group"` + `aria-label`=`displayNodeTitle` 单源；折叠钮两态 `aria-label`+`aria-expanded`。边不挂 aria（视觉路径关注点）、`aria-selected` 不用（中性容器角色不合法承载，选中语义由 activedescendant 单点表达）。i18n：库产 aria-label 经 `CanvasView` 可选 `labels` props 覆写：
 
@@ -1078,7 +1182,7 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | 属性 | 语义 |
 |---|---|
 | `registry` | 词表注册表（构造注入） |
-| `commands` | 命令注册制面：内建命令+bind/unbind/executeCommand/bindings |
+| `commands` | 命令注册制面：内建命令+bind/unbind/executeCommand/bindings+条件（setCondition/isConditionEnabled） |
 | `viewSize` | 视图尺寸旁挂槽（CanvasView 挂载自量发布） |
 | `exportEnv` | 导出环境旁挂槽（主题+状态袋） |
 | `onLinkEmptyDrop` | 拖线到空白钩子（可置） |
@@ -1100,6 +1204,7 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | 子图 | `convertSelectionToSubgraph()` / `enterSubgraph(id,fitSize?)` / `exitSubgraph(fitSize?)` / `navigateTo(path,fitSize?)` / `navigateBack()` |
 | 视口（不入 undo） | `setViewport(viewport)` / `fitView(width,height,margin?)` |
 | 输入 | `dispatchInput(event)`（归一化事件，无头直喂） |
+| 内部缝（非宿主配置面） | `setInputPointer` / `getInputPointer` / `getContextHitAt`——渲染层内部面（animationDriver 先例）；宿主指针配置只走 `CanvasView.input` |
 | 旁边声明（零快照零通知） | `setNodeLocks(locks?)` / `setConnectionRules(rules?)` / `setEdgeShape(shape?)` |
 | 只读姿态 | `setReadOnly(bool)` / `isReadOnly()`（翻转恰一次通知；同值不通知） |
 | 历史 | `undo()` / `redo()` |
@@ -1122,6 +1227,7 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | `labels` | 库产 aria-label 词表覆写 |
 | `focus` | 聚焦/调暗集（`FocusSet`，属性钩纯呈现；不传=关闭） |
 | `readOnly` | 只读姿态（undefined=不碰槽；true/false=声明式绑定槽，卸载复位 false） |
+| `input` | 输入配置（`keyboard.tabTraversal` + `pointer.emptyDrag` / `pointer.boxModifier`；undefined=不碰槽，变更即写，卸载/回 undefined 恢复挂载前值） |
 | `animation` | 动画配置（纯数据/可序列化/带版本；不传=06 全套缺省；关档用 `mode:'none'`） |
 | `cull` | 视口剔除（不传=关；`true`=缺省；对象档 `overscanPx` 屏幕 px 保留圈 + `pinnedIds` 宿主常驻项） |
 | `lod` | 缩放档低配（不传/`false`=关；`true`=三档缺省；对象档 `lowBelowScale`/`midBelowScale`（`false`=两档）/`fullIds`/`selectionFull`） |
@@ -1188,7 +1294,7 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 | `selection.html` | 宿主响应式接线：$selection 侧栏跟随+发射纪律 |
 | `custom-widget.html` | 复杂结构自定义 widget：注册→渲染→编辑回写 |
 | `content-nodes.html` | 富内容节点：图片预览固定尺寸+网格视图经 applyExternal 切尺寸 |
-| `a11y.html` | 无障碍键盘面+aria 读数 |
+| `a11y.html` | 无障碍键盘面+aria 读数+Tab 遍历开关+指针 pan/box 档 |
 | `edge-shapes.html` | 边形状四型对照+词表 per-type 覆盖 |
 | `edge-jump.html` | 跨线桥：交叉弧+开关对照 |
 | `cull.html` | 视口剔除压力页：5000 节点+剔除开关+保留圈滑杆+缩放+挂载/帧耗时读数 |

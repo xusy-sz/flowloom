@@ -30,6 +30,9 @@
 
   /* 选区族（一族一色贯穿浅深——票 22 owner 裁定保蓝；深色段提亮 #60a5fa） */
   --fl-selection: #2563eb;
+  /* 焦点环族（票 03）：画布根 :focus-visible 消费——别名选区色，深色随
+   * --fl-selection 自动换（两深色段不单独覆盖） */
+  --fl-focus-ring: var(--fl-selection);
 
   /* 组框族 */
   --fl-group-border: #c6d0dd;

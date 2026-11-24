@@ -5,6 +5,7 @@
 import type { CanvasController } from './controller';
 import type { ContextMenuItemsSource } from './context-menu';
 import type { FocusSet } from './focus-props';
+import type { CanvasInput } from './input-props';
 import type { CanvasLabels } from './labels';
 import type { LodProp } from './lod-props';
 import type { LiftProp } from './lift-props';
@@ -68,6 +69,12 @@ export interface CanvasViewProps {
    * content 档细节卡；可编辑画布只走 `controller.lift(id)`。纯呈现旁挂：卡片
    * 不进图数据/undo/序列化/semanticHash/导出/挂载计数；liftedId 侧车在 controller。 */
   lift?: LiftProp;
+  /** 输入配置（票 02/04，spec §4.1——唯一新增的输入配置顶层 prop）：完整形状见
+   * `input-props.ts`（`CanvasInput` = `keyboard.tabTraversal` + `pointer.emptyDrag` /
+   * `boxModifier`）。undefined=不碰槽；子对象省略=该槽不写；对象变更即写；卸载或回
+   * undefined 恢复挂载前的值（不硬复位，不冲掉宿主手调）。不持久化、不进图数据/
+   * undo/序列化/semanticHash；多画布各自解析。 */
+  input?: CanvasInput;
 }
 
 /** 视口剔除选项（票 15，09 §1）。 */

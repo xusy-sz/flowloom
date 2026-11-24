@@ -1,4 +1,4 @@
-import { ANIM_EASING, DEFAULT_EDGE_SHAPE, DEFAULT_KEY_BINDINGS, DEFAULT_VIEWPORT_LIMITS, FIT_VIEW_MARGIN, NODE_HEADER_HEIGHT, PORT_ROW_HEIGHT, SUBGRAPH_TYPE_ID, TITLE_DATA_KEY, WIDGET_BLOCK_TAIL, addEdge, addNode, alignNodes, applyExternalChangeSet, autoLayoutNodes, bezierPointAt, boxRect, centerViewportOn, clampNavPath, clipboardFromSelection, compileEntryTimeline, containerViewAt, convertSelectionToSubgraph, createCommandTable, createGraph, createSnapshotStore, createViewportMemory, diffExternalGraph, displayNodeTitle, distributeNodes, edgeArrowDirection, edgeIdOf, edgeShapeOf, edgeWaypoints, entryCameraViewport, entryOffsetVector, exportBounds, firstAllowedPortOn, fitSelectedGroupsToContents, fitView, globalNodeIds, graphBounds, graphToScreen, groupContainingAll, groupIdOf, hasEdgeBetween, hitTestEdgePath, hitTestNode, initialLinkMachineState, initialRerouteMachineState, initialSelectionMachineState, initialViewportMachineState, isNodeLocked, isReservedNode, keyComboFrom, linkControlPoints, moveNode, moveNodes, nextEdgeSeq, nextGroupSeq, nodeById, nodeCategoryColor, nodeChrome, nodeContentSize, nodeCustomTitle, nodeRect, nodeRectsOf, nodeSize, nodeWidgets, nodesBounding, parseClipboard, partialEdgePoints, pasteClipboard, pastedAt, portAnchor, portPositions, portRefOf, portRowPairs, pruneSelection, pruneSubgraphCascades, rectsIntersect, reduceLinkEvent, reduceRerouteEvent, reduceSelectionEvent, reduceViewportEvent, removeNode, resolveAnimationConfig, resolveConnectionRules, resolveContextHit, resolveLodThresholds, resolveLodTier, resolveNodeLocks, screenToGraph, selectedNodes, selectionAnchor, serializeClipboard, shapePolyline, stackNodes, stepCorners, subgraphById, subgraphConversionLocked, subgraphDefaultName, subgraphIdOf, toUiFormat, toggleGroup, toggleNodeCollapse, traverseSelection, tweenViewport, updateNodeData, viewportFocus, visibleEdges, visibleGraphRect, visibleGroups, visibleNodes, widgetRowHeight, withContainer, zoomAt } from "./kernel.js";
+import { ANIM_EASING, DEFAULT_EDGE_SHAPE, DEFAULT_KEY_BINDINGS, DEFAULT_VIEWPORT_LIMITS, FIT_VIEW_MARGIN, NODE_HEADER_HEIGHT, PORT_ROW_HEIGHT, SUBGRAPH_TYPE_ID, TAB_TRAVERSAL_CONDITION, TAB_TRAVERSAL_CONDITION as TAB_TRAVERSAL_CONDITION$1, TITLE_DATA_KEY, WIDGET_BLOCK_TAIL, addEdge, addNode, alignNodes, applyExternalChangeSet, autoLayoutNodes, bezierPointAt, boxRect, centerViewportOn, clampNavPath, clipboardFromSelection, compileEntryTimeline, containerViewAt, convertSelectionToSubgraph, createCommandTable, createGraph, createSnapshotStore, createViewportMemory, diffExternalGraph, displayNodeTitle, distributeNodes, edgeArrowDirection, edgeIdOf, edgeShapeOf, edgeWaypoints, entryCameraViewport, entryOffsetVector, exportBounds, firstAllowedPortOn, fitSelectedGroupsToContents, fitView, globalNodeIds, graphBounds, graphToScreen, groupContainingAll, groupIdOf, hasEdgeBetween, hitTestEdgePath, hitTestNode, initialLinkMachineState, initialRerouteMachineState, initialSelectionMachineState, initialViewportMachineState, isNodeLocked, isReservedNode, keyComboFrom, linkControlPoints, moveNode, moveNodes, nextEdgeSeq, nextGroupSeq, nodeById, nodeCategoryColor, nodeChrome, nodeContentSize, nodeCustomTitle, nodeRect, nodeRectsOf, nodeSize, nodeWidgets, nodesBounding, parseClipboard, partialEdgePoints, pasteClipboard, pastedAt, portAnchor, portPositions, portRefOf, portRowPairs, pruneSelection, pruneSubgraphCascades, rectsIntersect, reduceLinkEvent, reduceRerouteEvent, reduceSelectionEvent, reduceViewportEvent, removeNode, resolveAnimationConfig, resolveConnectionRules, resolveContextHit, resolveLodThresholds, resolveLodTier, resolveNodeLocks, screenToGraph, selectedNodes, selectionAnchor, serializeClipboard, shapePolyline, stackNodes, stepCorners, subgraphById, subgraphConversionLocked, subgraphDefaultName, subgraphIdOf, toUiFormat, toggleGroup, toggleNodeCollapse, traverseSelection, tweenViewport, updateNodeData, viewportFocus, visibleEdges, visibleGraphRect, visibleGroups, visibleNodes, widgetRowHeight, withContainer, zoomAt } from "./kernel.js";
 import { readable } from "svelte/store";
 import "svelte/internal/disclose-version";
 import * as $ from "svelte/internal/client";
@@ -98,7 +98,10 @@ var BUILTIN_COMMANDS = {
 	nudgeRightLarge: "fl:nudge-right-large",
 	activateSelection: "fl:activate-selection",
 	zoomIn: "fl:zoom-in",
-	zoomOut: "fl:zoom-out"
+	zoomOut: "fl:zoom-out",
+	/** 画布出口（票 03）：DOM 焦点转移；无头 no-op，CanvasView 挂载时覆写。 */
+	exitCanvas: "fl:exit-canvas",
+	exitCanvasBackward: "fl:exit-canvas-backward"
 };
 /** 只读姿态下按 id 拦死的内建编辑命令（票 14 §4，票 08 定稿）：undo/redo/paste/
 * delete/group-toggle/convert-subgraph/auto-layout+nudge×8。**按 id 拦**——即便
@@ -160,6 +163,16 @@ function commandBuiltins(host) {
 		{
 			id: BUILTIN_COMMANDS.fitView,
 			label: "适配全图",
+			run: noMeasure
+		},
+		{
+			id: BUILTIN_COMMANDS.exitCanvas,
+			label: "离开画布（向前）",
+			run: noMeasure
+		},
+		{
+			id: BUILTIN_COMMANDS.exitCanvasBackward,
+			label: "离开画布（向后）",
 			run: noMeasure
 		},
 		{
@@ -298,19 +311,30 @@ var CommandActions = class {
 	all() {
 		return this.table.all();
 	}
-	/** 声明/改写绑定（同组合键+作用域=覆写——宿主换键位单点；作用域缺省画布聚焦域）。 */
-	bind(combo, commandId, scope = "canvas") {
-		this.table.bind({
+	/** 声明/改写绑定（同组合键+作用域=覆写——宿主换键位单点；作用域缺省画布聚焦域；
+	* condition 缺省=恒生效，给条件名则受 setCondition 开关约束——票 02）。 */
+	bind(combo, commandId, scope = "canvas", condition) {
+		const binding = {
 			combo,
 			commandId,
 			scope
-		});
+		};
+		if (condition !== void 0) binding.condition = condition;
+		this.table.bind(binding);
 	}
 	unbind(combo, scope = "canvas") {
 		this.table.unbind(combo, scope);
 	}
 	match(combo, scope = "canvas") {
 		return this.table.match(combo, scope);
+	}
+	/** 条件生效开关（票 02）：缺省全开；关闭只让携该条件的绑定不参与 match，
+	* 绑定仍在表里（bindings() 照列）、executeCommand 不受影响。 */
+	setCondition(name, enabled) {
+		this.table.setCondition(name, enabled);
+	}
+	isConditionEnabled(name) {
+		return this.table.isConditionEnabled(name);
 	}
 	/** 当前绑定表（拷贝——serializeKeyBindings 存档单源）。 */
 	bindings() {
@@ -329,6 +353,21 @@ function panOccupied(event, prevMachine, nextMachine) {
 	if (!isPointerEvent(event)) return false;
 	if (event.type !== "pointer-up") return nextMachine.spaceDown || nextMachine.panning;
 	return prevMachine.panning || nextMachine.panning;
+}
+//#endregion
+//#region src/svelte/input-props.ts
+/** 指针缺省（spec §4.1）：plain 空画布拖=平移，框选修饰键=Ctrl。 */
+var DEFAULT_INPUT_POINTER = {
+	emptyDrag: "pan",
+	boxModifier: "ctrl"
+};
+/** 部分对象→完整配置：**未指定的键取缺省，不沿用上一次值**（声明式语义——
+* 部分指定只覆盖指定项，其余按缺省解析；显式 `undefined` 同未指定）。 */
+function resolveInputPointer(pointer) {
+	return {
+		emptyDrag: pointer?.emptyDrag ?? DEFAULT_INPUT_POINTER.emptyDrag,
+		boxModifier: pointer?.boxModifier ?? DEFAULT_INPUT_POINTER.boxModifier
+	};
 }
 //#endregion
 //#region src/svelte/dispatch-loop.ts
@@ -355,6 +394,10 @@ var DispatchLoop = class {
 	/** 只读姿态（票 14 旁边声明）：真源在 controller（setReadOnly 单点写入本镜像）；
 	* 喂三机世界作 readOnly 参数——机保持纯函数。翻转收场见 settleReadOnly。 */
 	readOnly = false;
+	/** 输入指针配置（票 04 旁边声明）：渲染层声明式槽写入、空白拖动路由只读；缺省
+	* pan/ctrl。setInputPointer 单点写入零通知零快照（setEdgeShape 同款——输入配置
+	* 非图数据）。 */
+	inputPointer = resolveInputPointer(void 0);
 	constructor(initialViewport, host) {
 		this.host = host;
 		this.viewport = initialViewport;
@@ -370,6 +413,20 @@ var DispatchLoop = class {
 	/** 边形状全局缺省写入（undefined='bezier' 基线——零通知零快照，渲染配置非图数据）。 */
 	setEdgeShape(shape) {
 		this.edgeShape = shape;
+	}
+	/** 输入指针配置写入（票 04）：部分对象按缺省归一（未指定键取缺省非沿用旧值）；
+	* undefined=缺省 pan/ctrl。零通知零快照（输入配置非图数据）。 */
+	setInputPointer(pointer) {
+		this.inputPointer = resolveInputPointer(pointer);
+	}
+	/** 左键空白判定（票 04）：与右键菜单同源复合命中（端口→节点→中继点→边→组→
+	* 空白），喂完整 machineWorld（锁单/校验单/边形状齐全）——不另建部分 LinkWorld，
+	* 免边形状/锁面漂移误判。 */
+	contextHitAt(x, y) {
+		return resolveContextHit(this.viewport, this.machineWorld(this.host.view()), {
+			x,
+			y
+		});
 	}
 	/** 静默落镜头（导航复原/适配路——通知归导航收口一次发）。 */
 	setViewportSilent(viewport) {
@@ -2552,7 +2609,7 @@ function breadcrumbOf(root, path) {
 //#endregion
 //#region src/svelte/viewport-actions.ts
 /** 全图适配（空图/零尺寸 no-op false）。margin 缺省=06 定稿 FIT_VIEW_MARGIN。 */
-function fitViewOf(controller, width, height, margin = FIT_VIEW_MARGIN) {
+function fitViewOf$1(controller, width, height, margin = FIT_VIEW_MARGIN) {
 	const next = fitView({
 		registry: controller.registry,
 		subgraphs: controller.getState().subgraphs
@@ -2658,9 +2715,7 @@ var CanvasControllerImpl = class extends AnimationFacade {
 	getRerouteState() {
 		return this.loop.rerouteState;
 	}
-	getNavPath() {
-		return this.nav.current;
-	}
+	getNavPath = () => this.nav.current;
 	getBreadcrumb() {
 		return breadcrumbOf(this.root, this.nav.current);
 	}
@@ -2760,7 +2815,7 @@ var CanvasControllerImpl = class extends AnimationFacade {
 		this.notify();
 	}
 	fitView(width, height, margin) {
-		return fitViewOf(this, width, height, margin);
+		return fitViewOf$1(this, width, height, margin);
 	}
 	dispatchInput(event) {
 		this.loop.dispatch(event);
@@ -2779,6 +2834,11 @@ var CanvasControllerImpl = class extends AnimationFacade {
 	setEdgeShape(shape) {
 		this.loop.setEdgeShape(shape);
 	}
+	setInputPointer(pointer) {
+		this.loop.setInputPointer(pointer);
+	}
+	getInputPointer = () => this.loop.inputPointer;
+	getContextHitAt = (x, y) => this.loop.contextHitAt(x, y);
 	getContextMenuState() {
 		return this.loop.contextMenu;
 	}
@@ -5055,6 +5115,18 @@ function ContextMenu($$anchor, $$props) {
 	$.pop();
 }
 //#endregion
+//#region src/svelte/canvas-gesture.ts
+/** 三机手势在途（选区 box/drag、连线、reroute 任一 non-idle——不含镜头平移）。
+* 出口命令与 plain Esc 分层用：有手势时出口不抢、Esc 归既有取消路。 */
+function canvasGestureActive(controller) {
+	return controller.getSelectionState().gesture.kind !== "idle" || controller.getLinkState().gesture.kind !== "idle" || controller.getRerouteState().gesture.kind !== "idle";
+}
+/** 指针手势占用（三机 + 镜头平移）：空白拖动路由的让位前置——平移在途时新的
+* 左键按下落既有派生路，不另起候选。 */
+function pointerGestureActive(controller) {
+	return controller.getViewportMachineState().panning || canvasGestureActive(controller);
+}
+//#endregion
 //#region src/svelte/keybindings.ts
 /** 命令键接线（票 14）：DOM 键事件→组合键域归一（Ctrl/Cmd 合并主修饰）→当前
 * 绑定表查找→执行命令。**作用域=画布容器聚焦**：本处理器只挂在画布根——收到的
@@ -5086,10 +5158,49 @@ function handleCommandKey(e, controller) {
 }
 //#endregion
 //#region src/svelte/keyboard.ts
+/** plain Esc 组合键（分层判定键——与默认键位表同形）。 */
+var PLAIN_ESCAPE = {
+	key: "escape",
+	ctrl: false,
+	alt: false,
+	shift: false
+};
+/** DOM 事件是否 plain Esc（无 Ctrl/Alt/Meta/Shift——带修饰的 Esc 不归分层）。
+* DOM→组合键域走 keybindings 单点（Meta 归一进 Ctrl——不手抄修饰键映射）。 */
+function isPlainEscape(e) {
+	const combo = comboFromKeyboardEvent(e);
+	return combo.key === PLAIN_ESCAPE.key && combo.ctrl === PLAIN_ESCAPE.ctrl && combo.alt === PLAIN_ESCAPE.alt && combo.shift === PLAIN_ESCAPE.shift;
+}
+/** 宿主是否接管 plain Esc：组合键已改绑到非内建取消命令。未绑仍走出口分层
+* （spec §5.1「或该组合键未绑定」）。 */
+function hostOwnsPlainEscape(controller) {
+	const binding = controller.commands.match(PLAIN_ESCAPE);
+	return binding !== void 0 && binding.commandId !== BUILTIN_COMMANDS.cancelGesture;
+}
+/** plain Esc 三层（票 03）：有手势→既有取消手势路；无手势有选区→既有清选区路
+* （两者都不拦截，照常落命令表/派发环）；都无→消费并执行向前出口，不碰选区。
+* repeat 只消费不执行（出口键防抖）；返回 true=本层已消费。 */
+function handlePlainEscapeLayer(e, controller) {
+	if (canvasGestureActive(controller)) return false;
+	if (controller.getSelectionState().selected.size > 0) return false;
+	e.preventDefault();
+	if (!e.repeat) controller.commands.executeCommand(BUILTIN_COMMANDS.exitCanvas);
+	return true;
+}
+/** plain Esc 分层总入口（抽件守复杂度）：非 plain/宿主已接管返回 false 交命令表；
+* 菜单开面期返回 false——Esc 归 dispatch-loop 旁路关菜单（不复位到出口；命令表里
+* 的 Esc 别名仍经派发环走到旁路，不在此抢）。否则交三层判定。 */
+function handleEscapeLayers(e, controller) {
+	if (!isPlainEscape(e)) return false;
+	if (controller.getContextMenuState() !== void 0) return false;
+	if (hostOwnsPlainEscape(controller)) return false;
+	return handlePlainEscapeLayer(e, controller);
+}
 function createKeyboardBridge(deps) {
 	return {
 		onKeyDown(e) {
 			if (isIsolatedEventTarget(e.target)) return;
+			if (handleEscapeLayers(e, deps.controller)) return;
 			if (e.key === " ") e.preventDefault();
 			if (deps.machine().spaceDown && e.key.startsWith("Arrow")) {
 				e.preventDefault();
@@ -5180,6 +5291,71 @@ function createReadOnlyView(controller, place, titleEdit) {
 			place.closeSearch();
 			titleEdit.cancel();
 		}
+	};
+}
+//#endregion
+//#region src/svelte/input-view.svelte.ts
+function createDeclarativeSlot(initial, write) {
+	let wrote = false;
+	return {
+		bind(value) {
+			if (value === void 0) {
+				if (!wrote) return;
+				wrote = false;
+				write(initial);
+				return;
+			}
+			wrote = true;
+			write(value);
+		},
+		restore() {
+			if (wrote) write(initial);
+		}
+	};
+}
+function createInputView(host) {
+	const keyboard = createKeyboardBinding(host);
+	const pointer = createPointerBinding(host);
+	onDestroy(() => {
+		keyboard.restore();
+		pointer.restore();
+	});
+	return {
+		get pointer() {
+			return pointer.current;
+		},
+		bindProp(input) {
+			keyboard.bind(input);
+			pointer.bind(input);
+		}
+	};
+}
+/** 键盘档：条件值经骨架声明式绑定（未给 tabTraversal=不碰条件槽）。 */
+function createKeyboardBinding(host) {
+	const slot = createDeclarativeSlot(host.commands.isConditionEnabled(TAB_TRAVERSAL_CONDITION$1), (enabled) => host.commands.setCondition(TAB_TRAVERSAL_CONDITION$1, enabled));
+	return {
+		bind: (input) => slot.bind(input?.keyboard?.tabTraversal),
+		restore: slot.restore
+	};
+}
+/** 指针档同款骨架；部分对象写解析值（未指定键取缺省，不沿用旧值）。写回调同步
+* 更新 `$state` 镜像——模板与路由 getter 读同一份反应式值。 */
+function createPointerBinding(host) {
+	const initial = host.getInputPointer();
+	let current = $.state($.proxy(initial));
+	const slot = createDeclarativeSlot(initial, (value) => {
+		host.setInputPointer(value);
+		$.set(current, host.getInputPointer(), true);
+	});
+	return {
+		get current() {
+			return $.get(current);
+		},
+		bind(input) {
+			const pointer = input?.pointer;
+			slot.bind(pointer === void 0 ? void 0 : resolveInputPointer(pointer));
+		},
+		restore: slot.restore
 	};
 }
 //#endregion
@@ -6034,6 +6210,25 @@ function restoreFocus(root) {
 	if (card !== null && active !== null && card.contains(active)) root.focus();
 }
 //#endregion
+//#region src/svelte/focusable.ts
+/** 可聚焦词表单源（复核 J）：画布出口的焦点行走与 LiftOverlay 卡内 Tab 循环共用
+* 同一字面与顺序；aria-hidden/inert 过滤各留本地（两处过滤面不同——出口按文档
+* 候选分区过滤，抬升卡只滤自身子树）。 */
+/** 可聚焦元素词表（`querySelectorAll` 单选择器）。 */
+var FOCUSABLE_SELECTOR = [
+	"a[href]",
+	"area[href]",
+	"button:not([disabled])",
+	"input:not([disabled])",
+	"select:not([disabled])",
+	"textarea:not([disabled])",
+	"iframe",
+	"object",
+	"embed",
+	"[contenteditable=\"true\"]",
+	"[tabindex]:not([tabindex=\"-1\"])"
+].join(",");
+//#endregion
 //#region src/svelte/LiftOverlay.svelte
 var root$2 = $.from_html(`<div></div> <div><div class="fl-lift-head svelte-1jj63k8" data-fl-lift-head=""><span class="fl-lift-title svelte-1jj63k8"> </span> <span class="fl-lift-type svelte-1jj63k8" aria-hidden="true"> </span></div> <div class="fl-lift-content svelte-1jj63k8" data-fl-lift-content=""><!></div></div>`, 1);
 var $$css$4 = {
@@ -6062,22 +6257,9 @@ function LiftOverlay($$anchor, $$props) {
 	let backdropEl = $.state(void 0);
 	/** 上次聚焦代次（数据更新/几何重算不重聚焦；换节点/重开才进焦点）。 */
 	let focusedEpoch = -1;
-	const FOCUSABLE = [
-		"a[href]",
-		"area[href]",
-		"button:not([disabled])",
-		"input:not([disabled])",
-		"select:not([disabled])",
-		"textarea:not([disabled])",
-		"iframe",
-		"object",
-		"embed",
-		"[contenteditable=\"true\"]",
-		"[tabindex]:not([tabindex=\"-1\"])"
-	].join(",");
 	function focusables() {
 		if ($.get(cardEl) === void 0) return [];
-		return [...$.get(cardEl).querySelectorAll(FOCUSABLE)].filter((el) => el.getAttribute("aria-hidden") !== "true");
+		return [...$.get(cardEl).querySelectorAll(FOCUSABLE_SELECTOR)].filter((el) => el.getAttribute("aria-hidden") !== "true");
 	}
 	$.user_effect(() => {
 		if ($.get(model) === void 0) return;
@@ -6259,21 +6441,167 @@ function LiftOverlay($$anchor, $$props) {
 	$.pop();
 }
 //#endregion
-//#region src/svelte/canvas-pointer.ts
-function createCanvasPointer(controller, root) {
-	function dispatchPointer(e) {
-		controller.dispatchInput(normalizePointer(e, elementRect(root())));
+//#region src/svelte/pointer-capture.ts
+/** 指针捕获容错（复核 I）：平移/选区/连线/reroute 起拖捕获后，拖出画布仍持续收
+* 事件；jsdom 无实现、指针已失效等环境一律静默跳过（捕获失败不影响主路）。 */
+/** 起拖捕获（pointerId 缺省=无指针语义，跳过）。 */
+function capturePointer(root, pointerId) {
+	try {
+		if (pointerId !== void 0) root?.setPointerCapture(pointerId);
+	} catch {}
+}
+/** 松手释放：仅在确持有捕获时释放（hasPointerCapture 缺失的环境静默跳过）。 */
+function releasePointer(root, pointerId) {
+	try {
+		if (pointerId !== void 0 && root?.hasPointerCapture(pointerId)) root.releasePointerCapture(pointerId);
+	} catch {}
+}
+/** DOM button 语义：0=左键（本路由唯一入口）、1=中键（平移机既有起手键）。 */
+var LEFT_BUTTON = 0;
+var MIDDLE_BUTTON = 1;
+/** 非 boxModifier 的修饰键：按下即按既有选区语义直通（Ctrl/Alt/Meta 全列）。 */
+var NON_PAN_MODIFIERS = [
+	"ctrl",
+	"alt",
+	"meta"
+];
+function createEmptyDragRouter(controller, root, pointer) {
+	const state = {
+		controller,
+		root,
+		pointer,
+		candidate: void 0
+	};
+	return {
+		routeDown: (event, pointerId) => routeDown(state, event, pointerId),
+		routeMove: (event, pointerId) => routeMove(state, event, pointerId),
+		routeUp: (event, pointerId, button) => routeUp(state, event, pointerId, button),
+		routeCancel: () => routeCancel(state)
+	};
+}
+function routeDown(state, event, pointerId) {
+	const controller = state.controller;
+	if (event.button !== LEFT_BUTTON) return "pass";
+	if (controller.getViewportMachineState().spaceDown || pointerGestureActive(controller)) return "pass";
+	const config = state.pointer();
+	if (config.emptyDrag === "box") return "pass";
+	if (controller.getContextHitAt(event.x, event.y).kind !== "empty") return "pass";
+	if (event.modifiers.includes(config.boxModifier)) return boxReplace(state, event, config.boxModifier);
+	if (!isPanModifierSet(event.modifiers)) return "pass";
+	state.candidate = {
+		pointerId,
+		startX: event.x,
+		startY: event.y,
+		started: false
+	};
+	capturePointer(state.root(), pointerId);
+	return "candidate";
+}
+/** boxModifier+空白=替换框选：剥掉该修饰键后派发（选区机见空基底起框；Shift 等
+* 其余修饰保留——Ctrl+Shift 仍是追加）。 */
+function boxReplace(state, event, boxModifier) {
+	state.controller.dispatchInput({
+		...event,
+		modifiers: event.modifiers.filter((mod) => mod !== boxModifier)
+	});
+	return "dispatched";
+}
+function routeMove(state, event, pointerId) {
+	const candidate = state.candidate;
+	if (candidate === void 0 || candidate.pointerId !== pointerId) return false;
+	if (!candidate.started) {
+		if (distanceFrom(candidate, event) <= 3) return true;
+		candidate.started = true;
+		startPan(state.controller, candidate);
 	}
+	state.controller.dispatchInput(event);
+	return true;
+}
+function routeUp(state, event, pointerId, button) {
+	const candidate = state.candidate;
+	if (candidate === void 0 || candidate.pointerId !== pointerId) return false;
+	if (button !== LEFT_BUTTON) return false;
+	state.candidate = void 0;
+	releasePointer(state.root(), pointerId);
+	if (candidate.started) {
+		state.controller.dispatchInput(event);
+		return true;
+	}
+	if (distanceFrom(candidate, event) > 3) {
+		startPan(state.controller, candidate);
+		state.controller.dispatchInput(event);
+		return true;
+	}
+	clickOnEmpty(state.controller, candidate);
+	return true;
+}
+function routeCancel(state) {
+	const candidate = state.candidate;
+	if (candidate === void 0) return false;
+	state.candidate = void 0;
+	releasePointer(state.root(), candidate.pointerId);
+	if (candidate.started) state.controller.dispatchInput({
+		type: "pointer-up",
+		x: 0,
+		y: 0,
+		modifiers: []
+	});
+	return true;
+}
+/** 无 Shift 且无 Ctrl/Alt/Meta 才是平移候选（有其他修饰=既有选区语义直通）。 */
+function isPanModifierSet(modifiers) {
+	return !modifiers.includes("shift") && !NON_PAN_MODIFIERS.some((mod) => modifiers.includes(mod));
+}
+/** 合成平移起手（视口机中键路）：按下点+button=1，三机在 panOccupied 下让位。 */
+function startPan(controller, start) {
+	controller.dispatchInput({
+		type: "pointer-down",
+		x: start.startX,
+		y: start.startY,
+		button: MIDDLE_BUTTON,
+		modifiers: []
+	});
+}
+/** 点空白清选区：以**按下点**（命中空白处）合成 down/up 一对喂选区机——机内既有
+* 「点空白清场」语义、零快照。用按下点而非松开点：≤3px 抖动跨到节点边缘也仍按
+* 空白点击清场。 */
+function clickOnEmpty(controller, start) {
+	const at = {
+		x: start.startX,
+		y: start.startY
+	};
+	controller.dispatchInput({
+		type: "pointer-down",
+		...at,
+		button: LEFT_BUTTON,
+		modifiers: []
+	});
+	controller.dispatchInput({
+		type: "pointer-up",
+		...at,
+		modifiers: []
+	});
+}
+function distanceFrom(start, at) {
+	return Math.hypot(at.x - start.startX, at.y - start.startY);
+}
+//#endregion
+//#region src/svelte/canvas-pointer.ts
+function createCanvasPointer(controller, root, pointer) {
+	const emptyDrag = createEmptyDragRouter(controller, root, pointer);
 	/** 平移（镜头手势）/选区手势/连线手势/reroute 手势起拖即捕获：拖出画布仍持续收事件。 */
 	function onPointerDown(e) {
 		if (e.button === 1) e.preventDefault();
-		dispatchPointer(e);
-		if (gestureActive(controller)) try {
-			root()?.setPointerCapture(e.pointerId);
-		} catch {}
+		const event = normalizePointer(e, elementRect(root()));
+		const route = emptyDrag.routeDown(event, e.pointerId);
+		if (route === "candidate") return;
+		if (route === "pass") controller.dispatchInput(event);
+		if (pointerGestureActive(controller)) capturePointer(root(), e.pointerId);
 	}
-	/** 指针取消（系统手势接管等）= 交互终止：视同 pointer-up（机内不读坐标）。 */
+	/** 指针取消（系统手势接管等）= 交互终止：候选静默丢弃；已起平移视同 pointer-up
+	* （机内不读坐标）。 */
 	function onPointerCancel() {
+		if (emptyDrag.routeCancel()) return;
 		controller.dispatchInput({
 			type: "pointer-up",
 			x: 0,
@@ -6281,15 +6609,20 @@ function createCanvasPointer(controller, root) {
 			modifiers: []
 		});
 	}
+	function onPointerMove(e) {
+		const event = normalizePointer(e, elementRect(root()));
+		if (!emptyDrag.routeMove(event, e.pointerId)) controller.dispatchInput(event);
+	}
+	function onPointerUp(e) {
+		const event = normalizePointer(e, elementRect(root()));
+		if (!emptyDrag.routeUp(event, e.pointerId, e.button)) controller.dispatchInput(event);
+	}
 	return {
 		onPointerDown,
-		onPointerMove: dispatchPointer,
-		onPointerUp: dispatchPointer,
+		onPointerMove,
+		onPointerUp,
 		onPointerCancel
 	};
-}
-function gestureActive(controller) {
-	return controller.getViewportMachineState().panning || controller.getSelectionState().gesture.kind !== "idle" || controller.getLinkState().gesture.kind !== "idle" || controller.getRerouteState().gesture.kind !== "idle";
 }
 //#endregion
 //#region src/svelte/canvas-state.svelte.ts
@@ -6371,6 +6704,111 @@ function groupSelectedOf(memberIds, selected) {
 	return memberIds.length > 0 && memberIds.every((id) => selected.has(id));
 }
 //#endregion
+//#region src/svelte/canvas-focus.ts
+/** 画布出口焦点行走（票 03，spec §4.3/§5.1）：出口命令的渲染层执行体——把 DOM
+* 焦点移出画布根。候选词表与 LiftOverlay 的可聚焦集同源（focusable.ts 单点），
+* 在画布所属文档按 DOM 序取，跳过画布根及其子树（画布内折叠钮/widget 不是出口
+* 站）并过滤 aria-hidden/inert 区。逐个 focus() 后以 `document.activeElement ===
+* el` 验证生效——display:none/disabled 等自然落选，无独立可见性探测。本向无候选
+* 试对侧，两侧皆无则 root.blur()（焦点回 body）。
+*
+* 边界（写进 usage 限制节）：正 tabindex 不重排（DOM 序优先）、不穿 shadow DOM
+* （querySelectorAll 不进入 shadow 树）；焦点移动用默认滚动行为（目标滚入视口）。
+* 本模块只碰焦点，不读图、不改选区/视口。 */
+/** DOM 比较位（Node.DOCUMENT_POSITION_FOLLOWING=4；不引全局 Node 保无 DOM 环境
+* 可 import——本模块只在浏览器/jsdom 装配面被调用）。 */
+var DOCUMENT_POSITION_FOLLOWING = 4;
+/** 焦点移出画布：成功移到候选返回 true；两侧皆无候选则 root.blur() 返回 false。
+* root 未挂载（undefined）同样返回 false（无焦点可移）。 */
+function focusOutsideCanvas(root, direction) {
+	if (root === void 0) return false;
+	const doc = root.ownerDocument;
+	const { before, after } = partitionCandidates(doc, root);
+	const reversedBefore = [...before].reverse();
+	const primary = direction === "forward" ? after : reversedBefore;
+	const secondary = direction === "forward" ? reversedBefore : after;
+	if (focusFirst(primary, doc)) return true;
+	if (focusFirst(secondary, doc)) return true;
+	root.blur();
+	return false;
+}
+/** 文档序候选分区：跳过画布根子树与 aria-hidden/inert 区；按文档位置分画布前后。 */
+function partitionCandidates(doc, root) {
+	const before = [];
+	const after = [];
+	for (const el of doc.querySelectorAll(FOCUSABLE_SELECTOR)) {
+		if (root.contains(el) || isHiddenRegion(el)) continue;
+		if (root.compareDocumentPosition(el) & DOCUMENT_POSITION_FOLLOWING) after.push(el);
+		else before.push(el);
+	}
+	return {
+		before,
+		after
+	};
+}
+/** aria-hidden="true" / inert 对整棵子树生效（closest 命中祖先或自身即过滤）。 */
+function isHiddenRegion(el) {
+	return el.closest("[aria-hidden=\"true\"], [inert]") !== null;
+}
+/** 逐个尝试聚焦：focus() 不生效（display:none/disabled 等）则继续下一候选。 */
+function focusFirst(candidates, doc) {
+	for (const el of candidates) {
+		el.focus();
+		if (doc.activeElement === el) return true;
+	}
+	return false;
+}
+//#endregion
+//#region src/svelte/canvas-wiring.ts
+/** 拖线空白落点钩子接线（票 03）：连线机空白终局→同款搜索面板（携起拖端口）。
+* 返回清理面：仅当钩子仍指向本次装载的入口时清位（宿主改写不被冲掉）。 */
+function attachLinkEmptyDrop(controller, place) {
+	controller.onLinkEmptyDrop = place.openLinkSearch;
+	return () => {
+		if (controller.onLinkEmptyDrop === place.openLinkSearch) controller.onLinkEmptyDrop = void 0;
+	};
+}
+/** 命令执行体的渲染层覆写（票 14）：量测/系统桥类闭包画布根与系统剪贴板——无头
+* 占位在此替换；键位与工具条按钮同走 controller.commands（票 50 增 activate-selection）。 */
+function attachCommandRunners(controller, fitView, place) {
+	controller.commands.setRunner("fl:fit-view", fitView);
+	controller.commands.setRunner("fl:activate-selection", place.activateSelection);
+	controller.commands.setRunner("fl:copy", () => copyToSystemClipboard(controller));
+	controller.commands.setRunner("fl:paste", () => void pasteFromSystemClipboard(controller));
+}
+/** 出口命令的渲染层覆写（票 03）：DOM 焦点移出画布（向前/向后）。有在途手势
+* （选区框/拖、连线、reroute）时 no-op——手势取消仍归 Esc 既有取消路，出口不抢；
+* 右键菜单开面期同样 no-op（复核 B：Shift+Esc 不得把焦点从菜单下抽走）；只读姿态
+* 不拦（出口是导航，spec §4.3）。root getter 事件时取值（挂载/换代安全）。 */
+function attachExitRunners(controller, root) {
+	const blocked = () => canvasGestureActive(controller) || controller.getContextMenuState() !== void 0;
+	controller.commands.setRunner(BUILTIN_COMMANDS.exitCanvas, () => {
+		if (blocked()) return;
+		focusOutsideCanvas(root(), "forward");
+	});
+	controller.commands.setRunner(BUILTIN_COMMANDS.exitCanvasBackward, () => {
+		if (blocked()) return;
+		focusOutsideCanvas(root(), "backward");
+	});
+}
+/** 面包屑点击：跳到该前缀路径（量自身容器尺寸做适配兜底——无 LRU 记忆时）。 */
+function createCrumbTarget(controller, root) {
+	return (index) => {
+		const path = controller.getNavPath().slice(0, index);
+		const el = root();
+		const fitSize = el === void 0 ? void 0 : {
+			width: el.clientWidth,
+			height: el.clientHeight
+		};
+		controller.navigateTo(path, fitSize);
+	};
+}
+/** 一键全图适配（量自身容器尺寸；空图/零尺寸 no-op）。 */
+function fitViewOf(controller, root, margin) {
+	if (root === void 0) return false;
+	return controller.fitView(root.clientWidth, root.clientHeight, margin);
+}
+//#endregion
 //#region src/svelte/animation-view.svelte.ts
 function createAnimationView(controller, root, config, look) {
 	const epoch = $.proxy({ value: 0 });
@@ -6404,7 +6842,7 @@ var root_2$2 = $.from_html(`<div class="fl-selection-box svelte-9mipdc" data-fl-
 var root_3$2 = $.from_html(`<div tabindex="0" role="application"><!> <div class="fl-world svelte-9mipdc" data-fl-world=""><!> <!> <!> <!></div> <!> <!> <!> <!> <!></div>`);
 var $$css$3 = {
 	hash: "svelte-9mipdc",
-	code: ".fl-canvas.svelte-9mipdc {position:relative;width:100%;height:100%;overflow:hidden;background:var(--fl-canvas-bg, #f6f7f9);\n    /* UA 原生控件随主题（票 22）：范围限画布子树（tokens.css --fl-color-scheme 供值\n     * ——不 import 该表=light 降级）；不在 :root 设 color-scheme 扰动宿主文档 */color-scheme:var(--fl-color-scheme, light);touch-action:none;user-select:none;outline:none;}.fl-canvas.fl-pan-mode.svelte-9mipdc {cursor:grab;}.fl-canvas.fl-panning.svelte-9mipdc {cursor:grabbing;}.fl-world.svelte-9mipdc {position:absolute;top:0;left:0;\n    /* 尺寸=画布（变换容器本无需尺寸，但 .fl-edges svg 的 100% 视口由此取值——\n     * 零尺寸 svg 视口不建圆形子件绘制区的引擎坑，票 19 实验实锤；图坐标越界\n     * 内容经 svg overflow:visible 照常绘制） */width:100%;height:100%;transform-origin:0 0;}\n  /* 帧族 border-box（票 18）：kernel 矩形是命中/端口锚定/包围盒的单一几何源，\n   * 装饰（padding/border）必须含在 kernel width/height 内——DOM 盒=kernel 矩形\n   * （.fl-node 同款规则住 CanvasNodes——节点渲染票 21 起内部件化） */.fl-group.svelte-9mipdc,\n  .fl-selection-box.svelte-9mipdc {box-sizing:border-box;}.fl-group.svelte-9mipdc {position:absolute;border:1px solid var(--fl-group-border, #c6d0dd);border-radius:8px;background:var(--fl-group-bg, rgb(100 116 139 / 6%));\n    /* 命中判定在内核坐标面（点组框=选成员走选区机），DOM 面不吞事件——卫星隔离不破 */pointer-events:none;}.fl-group.fl-group-selected.svelte-9mipdc {border-color:var(--fl-selection, #2563eb);}.fl-selection-box.svelte-9mipdc {position:absolute;border:1px solid var(--fl-selection, #2563eb);background:color-mix(in srgb, var(--fl-selection, #2563eb) 8%, transparent);pointer-events:none;}"
+	code: ".fl-canvas.svelte-9mipdc {position:relative;width:100%;height:100%;overflow:hidden;background:var(--fl-canvas-bg, #f6f7f9);\n    /* UA 原生控件随主题（票 22）：范围限画布子树（tokens.css --fl-color-scheme 供值\n     * ——不 import 该表=light 降级）；不在 :root 设 color-scheme 扰动宿主文档 */color-scheme:var(--fl-color-scheme, light);touch-action:none;user-select:none;}\n  /* 焦点环（票 03）：键盘聚焦可见、鼠标点选不出现（:focus-visible 语义）；\n   * 2px 内缩 outline（不占布局；forced-colors 由 UA 接管——不用 box-shadow） */.fl-canvas.svelte-9mipdc:focus-visible {outline:2px solid var(--fl-focus-ring, #2563eb);outline-offset:-2px;}.fl-canvas.fl-pan-mode.svelte-9mipdc {cursor:grab;}.fl-canvas.fl-panning.svelte-9mipdc {cursor:grabbing;}.fl-world.svelte-9mipdc {position:absolute;top:0;left:0;\n    /* 尺寸=画布（变换容器本无需尺寸，但 .fl-edges svg 的 100% 视口由此取值——\n     * 零尺寸 svg 视口不建圆形子件绘制区的引擎坑，票 19 实验实锤；图坐标越界\n     * 内容经 svg overflow:visible 照常绘制） */width:100%;height:100%;transform-origin:0 0;}\n  /* 帧族 border-box（票 18）：kernel 矩形是命中/端口锚定/包围盒的单一几何源，\n   * 装饰（padding/border）必须含在 kernel width/height 内——DOM 盒=kernel 矩形\n   * （.fl-node 同款规则住 CanvasNodes——节点渲染票 21 起内部件化） */.fl-group.svelte-9mipdc,\n  .fl-selection-box.svelte-9mipdc {box-sizing:border-box;}.fl-group.svelte-9mipdc {position:absolute;border:1px solid var(--fl-group-border, #c6d0dd);border-radius:8px;background:var(--fl-group-bg, rgb(100 116 139 / 6%));\n    /* 命中判定在内核坐标面（点组框=选成员走选区机），DOM 面不吞事件——卫星隔离不破 */pointer-events:none;}.fl-group.fl-group-selected.svelte-9mipdc {border-color:var(--fl-selection, #2563eb);}.fl-selection-box.svelte-9mipdc {position:absolute;border:1px solid var(--fl-selection, #2563eb);background:color-mix(in srgb, var(--fl-selection, #2563eb) 8%, transparent);pointer-events:none;}"
 };
 function CanvasView($$anchor, $$props) {
 	$.push($$props, true);
@@ -6417,13 +6855,13 @@ function CanvasView($$anchor, $$props) {
 	* 姿态（readOnly prop→controller 旁挂槽，画布根 data-fl-read-only；皆 props 贯入）；
 	* 15 视口剔除（cull prop→cull.svelte.ts 派生面；挂载计数属性）；20 缩放档（lod prop→
 	* lod-view.svelte.ts 派生面；基准档+逐节点回全量集贯入节点/边渲染）。 */
-	let controller = $.prop($$props, "controller", 7), widgetComponents = $.prop($$props, "widgetComponents", 19, () => ({})), nodeComponents = $.prop($$props, "nodeComponents", 19, () => ({}));
+	let widgetComponents = $.prop($$props, "widgetComponents", 19, () => ({})), nodeComponents = $.prop($$props, "nodeComponents", 19, () => ({}));
 	let root = $.state(void 0);
 	/** 节点 DOM id 前缀（票 50 aria-activedescendant 引用面）：实例随机前缀保多画布文档级唯一。 */
 	const idPrefix = `fl-${Math.random().toString(36).slice(2, 8)}`;
 	/** 抬升卡片 DOM id 前缀（票 22 复核）：独立随机前缀，不与节点 id 命名空间共享。 */
 	const liftPrefix = `fl-lift-${Math.random().toString(36).slice(2, 8)}`;
-	const view = createCanvasViewState(controller());
+	const view = createCanvasViewState($$props.controller);
 	const graph = $.derived(() => view.graph);
 	const viewport = $.derived(() => view.viewport);
 	const machine = $.derived(() => view.machine);
@@ -6432,16 +6870,16 @@ function CanvasView($$anchor, $$props) {
 	const reroute = $.derived(() => view.reroute);
 	const breadcrumb = $.derived(() => view.breadcrumb);
 	const viewSize = $.derived(() => view.viewSize);
-	const titleEdit = createTitleEdit(controller(), () => $.get(graph));
+	const titleEdit = createTitleEdit($$props.controller, () => $.get(graph));
 	$.user_effect(() => view.syncViewSize());
 	const animationLook = () => ({
 		edgeShape: $$props.edgeShape,
 		edgeJump: $$props.edgeJump,
 		lift: $$props.lift
 	});
-	const runEpoch = createAnimationView(controller(), () => $.get(root), () => $$props.animation, animationLook);
+	const runEpoch = createAnimationView($$props.controller, () => $.get(root), () => $$props.animation, animationLook);
 	const culler = createCullView({
-		controller: controller(),
+		controller: $$props.controller,
 		cull: () => $$props.cull,
 		graph: () => $.get(graph),
 		viewport: () => $.get(viewport),
@@ -6453,22 +6891,21 @@ function CanvasView($$anchor, $$props) {
 		runEpoch: () => runEpoch.value
 	});
 	const lodView = createLodView({
-		controller: controller(),
+		controller: $$props.controller,
 		lod: () => $$props.lod,
 		scale: () => $.get(viewport).scale,
 		selected: () => $.get(selection).selected,
 		titleEditNodeId: () => titleEdit.open?.nodeId
 	});
 	const liftView = createLiftView({
-		controller: controller(),
+		controller: $$props.controller,
 		lift: () => $$props.lift,
 		nodeComponents: () => nodeComponents(),
 		animation: () => $$props.animation,
 		root: () => $.get(root)
 	});
-	const pointer = createCanvasPointer(controller(), () => $.get(root));
 	const hoverTip = createHoverTooltip({
-		controller: controller(),
+		controller: $$props.controller,
 		graph: () => $.get(graph),
 		selection: () => $.get(selection),
 		link: () => $.get(link),
@@ -6478,7 +6915,7 @@ function CanvasView($$anchor, $$props) {
 	});
 	const tooltip = $.derived(() => hoverTip.tip);
 	const place = createNodePlacement({
-		controller: controller(),
+		controller: $$props.controller,
 		viewport: () => $.get(viewport),
 		graph: () => $.get(graph),
 		machine: () => $.get(machine),
@@ -6491,15 +6928,17 @@ function CanvasView($$anchor, $$props) {
 				y: node.y
 			});
 			const width = nodeSize({
-				registry: controller().registry,
+				registry: $$props.controller.registry,
 				subgraphs: $.get(graph).subgraphs
 			}, node).width;
 			titleEdit.begin(node.id, topLeft, width * $.get(viewport).scale);
 		}
 	});
-	const readOnlyView = createReadOnlyView(controller(), place, titleEdit);
+	const readOnlyView = createReadOnlyView($$props.controller, place, titleEdit);
+	const inputView = createInputView($$props.controller);
+	const pointer = createCanvasPointer($$props.controller, () => $.get(root), () => inputView.pointer);
 	const keys = createKeyboardBridge({
-		controller: controller(),
+		controller: $$props.controller,
 		machine: () => $.get(machine)
 	});
 	const ariaLabels = $.derived(() => resolveCanvasLabels($$props.labels));
@@ -6509,52 +6948,30 @@ function CanvasView($$anchor, $$props) {
 		lodView.onNotify();
 	}));
 	$.user_effect(() => readOnlyView.bindProp($$props.readOnly));
-	$.user_effect(() => {
-		controller().onLinkEmptyDrop = place.openLinkSearch;
-		return () => {
-			if (controller().onLinkEmptyDrop === place.openLinkSearch) controller().onLinkEmptyDrop = void 0;
-		};
-	});
-	$.user_effect(() => attachSidecarDecls(controller(), {
+	$.user_effect(() => inputView.bindProp($$props.input));
+	$.user_effect(() => attachLinkEmptyDrop($$props.controller, place));
+	$.user_effect(() => attachSidecarDecls($$props.controller, {
 		nodeLocks: $$props.nodeLocks,
 		connectionRules: $$props.connectionRules,
 		edgeShape: $$props.edgeShape
 	}));
-	$.user_effect(() => attachExportEnvPublish(controller(), $$props.nodeStates));
-	$.user_effect(() => {
-		controller().commands.setRunner("fl:fit-view", fitView);
-		controller().commands.setRunner("fl:activate-selection", place.activateSelection);
-		controller().commands.setRunner("fl:copy", () => copyToSystemClipboard(controller()));
-		controller().commands.setRunner("fl:paste", () => void pasteFromSystemClipboard(controller()));
-	});
-	$.user_effect(() => attachWheelGuard($.get(root), controller()));
-	$.user_effect(() => attachViewSizePublish(controller(), $.get(root)));
+	$.user_effect(() => attachExportEnvPublish($$props.controller, $$props.nodeStates));
+	$.user_effect(() => attachCommandRunners($$props.controller, fitView, place));
+	$.user_effect(() => attachExitRunners($$props.controller, () => $.get(root)));
+	$.user_effect(() => attachWheelGuard($.get(root), $$props.controller));
+	$.user_effect(() => attachViewSizePublish($$props.controller, $.get(root)));
 	const menu = createContextMenuDom({
-		controller: controller(),
+		controller: $$props.controller,
 		items: () => $$props.contextMenuItems,
 		root: () => $.get(root)
 	});
 	const worldTransform = $.derived(() => worldTransformOf($.get(viewport)));
 	const canvasClass = $.derived(() => canvasClassOf($.get(machine)));
-	/** 组框选中态（票 09）：组全成员皆在选区=整组被选中（点组框即成员全选的面）。 */
-	function isGroupSelected(memberIds) {
-		return groupSelectedOf(memberIds, $.get(selection).selected);
-	}
 	/** 面包屑点击：跳到该前缀路径（量自身容器尺寸做适配兜底——无 LRU 记忆时）。 */
-	function crumbTarget(index) {
-		const path = controller().getNavPath().slice(0, index);
-		const el = $.get(root);
-		const fitSize = el === void 0 ? void 0 : {
-			width: el.clientWidth,
-			height: el.clientHeight
-		};
-		controller().navigateTo(path, fitSize);
-	}
+	const crumbTarget = createCrumbTarget($$props.controller, () => $.get(root));
 	/** 一键全图适配（量自身容器尺寸；空图/零尺寸 no-op）。 */
 	function fitView(margin) {
-		const el = $.get(root);
-		if (el === void 0) return false;
-		return controller().fitView(el.clientWidth, el.clientHeight, margin);
+		return fitViewOf($$props.controller, $.get(root), margin);
 	}
 	var $$exports = { fitView };
 	var div = root_3$2();
@@ -6564,7 +6981,9 @@ function CanvasView($$anchor, $$props) {
 			get crumbs() {
 				return $.get(breadcrumb);
 			},
-			onNavigate: crumbTarget
+			get onNavigate() {
+				return crumbTarget;
+			}
 		});
 	};
 	$.if(node_1, ($$render) => {
@@ -6586,13 +7005,13 @@ function CanvasView($$anchor, $$props) {
 				width: `${$.get(group).width ?? ""}px`,
 				height: `${$.get(group).height ?? ""}px`
 			});
-		}, [() => isGroupSelected($.get(group).memberIds)]);
+		}, [() => groupSelectedOf($.get(group).memberIds, $.get(selection).selected)]);
 		$.append($$anchor, div_2);
 	});
 	var node_3 = $.sibling(node_2, 2);
 	CanvasLinks(node_3, {
 		get registry() {
-			return controller().registry;
+			return $$props.controller.registry;
 		},
 		get subgraphs() {
 			return $.get(graph).subgraphs;
@@ -6634,7 +7053,7 @@ function CanvasView($$anchor, $$props) {
 		let $1 = $.derived(() => $.get(machine).panning || $.get(machine).spaceDown);
 		CanvasNodes(node_4, {
 			get controller() {
-				return controller();
+				return $$props.controller;
 			},
 			get graph() {
 				return $.get(graph);
@@ -6707,7 +7126,7 @@ function CanvasView($$anchor, $$props) {
 	var consequent_2 = ($$anchor) => {
 		NodeSearchBox($$anchor, {
 			get controller() {
-				return controller();
+				return $$props.controller;
 			},
 			get graphPoint() {
 				return place.search.graph;
@@ -6730,7 +7149,7 @@ function CanvasView($$anchor, $$props) {
 	var consequent_3 = ($$anchor) => {
 		TitleEditor($$anchor, {
 			get controller() {
-				return controller();
+				return $$props.controller;
 			},
 			get nodeId() {
 				return titleEdit.open.nodeId;
@@ -6759,7 +7178,7 @@ function CanvasView($$anchor, $$props) {
 	var consequent_4 = ($$anchor) => {
 		ContextMenu($$anchor, {
 			get controller() {
-				return controller();
+				return $$props.controller;
 			},
 			get items() {
 				return $$props.contextMenuItems;
@@ -6800,6 +7219,7 @@ function CanvasView($$anchor, $$props) {
 		$.set_attribute(div, "data-fl-mounted-node-count", culler.nodes?.length ?? $.get(graph).nodes.length);
 		$.set_attribute(div, "data-fl-focus-active", $0);
 		$.set_attribute(div, "data-fl-read-only", readOnlyView.active ? "true" : void 0);
+		$.set_attribute(div, "data-fl-empty-drag", inputView.pointer.emptyDrag === "pan" ? "pan" : void 0);
 		$.set_attribute(div, "data-fl-lift-active", liftView.active ? "true" : void 0);
 		styles = $.set_style(div_1, "", styles, { transform: $.get(worldTransform) });
 	}, [() => focusActive($$props.focus)]);
@@ -7430,4 +7850,4 @@ function SelectionToolbox($$anchor, $$props) {
 }
 $.delegate(["click"]);
 //#endregion
-export { BUILTIN_COMMANDS, CanvasView, ContextMenu, FLOWLOOM_NODE_MIME, KEYBOARD_ZOOM_FACTOR, Minimap, NodeSearchBox, PropertiesPanel, SelectionToolbox, TitleEditor, createCanvasController, createSelectionStore, isNodeDragDataTransfer, readDraggedTypeId, satelliteIsolation, setNodeDragData, swallow };
+export { BUILTIN_COMMANDS, CanvasView, ContextMenu, FLOWLOOM_NODE_MIME, KEYBOARD_ZOOM_FACTOR, Minimap, NodeSearchBox, PropertiesPanel, SelectionToolbox, TAB_TRAVERSAL_CONDITION, TitleEditor, createCanvasController, createSelectionStore, isNodeDragDataTransfer, readDraggedTypeId, satelliteIsolation, setNodeDragData, swallow };

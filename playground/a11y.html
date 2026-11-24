@@ -125,6 +125,29 @@
         border-radius: 4px;
         background: color-mix(in srgb, var(--fl-fg-muted, #64748b) 8%, transparent);
       }
+      /* 票 02：画布外下一可聚焦元素探针（DOM 序在 main 之后；footer 地标保 axe 覆盖） */
+      .fl-probe-bar {
+        position: fixed;
+        bottom: 16px;
+        left: 16px;
+        z-index: 6;
+        margin: 0;
+      }
+      .fl-probe-bar button {
+        padding: 6px 12px;
+        border: 1px solid var(--fl-panel-border, #e2e8f0);
+        border-radius: 6px;
+        font:
+          13px/1.6 system-ui,
+          sans-serif;
+        color: var(--fl-fg, #334155);
+        background: var(--fl-panel-bg, #fff);
+        cursor: pointer;
+      }
+      .fl-probe-bar button:focus-visible {
+        outline: 2px solid var(--fl-selection, #2563eb);
+        outline-offset: 2px;
+      }
     </style>
   </head>
   <body>
@@ -134,7 +157,12 @@
       <div class="fl-demo-bar">
         <a class="fl-hub-link" href="./hub.html">⌂ 枢纽</a>
         <button id="fl-reset" type="button">复位图</button>
+        <button id="fl-tab-toggle" type="button" aria-pressed="true">Tab 遍历：开</button>
+        <button id="fl-pointer-toggle" type="button" aria-pressed="true">
+          指针：plain 拖=平移
+        </button>
         <button id="fl-theme" type="button">主题：自动</button>
+        <button id="fl-enter" type="button">进入画布（Esc 出口）</button>
       </div>
       <div class="fl-demo-stats" id="fl-demo-stats"></div>
       <div class="fl-demo-side">
@@ -158,12 +186,30 @@
           与折叠钮两态文案被覆写（读屏可验），缺省中文见其它各页。
         </p>
         <p>
+          <strong>Tab 遍历开关（票 02）</strong>：演示条 <code>Tab 遍历：开/关</code> 切换
+          <code>input.keyboard.tabTraversal</code>。 关闭后画布聚焦时 Tab/Shift+Tab
+          不再被画布消费——浏览器原生 tab 序接管 （控件/折叠钮逐个停靠），向后最终到达 DOM
+          序在画布之后的<strong>「画布外下一站」</strong>按钮（页脚探针）；开启时 Tab
+          只做图序遍历、DOM 焦点留在画布根。
+        </p>
+        <p>
+          <strong>出口（票 03）</strong>：画布聚焦时 <kbd>Esc</kbd> 三层——有手势取消手势、
+          无手势有选区清选区、都没有则<strong>向前离开画布</strong>；<kbd>Shift+Esc</kbd>
+          向后离开（有手势时 no-op，不抢取消）。出口不修改选区。演示条
+          <code>进入画布</code> 是宿主入口样例；键盘聚焦画布根可见 2px token 焦点环，
+          鼠标点选不出现。
+        </p>
+        <p>
           aria 面：画布根 <code>role="application"</code>；节点
           <code>role="group"</code>+aria-label=显示名单源；activedescendant
           图序末位锚点跟随（多选只指一个=已知简化）。
         </p>
       </div>
     </main>
+    <!-- 票 02 探针：DOM 序在画布（main 内挂载）之后——Tab 遍历关闭时原生 tab 序落点 -->
+    <footer class="fl-probe-bar">
+      <button id="fl-after-canvas" type="button">画布外下一站</button>
+    </footer>
     <script type="module" src="./a11y-demo.js"></script>
   </body>
 </html>

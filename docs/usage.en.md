@@ -15,6 +15,7 @@ Documentation map: the pitch and feature overview live in the [README](../README
 - [Layout and alignment](#layout-and-alignment)
 - [Incremental layout](#incremental-layout)
 - [Command registry and keybindings](#command-registry-and-keybindings)
+- [Input configuration (`input`)](#input-configuration-input)
 - [Accessibility (keyboard and aria)](#accessibility-keyboard-and-aria)
 - [Presentation customization](#presentation-customization)
 - [Observation-window capabilities at a glance](#observation-window-capabilities-at-a-glance)
@@ -59,7 +60,7 @@ if (choice === 'dark' || choice === 'light') {
 } // no value = follow the system
 ```
 
-One controller per canvas. Satellite components (NodeSearchBox / PropertiesPanel / Minimap / SelectionToolbox / ContextMenu) share the same controller as the canvas; mount each where you need it. `CanvasView` ships its own DOM event normalization pipeline: wheel zoom (pointer-anchored), space/middle-drag panning, and FitView work out of the box.
+One controller per canvas. Satellite components (NodeSearchBox / PropertiesPanel / Minimap / SelectionToolbox / ContextMenu) share the same controller as the canvas; mount each where you need it. `CanvasView` ships its own DOM event normalization pipeline: wheel zoom (pointer-anchored), empty-canvas left-drag/space/middle-drag panning, Ctrl-drag box select, and FitView work out of the box.
 
 Three commonly missed items: ① `tokens.css` must be imported (otherwise components fall back to built-in light values); ② the theme attribute goes on `<html>`; ③ container sizes are measured by the host (except Minimap — see [Satellite components](#satellite-components)).
 
@@ -163,7 +164,7 @@ Scope: three routes check, four gates never do. Checked: new-link gestures, re-w
 
 ## Selection, copy, and undo
 
-**Selection**: box select, Ctrl-click to add/remove, drag as a whole, Delete — all with gesture-level snapshot granularity (drag frames never enqueue; releasing commits exactly one snapshot).
+**Selection**: box select (Ctrl-drag on empty canvas by default; plain empty drag with `emptyDrag:'box'`), Ctrl-click to add/remove, drag as a whole, Delete — all with gesture-level snapshot granularity (drag frames never enqueue; releasing commits exactly one snapshot).
 
 **Copy-paste**: with the canvas focused, Ctrl/Cmd+C copies the selection, Ctrl/Cmd+V pastes. Ids are fully remapped, intra-set edges are kept, extra-set edges are dropped, repeated pastes offset each time, one snapshot each. The clipboard is a versioned JSON contract (unknown versions are rejected without crashing); cross-tab and cross-app paste works out of the box:
 
@@ -258,7 +259,7 @@ controller.stackNodes(['T-101', 'T-104', 'T-110'], { top: 120, left: 400 });
 
 ## Command registry and keybindings
 
-Commands (id + label + executable) are separated from keybindings: twenty-three built-in commands are registered with a default binding table; hosts register their own commands, rebind, inspect, and persist without touching library code. Bindings only fire within the canvas focus scope (host-global keys are never hijacked); unmatched combos fall through to the kernel interaction machines:
+Commands (id + label + executable) are separated from keybindings: twenty-five built-in commands are registered with a default binding table; hosts register their own commands, rebind, inspect, and persist without touching library code. Bindings only fire within the canvas focus scope (host-global keys are never hijacked); unmatched combos fall through to the kernel interaction machines:
 
 ```js
 controller.commands.register({ id: 'host:ping', label: 'Host command', run: () => {...} });
@@ -271,9 +272,64 @@ const revived = parseKeyBindings(serializeKeyBindings(controller.commands.bindin
 // a bad archive parses to undefined → fall back to the default table
 ```
 
-Built-in commands: `fl:undo` `fl:redo` `fl:copy` `fl:paste` `fl:delete-selection` `fl:cancel-gesture` `fl:fit-view` `fl:auto-layout` `fl:group-toggle` `fl:convert-subgraph` + the keyboard face `fl:select-next` `fl:select-prev` `fl:nudge-up/down/left/right` and the eight `*-large` variants, `fl:activate-selection` `fl:zoom-in` `fl:zoom-out`.
+Built-in commands: `fl:undo` `fl:redo` `fl:copy` `fl:paste` `fl:delete-selection` `fl:cancel-gesture` `fl:fit-view` `fl:auto-layout` `fl:group-toggle` `fl:convert-subgraph` + the keyboard face `fl:select-next` `fl:select-prev` `fl:nudge-up/down/left/right` and the eight `*-large` variants, `fl:activate-selection` `fl:zoom-in` `fl:zoom-out` + the exits `fl:exit-canvas` `fl:exit-canvas-backward` (headless no-op; `CanvasView` mount replaces them with DOM focus transfer).
 
-Default bindings: Delete / Escape / Ctrl+C·V / Ctrl+Z·Ctrl+Shift+Z·Ctrl+Y / F fit-view / L auto-layout / Ctrl+G / Ctrl+Shift+E + the keyboard face (Tab·Shift+Tab traversal / arrow-key nudge / Shift+arrow large step / Enter activate / +·=·- zoom). Delete/Escape semantics live in the kernel interaction machines; commands are their bindable aliases — unbinding falls back to the in-machine semantics.
+Default bindings: Delete / Escape (cancels gestures; with no gesture and no selection it exits forward) / Shift+Esc exits backward / Ctrl+C·V / Ctrl+Z·Ctrl+Shift+Z·Ctrl+Y / F fit-view / L auto-layout / Ctrl+G / Ctrl+Shift+E + the keyboard face (Tab·Shift+Tab traversal / arrow-key nudge / Shift+arrow large step / Enter activate / +·=·- zoom). Delete/Escape semantics live in the kernel interaction machines; commands are their bindable aliases — unbinding falls back to the in-machine semantics.
+
+## Input configuration (`input`)
+
+`CanvasView`'s `input` is the only new input-configuration entry point; keybindings still live under `controller.commands`. Mental model (who owns what):
+
+| Layer | Surface |
+|---|---|
+| Registration/data | `controller`'s `nodeComponents` / `widgetComponents` / `contextMenuItems` / `nodeStates` / `nodeLocks` / `connectionRules` |
+| Presentation | `focus` / `edgeShape` / `edgeJump` / `labels` / `cull` / `lod` / `lift` / `animation` + focus-ring token |
+| Input/posture | `readOnly` + `input.keyboard` (`tabTraversal`) + `input.pointer` (`emptyDrag` / `boxModifier`) |
+| Keybindings | `controller.commands` (`bind` / `unbind` / `match` / `bindings` + `condition`) |
+
+```svelte
+<CanvasView {controller} input={{ keyboard: { tabTraversal: false } }} />
+```
+
+`input.keyboard.tabTraversal` is the Tab traversal switch; default `true`. With `false`, Tab/Shift+Tab are no longer consumed by the canvas and the browser's native tab order passes through (in-canvas controls/collapse buttons still stop there, then the canvas is left); `true` returns verbatim to graph-order traversal (selection and `aria-activedescendant` follow). Declarative semantics: omitting `input` leaves the controller slot untouched; a partial object only overrides the keys it names; unmounting or returning to `undefined` restores the pre-mount value (never clobbers a host's manual setting). Omitting a sub-object (e.g. providing `keyboard` but not `pointer`) leaves that sub-object's slot unwritten (no-touch); with `pointer` present, unspecified keys resolve to defaults (`pointer: {}` means pan/ctrl, not previous values), while an omitted `keyboard.tabTraversal` leaves the condition slot untouched. Not persisted, never enters graph data/undo/serialization/`semanticHash`; each canvas resolves its own.
+
+**Pointer (`input.pointer`)**: the top-level mode for left-dragging from empty canvas (it only affects the route taken when the press starts on empty canvas; presses/drags on nodes, ports, edges, reroute dots, and groups behave exactly as before).
+
+| Input | Default (`emptyDrag:'pan'`) | `emptyDrag:'box'` (1.33.0 compatibility) |
+|---|---|---|
+| Plain left-drag from empty | Pan the canvas (same viewport-machine route as space/middle) | Box select |
+| Plain left-click on empty (total movement ≤3px) | Clear the selection | Clear the selection |
+| `boxModifier` (Ctrl by default; ignored in box mode) + drag empty | **Replace** box select (clears on press, empty base) | Additive box select (Ctrl or Shift; `boxModifier` is ignored in this mode) |
+| Shift + drag empty | **Additive** box select (current selection as base) | Additive box select |
+| Middle-drag / space+drag | Pan | Pan |
+| Double-click empty | Node search panel | Node search panel |
+
+```svelte
+<CanvasView {controller} input={{ pointer: { emptyDrag: 'pan', boxModifier: 'ctrl' } }} />
+<!-- Keep the 1.33.0 box-select default: plain drag = box, Ctrl/Shift additive -->
+<CanvasView {controller} input={{ pointer: { emptyDrag: 'box' } }} />
+```
+
+- `emptyDrag` defaults to `'pan'`; `'box'` returns verbatim to 1.33.0 (`boxModifier` is ignored in that mode).
+- `boxModifier` defaults to `'ctrl'`, with `'meta'` / `'alt'` available. On macOS, Ctrl+left is commonly treated as a right-click by the system — use `boxModifier: 'meta'` when box select is needed.
+- A press on empty released within 3px of total movement is a click: it clears the selection and never pans. More than 3px starts panning. Two ≤3px clicks never pan, and native double-click still opens search.
+- Upgrade migration: hosts that pass no `input.pointer` get the new `emptyDrag:'pan'` default; to keep 1.33.0's plain-drag box select verbatim, set `emptyDrag:'box'` explicitly (`boxModifier` is ignored in that mode).
+- Read-only: panning, box select, and click-to-clear all keep working (selection is interaction state, not a graph write); empty-canvas dragging performs zero graph writes and zero snapshots.
+- Touch: no modifiers, so the default is panning; hosts that need box selection on touch set `emptyDrag:'box'` (no touch-specific gestures or two-finger pan in this release).
+- Cursor hook: the canvas root carries `data-fl-empty-drag="pan"` **only** in that mode, for host CSS; the library does not force a canvas-wide `cursor: grab` (node/edge/group semantics differ and would mislead) and keeps the existing `.fl-panning` `grabbing` during a drag.
+- Same declarative semantics as `input.keyboard`: omitting it leaves the slot untouched; a partial object only overrides the keys it names (**unspecified keys take defaults, not previous values**); unmounting or returning to `undefined` restores the pre-mount value; multiple canvases resolve independently.
+
+**Progressive disclosure: ordinary hosts only touch the switch; only custom-keymap hosts touch conditions.** Under the hood the switch is a serializable activation condition on the two default Tab/Shift+Tab bindings (`condition: 'tabTraversal'`), not a binding removal; `bindings()` and the keybinding archive carry the field faithfully. The condition surface is needed only when hosts assemble conditioned bindings themselves:
+
+```js
+import { TAB_TRAVERSAL_CONDITION } from 'flowloom/svelte'; // also available from flowloom/kernel
+controller.commands.bind(combo, 'host:command', 'canvas', 'host:mode'); // 4th arg = condition name
+controller.commands.setCondition('host:mode', false); // off = this binding does not match
+controller.commands.isConditionEnabled('host:mode'); // false
+controller.commands.executeCommand('host:command'); // conditions never affect execution
+```
+
+Condition names default to enabled (including host-defined names); disabling only removes bindings carrying that condition from `match` — they stay in the table and remain serializable. `condition` is an additive optional field in the keybinding archive: `KEYBINDINGS_DOC_VERSION` is unchanged and legacy archives parse as before.
 
 ## Accessibility (keyboard and aria)
 
@@ -286,8 +342,56 @@ Keyboard capabilities (consumed only within the canvas focus scope, all rebindab
 - **Enter activate**: Enter on a selected node is fully equivalent to double-click (the `onNodeDoubleClick` diversion takes priority, falling back to inline rename); on a subgraph placeholder, it enters; with an empty selection, a no-op.
 - **Zoom**: `+`/`=`/`-` step ×1.2 around the viewport center.
 - **Pan**: space held + arrow keys pans in 50px screen steps.
+- **Exit**: Esc has three layers (gesture → cancel, selection → clear, neither → exit forward); Shift+Esc exits backward.
 
-The Tab default binding is a behavior change (upgrade note): with the canvas focused, Tab goes from "leave the canvas" to "traverse nodes"; hosts relying on Tab to escape can `controller.commands.unbind({ key: 'tab', ctrl: false, alt: false, shift: false })`.
+### Canvas exit (Esc / Shift+Esc)
+
+The canvas root is a single-tab-stop `role="application"` region: the library owns the keyboard once focus enters, so it also ships the exit. Plain Esc (no Ctrl/Alt/Meta/Shift) is resolved in three layers — only while it still points at the built-in `fl:cancel-gesture` or the combo is unbound:
+
+| State | Behavior |
+|---|---|
+| Active gesture (box/drag, link, reroute) | Cancel the gesture (existing behavior) |
+| No gesture, non-empty selection | Clear the selection (existing behavior) |
+| No gesture, empty selection | Execute `fl:exit-canvas` (exit forward); the selection is untouched |
+
+`Shift+Esc` defaults to `fl:exit-canvas-backward` (exit backward): with an active gesture it is a no-op (it never steals gesture cancellation); with a selection it still exits and leaves the selection intact; key repeat is consumed without executing. Both exit commands are rebindable via `bind` / `unbind`, stay available in the read-only posture, and are no-ops when executed headlessly.
+
+**While the context menu is open**: plain Esc closes only the menu (no exit, no selection change); both exit commands (including `Shift+Esc`) are no-ops, so focus is never pulled out from under the menu.
+
+**Host rebind takeover**: rebinding plain Esc to any other command returns Esc entirely to the host — the three-layer exit no longer steps in. Unbinding without rebinding keeps the layered exit (the spec's "or the combo is unbound"). `Shift+Esc` and both exit commands are equally rebindable.
+
+**Upgrade note**: in 1.33.0, Esc with no gesture and no selection was a no-op; from this release it is a forward exit. Hosts that rely on the old no-op bind plain Esc to their own command (a no-op command works) to take full ownership.
+
+**Exit target and limits**: in the canvas's owning document, take the first focusable element after/before the canvas in DOM order (same focusable vocabulary as the lift card), skipping the canvas root and its subtree plus `aria-hidden="true"` / `inert` regions; if that direction has none, try the opposite; if neither exists, focus returns to the body. Limits: positive `tabindex` is not reordered (DOM order, not tabindex value order) and shadow DOM is not pierced; targets scroll into view with the browser's default behavior.
+
+Focus ring: keyboard focus on the canvas root (`:focus-visible`) draws a 2px inset outline in `--fl-focus-ring` (defaults to an alias of `--fl-selection`, follows dark themes automatically); mouse clicks do not show it.
+
+### `role="application"` keyboard contract and the Tab switch
+
+The canvas root's `role="application"` contract: once focus enters, the library owns the keyboard — Tab/Shift+Tab traverse the graph, arrow keys nudge, Enter activates, and Esc/Shift+Esc exit. With the Tab traversal switch (`input.keyboard.tabTraversal`, on by default) turned off, the two Tab bindings remain in the table but no longer match: the browser's native tab order passes through the canvas (in-canvas collapse buttons/widget inputs become normal tab stops); host-bound Tab commands (no condition) are unaffected. Every binding remains rebindable via `controller.commands`.
+
+The Tab default binding is a behavior change (upgrade note): with the canvas focused, Tab goes from "leave the canvas" to "traverse nodes". Hosts that need Tab to leave the canvas should prefer the switch (keeps the binding, switchable at any time — see [Input configuration](#input-configuration-input)); alternatively `controller.commands.unbind({ key: 'tab', ctrl: false, alt: false, shift: false })`.
+
+### Host entry: skip link / entry button
+
+The library ships no in-canvas "enter canvas" control — `role="application"` still needs the host to send focus in. Two common setups:
+
+```svelte
+<script>
+  let host;
+  const focusCanvas = () => host?.querySelector('.fl-canvas')?.focus();
+</script>
+
+<a href="#node-canvas" onclick={(event) => { event.preventDefault(); focusCanvas(); }}>
+  Skip to node canvas
+</a>
+<button type="button" onclick={focusCanvas}>Enter canvas (Esc to exit)</button>
+<div id="node-canvas" bind:this={host}>
+  <CanvasView {controller} />
+</div>
+```
+
+Put the skip link first in the document (visually hidden, visible on focus); the entry button suits a toolbar. Once focus is inside, one Esc/Shift+Esc leaves — no keyboard trap.
 
 aria: canvas root `role="application"` + `aria-label` + `tabindex=0`; `aria-activedescendant` follows the selection; nodes are `role="group"` + `aria-label` from the `displayNodeTitle` single source; the collapse button carries `aria-label` + `aria-expanded`. Edges carry no aria (visual-path concern); `aria-selected` is unused (illegal on a neutral container role; selection semantics are expressed solely by activedescendant). i18n: library-produced aria-labels are overridable via the optional `labels` prop:
 
@@ -1093,7 +1197,7 @@ The full public surface of controller and CanvasView props (verified against the
 | Property | Meaning |
 |---|---|
 | `registry` | the node registry (constructor-injected) |
-| `commands` | command registry face: built-ins + bind/unbind/executeCommand/bindings |
+| `commands` | command registry face: built-ins + bind/unbind/executeCommand/bindings + conditions (setCondition/isConditionEnabled) |
 | `viewSize` | view-size side-channel slot (published by CanvasView on mount) |
 | `exportEnv` | export-environment side-channel slot (theme + state bags) |
 | `onLinkEmptyDrop` | link-dragged-to-empty hook (settable) |
@@ -1115,6 +1219,7 @@ The full public surface of controller and CanvasView props (verified against the
 | Subgraphs | `convertSelectionToSubgraph()` / `enterSubgraph(id,fitSize?)` / `exitSubgraph(fitSize?)` / `navigateTo(path,fitSize?)` / `navigateBack()` |
 | Viewport (never in undo) | `setViewport(viewport)` / `fitView(width,height,margin?)` |
 | Input | `dispatchInput(event)` (normalized event, direct feed for headless) |
+| Internal seam (not host config surface) | `setInputPointer` / `getInputPointer` / `getContextHitAt` - rendering-layer internals (animationDriver precedent); hosts configure pointer input via `CanvasView.input` |
 | Side declarations (zero snapshots, zero notifications) | `setNodeLocks(locks?)` / `setConnectionRules(rules?)` / `setEdgeShape(shape?)` |
 | Read-only posture | `setReadOnly(bool)` / `isReadOnly()` (a flip notifies exactly once; same value no notify) |
 | History | `undo()` / `redo()` |
@@ -1136,6 +1241,7 @@ The full public surface of controller and CanvasView props (verified against the
 | `labels` | library-produced aria-label overrides |
 | `focus` | focus/dim set (`FocusSet` attribute hooks, pure presentation; absent = off) |
 | `readOnly` | read-only posture (undefined = don't touch the slot; true/false = declarative binding, reset false on unmount) |
+| `input` | input configuration (`keyboard.tabTraversal` + `pointer.emptyDrag` / `pointer.boxModifier`; undefined = don't touch the slot, changes write through, unmount/back-to-undefined restores the pre-mount value) |
 | `animation` | animation config (plain data / serializable / versioned; omitted = the full 06 defaults; turn off with `mode:'none'`) |
 | `cull` | viewport culling (omitted = off; `true` = defaults; object form: `overscanPx` keep-ring in screen px + `pinnedIds` host-resident ids) |
 | `lod` | zoom-tier LOD (omitted / `false` = off; `true` = three-tier defaults; object form: `lowBelowScale` / `midBelowScale` (`false` = two tiers) / `fullIds` / `selectionFull`) |
@@ -1203,7 +1309,7 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 | `selection.html` | host reactive wiring: $selection sidebar following + emission discipline |
 | `custom-widget.html` | custom widgets for complex structures: register → render → edit write-back |
 | `content-nodes.html` | rich content nodes: fixed-size image preview + grid view resized via applyExternal |
-| `a11y.html` | the a11y keyboard face + aria readouts |
+| `a11y.html` | the a11y keyboard face + aria readouts + Tab traversal switch + pointer pan/box modes |
 | `edge-shapes.html` | the four edge shapes compared + registry per-type override |
 | `edge-jump.html` | cross-over bridges: crossing arcs + switch comparison |
 | `cull.html` | viewport-culling pressure page: 5000 nodes + cull switch + keep-ring slider + zoom + mounted/frame-time readouts |

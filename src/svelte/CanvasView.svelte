@@ -13,7 +13,6 @@
   import CanvasLinks from './CanvasLinks.svelte';
   import CanvasNodes from './CanvasNodes.svelte';
   import ContextMenu from './ContextMenu.svelte';
-  import { copyToSystemClipboard, pasteFromSystemClipboard } from './clipboard';
   import { createContextMenuDom } from './context-menu';
   import { attachWheelGuard } from './input-normalize';
   import { createKeyboardBridge } from './keyboard';
@@ -21,6 +20,7 @@
   import { attachSidecarDecls } from './sidecar-props';
   import { attachExportEnvPublish } from './export-actions';
   import { createReadOnlyView } from './read-only-view.svelte';
+  import { createInputView } from './input-view.svelte';
   import NodeSearchBox from './NodeSearchBox.svelte';
   import TitleEditor from './TitleEditor.svelte';
   import Tooltip from './Tooltip.svelte';
@@ -34,6 +34,13 @@
   import { createCanvasPointer } from './canvas-pointer';
   import { createCanvasViewState } from './canvas-state.svelte';
   import { canvasClassOf, groupSelectedOf, worldTransformOf } from './canvas-surface';
+  import {
+    attachCommandRunners,
+    attachExitRunners,
+    attachLinkEmptyDrop,
+    createCrumbTarget,
+    fitViewOf,
+  } from './canvas-wiring';
   import { attachViewSizePublish } from './view-size';
   import { createAnimationView } from './animation-view.svelte';
   import { boxRect, graphToScreen, nodeSize } from '../kernel/index';
@@ -51,6 +58,7 @@
     labels,
     focus,
     readOnly,
+    input,
     animation,
     cull,
     lod,
@@ -111,8 +119,6 @@
     animation: () => animation,
     root: () => root,
   });
-  // svelte-ignore state_referenced_locally
-  const pointer = createCanvasPointer(controller, () => root);
   // 悬停 tooltip 接线（票 15 跟随件）：hover-tooltip 工具模块（title-edit 先例同款）
   // svelte-ignore state_referenced_locally
   const hoverTip = createHoverTooltip({
@@ -145,6 +151,12 @@
   // 只读姿态观察面（票 14）：prop 声明式绑定+翻转收场（搜索/改名框）+反应式值。
   // svelte-ignore state_referenced_locally
   const readOnlyView = createReadOnlyView(controller, place, titleEdit);
+  // 输入配置声明式槽（票 02/04，input-view.svelte.ts）：挂载前条件值捕获+变更写入；
+  // 指针档同槽声明式绑定（`data-fl-empty-drag` 数据钩与指针路由同读镜像——复核 C）。
+  // svelte-ignore state_referenced_locally
+  const inputView = createInputView(controller);
+  // 画布根指针接线：第三参=指针配置 getter（与数据钩同源，路由不另读 controller 槽）。
+  const pointer = createCanvasPointer(controller, () => root, () => inputView.pointer);
   // 键盘桥（票 50）：隔离守卫→空格平移分流→命令键→机内派发的三道次序单点。
   const keys = createKeyboardBridge({ controller, machine: () => machine });
   // aria 面（票 50）：词表解析+activedescendant 跟随（图序末位锚点单源）。
@@ -160,27 +172,18 @@
   );
   // 只读 prop 声明式绑定（票 14）：undefined 不碰槽；true/false 写槽；卸载复位。
   $effect(() => readOnlyView.bindProp(readOnly));
-  // 拖线空白落点钩子接线（票 03）：连线机空白终局→同款搜索面板（携起拖端口）
-  $effect(() => {
-    controller.onLinkEmptyDrop = place.openLinkSearch;
-    return () => {
-      if (controller.onLinkEmptyDrop === place.openLinkSearch) {
-        controller.onLinkEmptyDrop = undefined;
-      }
-    };
-  });
+  // 输入 prop 声明式绑定（票 02）：undefined 不碰槽；变更写条件；卸载恢复挂载前值。
+  $effect(() => inputView.bindProp(input));
+  // 拖线空白落点钩子接线（票 03；票 01 抽件 canvas-wiring.ts）：连线机空白终局同款面板。
+  $effect(() => attachLinkEmptyDrop(controller, place));
   // 旁边声明贯入（票 36/51/52——sidecar-props.ts）+导出环境发布（票 56：nodeStates
   // 袋+主题镜像 tokens.css 级联——export-actions.ts）。
   $effect(() => attachSidecarDecls(controller, { nodeLocks, connectionRules, edgeShape }));
   $effect(() => attachExportEnvPublish(controller, nodeStates));
-  // 命令执行体的渲染层覆写（票 14）：量测/系统桥类闭包画布根与系统剪贴板——无头
-  // 占位在此替换；键位与工具条按钮同走 controller.commands（票 50 增 activate-selection）。
-  $effect(() => {
-    controller.commands.setRunner('fl:fit-view', fitView);
-    controller.commands.setRunner('fl:activate-selection', place.activateSelection);
-    controller.commands.setRunner('fl:copy', () => copyToSystemClipboard(controller));
-    controller.commands.setRunner('fl:paste', () => void pasteFromSystemClipboard(controller));
-  });
+  // 命令执行体渲染层覆写（票 14；票 01 抽件 canvas-wiring.ts）：量测/系统桥闭包。
+  $effect(() => attachCommandRunners(controller, fitView, place));
+  // 出口命令覆写（票 03）：DOM 焦点转移（有在途手势 no-op——不抢取消手势）。
+  $effect(() => attachExitRunners(controller, () => root));
 
   // wheel 守卫（passive:false 防 preventDefault 告警——接线面在 input-normalize）
   $effect(() => attachWheelGuard(root, controller));
@@ -200,25 +203,12 @@
 
   const canvasClass = $derived(canvasClassOf(machine));
 
-  /** 组框选中态（票 09）：组全成员皆在选区=整组被选中（点组框即成员全选的面）。 */
-  function isGroupSelected(memberIds: string[]): boolean {
-    return groupSelectedOf(memberIds, selection.selected);
-  }
-
   /** 面包屑点击：跳到该前缀路径（量自身容器尺寸做适配兜底——无 LRU 记忆时）。 */
-  function crumbTarget(index: number): void {
-    const path = controller.getNavPath().slice(0, index);
-    const el = root;
-    const fitSize =
-      el === undefined ? undefined : { width: el.clientWidth, height: el.clientHeight };
-    controller.navigateTo(path, fitSize);
-  }
+  const crumbTarget = createCrumbTarget(controller, () => root);
 
   /** 一键全图适配（量自身容器尺寸；空图/零尺寸 no-op）。 */
   export function fitView(margin?: number): boolean {
-    const el = root;
-    if (el === undefined) return false;
-    return controller.fitView(el.clientWidth, el.clientHeight, margin);
+    return fitViewOf(controller, root, margin);
   }
 </script>
 
@@ -234,6 +224,7 @@
   data-fl-mounted-node-count={culler.nodes?.length ?? graph.nodes.length}
   data-fl-focus-active={focusActive(focus)}
   data-fl-read-only={readOnlyView.active ? 'true' : undefined}
+  data-fl-empty-drag={inputView.pointer.emptyDrag === 'pan' ? 'pan' : undefined}
   data-fl-lift-active={liftView.active ? 'true' : undefined}
   onpointerdown={pointer.onPointerDown}
   onpointermove={pointer.onPointerMove}
@@ -257,7 +248,7 @@
       <!-- 组框（票 09）：层级在边/节点之下；命中判定在内核坐标面，DOM 不吞事件 -->
       <div
         class="fl-group"
-        class:fl-group-selected={isGroupSelected(group.memberIds)}
+        class:fl-group-selected={groupSelectedOf(group.memberIds, selection.selected)}
         data-fl-group={group.id}
         style:left="{group.x}px"
         style:top="{group.y}px"
@@ -352,7 +343,12 @@
     color-scheme: var(--fl-color-scheme, light);
     touch-action: none;
     user-select: none;
-    outline: none;
+  }
+  /* 焦点环（票 03）：键盘聚焦可见、鼠标点选不出现（:focus-visible 语义）；
+   * 2px 内缩 outline（不占布局；forced-colors 由 UA 接管——不用 box-shadow） */
+  .fl-canvas:focus-visible {
+    outline: 2px solid var(--fl-focus-ring, #2563eb);
+    outline-offset: -2px;
   }
   .fl-canvas.fl-pan-mode {
     cursor: grab;

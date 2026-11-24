@@ -48,6 +48,7 @@ const controller = createCanvasController({ registry, initialGraph: createGraph(
 | 选区与编辑 | 框选 / Ctrl 点选 / 整体拖动 / Delete；复制粘贴（版本化契约、跨标签页、逐次偏移）；快照式 undo/redo（手势级粒度）；原位改名；节点折叠两态；选区浮动工具条；右键菜单（items 全宿主注入） |
 | 结构组织 | 分组 group（成组/解组/组框适配）；嵌套子图（边界口代理配对+面包屑+每容器视口记忆）；六轴对齐+等间隙分布+分层自动排布（默认 L→R） |
 | 呈现与定制 | 浅深主题 token 表（`data-fl-theme`/跟随系统）；类别色与端口类型色（词表声明+开放集 token）；节点内 widget（内建五型+自定义组件注册位）；属性面板供件；minimap（零接线自量）；节点状态呈现（状态/进度活图，零 undo 污染）；PNG·SVG 导出（自包含、所见即所导） |
+| 输入与无障碍 | 输入配置（`input.keyboard.tabTraversal` / `input.pointer.emptyDrag`·`boxModifier`）：Tab 遍历开关（关闭=原生 tab 序穿过画布）；键盘出口（Esc 三层：手势→清选区→向前出口，Shift+Esc 向后）与键盘焦点环（鼠标点选不出现）；条件键位（`KeyBinding.condition` / `setCondition` / `isConditionEnabled`，默认 Tab/Shift+Tab 带条件、可序列化）；空画布缺省 plain 拖=平移、Ctrl+拖替换框选、Shift+拖追加（`emptyDrag:'box'` 逐字回到 1.33.0） |
 | 富内容节点 | 按 typeId 注册内容组件（`chrome:'content'` + `nodeComponents`）+显式尺寸：标题条保留，以下整块内容区交宿主（图片/网格/自定义 UI）；同图可与默认档节点混用 |
 | 观察窗与直播流 | 聚焦/调暗集（`focus` prop，宿主算谱系，落 `data-fl-focus*`/`data-fl-dim` 钩）；只读姿态（`readOnly` / `controller.setReadOnly`，看与导航保留、用户写操作全锁）；抬升查看（只读下双击浮出细节卡，`controller.lift`/`closeLift`/`getLiftedId`）；增量布局（`ExternalNodeChange.below` + `controller.stackNodes`，流式追加不重排） |
 | 大规模性能 | 视口剔除（`cull` prop，只压 DOM 不动图模型，挂载数读数）；缩放档低配（`lod` prop，按缩放切全量/中间/低配，选中与宿主 `fullIds` 回全量）；入场动画钩子（`animation` 配置 + 外部门 `{ animate }` + `controller.animate` 镜头飞行；默认不播） |

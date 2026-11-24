@@ -17,7 +17,7 @@ interface Mounted {
   teardown: () => void;
 }
 
-function mountCanvas(): Mounted {
+function mountCanvas(input?: import('./input-props').CanvasInput): Mounted {
   const registry = createNodeRegistry([
     { typeId: 'step', label: '步骤', inputs: [], outputs: [{ portId: 'out', label: '出' }] },
   ]);
@@ -34,7 +34,7 @@ function mountCanvas(): Mounted {
   const controller = createCanvasController({ registry, initialGraph: graph });
   const target = document.createElement('div');
   document.body.appendChild(target);
-  const instance = mount(CanvasView, { target, props: { controller } });
+  const instance = mount(CanvasView, { target, props: { controller, input } });
   flushSync();
   return {
     controller,
@@ -168,14 +168,14 @@ describe('CanvasView 输入管线与视口渲染（DOM→归一化→内核派�
     }
   });
 
-  it('普通左键拖动不平移（左键留给后续交互票：框选/拖节点）', () => {
+  it('普通左键拖动=平移（票 04 缺省翻转；框选退到 Ctrl+拖）', () => {
     const f = mountCanvas();
     try {
-      firePointer(f.canvas, 'pointerdown', { button: 0, clientX: 10, clientY: 10 });
-      firePointer(f.canvas, 'pointermove', { clientX: 60, clientY: 60 });
-      firePointer(f.canvas, 'pointerup', { clientX: 60, clientY: 60 });
+      firePointer(f.canvas, 'pointerdown', { button: 0, clientX: 500, clientY: 500 });
+      firePointer(f.canvas, 'pointermove', { clientX: 550, clientY: 550 });
+      firePointer(f.canvas, 'pointerup', { clientX: 550, clientY: 550 });
       flushSync();
-      expect(f.controller.getViewport()).toEqual({ scale: 1, offsetX: 0, offsetY: 0 });
+      expect(f.controller.getViewport()).toEqual({ scale: 1, offsetX: -50, offsetY: -50 });
     } finally {
       f.teardown();
     }
@@ -297,8 +297,8 @@ describe('CanvasView 选区交互渲染（点选/框选/拖动/Delete——票 0
     }
   });
 
-  it('框选：空白拖出选择矩形（几何随动），松开矩形消失、相交节点入高亮', () => {
-    const f = mountCanvas();
+  it('框选（box 档回归钉）：空白拖出选择矩形（几何随动），松开矩形消失、相交节点入高亮', () => {
+    const f = mountCanvas({ pointer: { emptyDrag: 'box' } });
     try {
       firePointer(f.canvas, 'pointerdown', { button: 0, clientX: 180, clientY: 24 }); // 两节点之间空白
       firePointer(f.canvas, 'pointermove', { clientX: 400, clientY: 60 });
