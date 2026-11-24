@@ -15,6 +15,7 @@
 - [排布与对齐](#排布与对齐)
 - [增量布局](#增量布局)
 - [命令注册制与快捷键](#命令注册制与快捷键)
+- [输入配置（`input`）](#输入配置input)
 - [无障碍（键盘与 aria）](#无障碍键盘与-aria)
 - [节点呈现定制](#节点呈现定制)
 - [观察窗能力一览](#观察窗能力一览)
@@ -272,6 +273,35 @@ const revived = parseKeyBindings(serializeKeyBindings(controller.commands.bindin
 
 默认键位：Delete 删除 / Escape 取消手势 / Ctrl+C·V / Ctrl+Z·Ctrl+Shift+Z·Ctrl+Y / F 适配全图 / L 自动排布 / Ctrl+G / Ctrl+Shift+E + 键盘面（Tab·Shift+Tab 遍历 / 方向键 nudge / Shift+方向 大步 / Enter 激活 / +·=·- 缩放）。Delete/Escape 语义住内核交互机，命令是其绑定面别名，解绑后回落机内原语义。
 
+## 输入配置（`input`）
+
+`CanvasView` 的 `input` 是唯一新增的输入配置入口；键位仍归 `controller.commands`。分层心智（谁管什么）：
+
+| 层 | 面 |
+|---|---|
+| 注册/数据 | `controller` 的 `nodeComponents` / `widgetComponents` / `contextMenuItems` / `nodeStates` / `nodeLocks` / `connectionRules` |
+| 呈现 | `focus` / `edgeShape` / `edgeJump` / `labels` / `cull` / `lod` / `lift` / `animation` + 焦点环 token |
+| 输入/姿态 | `readOnly` + `input.keyboard`（本版 `tabTraversal`） |
+| 键位 | `controller.commands`（`bind` / `unbind` / `match` / `bindings` + `condition`） |
+
+```svelte
+<CanvasView {controller} input={{ keyboard: { tabTraversal: false } }} />
+```
+
+`input.keyboard.tabTraversal`=Tab 遍历开关，缺省 `true`。`false` 时 Tab/Shift+Tab 不再被画布消费，浏览器原生 tab 序穿过画布（画布内控件/折叠钮照常停靠，最终离开画布）；`true` 逐字回到图序遍历（选区与 `aria-activedescendant` 跟随）。声明式语义：`input` 整体省略=不碰 controller 槽；部分对象只覆盖指定项；卸载或回 `undefined` 恢复挂载前的值（不冲掉宿主手调）。不持久化、不进图数据/undo/序列化/`semanticHash`；多画布各自解析。
+
+**渐进披露：普通宿主只碰开关，自定义键位宿主才碰条件。** 开关在实现上是默认 Tab/Shift+Tab 两条绑定的可序列化生效条件（`condition: 'tabTraversal'`），不删绑定；`bindings()` 与键位存档如实带该字段。只有宿主自己装配条件键位时才需要条件面：
+
+```js
+import { TAB_TRAVERSAL_CONDITION } from 'flowloom/svelte'; // 也可从 flowloom/kernel 取
+controller.commands.bind(combo, 'host:command', 'canvas', 'host:mode'); // 第四参=条件名
+controller.commands.setCondition('host:mode', false); // 条件关=该绑定不参与 match
+controller.commands.isConditionEnabled('host:mode'); // false
+controller.commands.executeCommand('host:command'); // 条件不影响命令执行
+```
+
+条件名缺省全开（含宿主自定义名）；关闭只让携该条件的绑定不参与 `match`，绑定仍在表里、可序列化。`condition` 是键位存档的加性可选字段，`KEYBINDINGS_DOC_VERSION` 不变、旧档照常解析。
+
 ## 无障碍（键盘与 aria）
 
 声明口径照实：键盘能到达+能操作核心动作+读屏能识别的**最小声明集**（交互可达档）；不声明 WCAG 合规、不声明读屏完整叙事（aria-live 播报不做）。
@@ -284,7 +314,7 @@ const revived = parseKeyBindings(serializeKeyBindings(controller.commands.bindin
 - **缩放**：`+`/`=`/`-` 绕视口中心步进 ×1.2。
 - **平移**：空格按住+方向键=屏幕域 50px 步进。
 
-Tab 默认绑定是行为变化（升级注意）：画布聚焦时 Tab 从「离开画布」变「遍历节点」，依赖 Tab 跳出画布的宿主可 `controller.commands.unbind({ key: 'tab', ctrl: false, alt: false, shift: false })`。
+Tab 默认绑定是行为变化（升级注意）：画布聚焦时 Tab 从「离开画布」变「遍历节点」。需要 Tab 跳出画布的宿主优先用开关 `input={{ keyboard: { tabTraversal: false } }}`（保留绑定、随时切回，见[输入配置](#输入配置input)）；也可 `controller.commands.unbind({ key: 'tab', ctrl: false, alt: false, shift: false })`。
 
 aria：画布根 `role="application"` + `aria-label` + `tabindex=0`；`aria-activedescendant` 跟随选区；节点 `role="group"` + `aria-label`=`displayNodeTitle` 单源；折叠钮两态 `aria-label`+`aria-expanded`。边不挂 aria（视觉路径关注点）、`aria-selected` 不用（中性容器角色不合法承载，选中语义由 activedescendant 单点表达）。i18n：库产 aria-label 经 `CanvasView` 可选 `labels` props 覆写：
 
@@ -1078,7 +1108,7 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | 属性 | 语义 |
 |---|---|
 | `registry` | 词表注册表（构造注入） |
-| `commands` | 命令注册制面：内建命令+bind/unbind/executeCommand/bindings |
+| `commands` | 命令注册制面：内建命令+bind/unbind/executeCommand/bindings+条件（setCondition/isConditionEnabled） |
 | `viewSize` | 视图尺寸旁挂槽（CanvasView 挂载自量发布） |
 | `exportEnv` | 导出环境旁挂槽（主题+状态袋） |
 | `onLinkEmptyDrop` | 拖线到空白钩子（可置） |
@@ -1122,6 +1152,7 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | `labels` | 库产 aria-label 词表覆写 |
 | `focus` | 聚焦/调暗集（`FocusSet`，属性钩纯呈现；不传=关闭） |
 | `readOnly` | 只读姿态（undefined=不碰槽；true/false=声明式绑定槽，卸载复位 false） |
+| `input` | 输入配置（`keyboard.tabTraversal`；undefined=不碰条件槽，变更即写，卸载/回 undefined 恢复挂载前值） |
 | `animation` | 动画配置（纯数据/可序列化/带版本；不传=06 全套缺省；关档用 `mode:'none'`） |
 | `cull` | 视口剔除（不传=关；`true`=缺省；对象档 `overscanPx` 屏幕 px 保留圈 + `pinnedIds` 宿主常驻项） |
 | `lod` | 缩放档低配（不传/`false`=关；`true`=三档缺省；对象档 `lowBelowScale`/`midBelowScale`（`false`=两档）/`fullIds`/`selectionFull`） |

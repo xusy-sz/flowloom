@@ -20,6 +20,7 @@
   import { attachSidecarDecls } from './sidecar-props';
   import { attachExportEnvPublish } from './export-actions';
   import { createReadOnlyView } from './read-only-view.svelte';
+  import { createInputView } from './input-view.svelte';
   import NodeSearchBox from './NodeSearchBox.svelte';
   import TitleEditor from './TitleEditor.svelte';
   import Tooltip from './Tooltip.svelte';
@@ -56,6 +57,7 @@
     labels,
     focus,
     readOnly,
+    input,
     animation,
     cull,
     lod,
@@ -150,6 +152,9 @@
   // 只读姿态观察面（票 14）：prop 声明式绑定+翻转收场（搜索/改名框）+反应式值。
   // svelte-ignore state_referenced_locally
   const readOnlyView = createReadOnlyView(controller, place, titleEdit);
+  // 输入配置声明式槽（票 02，input-view.svelte.ts）：挂载前条件值捕获+变更写入。
+  // svelte-ignore state_referenced_locally
+  const inputView = createInputView(controller.commands);
   // 键盘桥（票 50）：隔离守卫→空格平移分流→命令键→机内派发的三道次序单点。
   const keys = createKeyboardBridge({ controller, machine: () => machine });
   // aria 面（票 50）：词表解析+activedescendant 跟随（图序末位锚点单源）。
@@ -165,6 +170,8 @@
   );
   // 只读 prop 声明式绑定（票 14）：undefined 不碰槽；true/false 写槽；卸载复位。
   $effect(() => readOnlyView.bindProp(readOnly));
+  // 输入 prop 声明式绑定（票 02）：undefined 不碰槽；变更写条件；卸载恢复挂载前值。
+  $effect(() => inputView.bindProp(input));
   // 拖线空白落点钩子接线（票 03；票 01 抽件 canvas-wiring.ts）：连线机空白终局同款面板。
   $effect(() => attachLinkEmptyDrop(controller, place));
   // 旁边声明贯入（票 36/51/52——sidecar-props.ts）+导出环境发布（票 56：nodeStates

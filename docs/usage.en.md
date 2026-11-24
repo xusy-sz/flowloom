@@ -15,6 +15,7 @@ Documentation map: the pitch and feature overview live in the [README](../README
 - [Layout and alignment](#layout-and-alignment)
 - [Incremental layout](#incremental-layout)
 - [Command registry and keybindings](#command-registry-and-keybindings)
+- [Input configuration (`input`)](#input-configuration-input)
 - [Accessibility (keyboard and aria)](#accessibility-keyboard-and-aria)
 - [Presentation customization](#presentation-customization)
 - [Observation-window capabilities at a glance](#observation-window-capabilities-at-a-glance)
@@ -275,6 +276,35 @@ Built-in commands: `fl:undo` `fl:redo` `fl:copy` `fl:paste` `fl:delete-selection
 
 Default bindings: Delete / Escape / Ctrl+C·V / Ctrl+Z·Ctrl+Shift+Z·Ctrl+Y / F fit-view / L auto-layout / Ctrl+G / Ctrl+Shift+E + the keyboard face (Tab·Shift+Tab traversal / arrow-key nudge / Shift+arrow large step / Enter activate / +·=·- zoom). Delete/Escape semantics live in the kernel interaction machines; commands are their bindable aliases — unbinding falls back to the in-machine semantics.
 
+## Input configuration (`input`)
+
+`CanvasView`'s `input` is the only new input-configuration entry point; keybindings still live under `controller.commands`. Mental model (who owns what):
+
+| Layer | Surface |
+|---|---|
+| Registration/data | `controller`'s `nodeComponents` / `widgetComponents` / `contextMenuItems` / `nodeStates` / `nodeLocks` / `connectionRules` |
+| Presentation | `focus` / `edgeShape` / `edgeJump` / `labels` / `cull` / `lod` / `lift` / `animation` + focus-ring token |
+| Input/posture | `readOnly` + `input.keyboard` (`tabTraversal` in this release) |
+| Keybindings | `controller.commands` (`bind` / `unbind` / `match` / `bindings` + `condition`) |
+
+```svelte
+<CanvasView {controller} input={{ keyboard: { tabTraversal: false } }} />
+```
+
+`input.keyboard.tabTraversal` is the Tab traversal switch; default `true`. With `false`, Tab/Shift+Tab are no longer consumed by the canvas and the browser's native tab order passes through (in-canvas controls/collapse buttons still stop there, then the canvas is left); `true` returns verbatim to graph-order traversal (selection and `aria-activedescendant` follow). Declarative semantics: omitting `input` leaves the controller slot untouched; a partial object only overrides the keys it names; unmounting or returning to `undefined` restores the pre-mount value (never clobbers a host's manual setting). Not persisted, never enters graph data/undo/serialization/`semanticHash`; each canvas resolves its own.
+
+**Progressive disclosure: ordinary hosts only touch the switch; only custom-keymap hosts touch conditions.** Under the hood the switch is a serializable activation condition on the two default Tab/Shift+Tab bindings (`condition: 'tabTraversal'`), not a binding removal; `bindings()` and the keybinding archive carry the field faithfully. The condition surface is needed only when hosts assemble conditioned bindings themselves:
+
+```js
+import { TAB_TRAVERSAL_CONDITION } from 'flowloom/svelte'; // also available from flowloom/kernel
+controller.commands.bind(combo, 'host:command', 'canvas', 'host:mode'); // 4th arg = condition name
+controller.commands.setCondition('host:mode', false); // off = this binding does not match
+controller.commands.isConditionEnabled('host:mode'); // false
+controller.commands.executeCommand('host:command'); // conditions never affect execution
+```
+
+Condition names default to enabled (including host-defined names); disabling only removes bindings carrying that condition from `match` — they stay in the table and remain serializable. `condition` is an additive optional field in the keybinding archive: `KEYBINDINGS_DOC_VERSION` is unchanged and legacy archives parse as before.
+
 ## Accessibility (keyboard and aria)
 
 The claim is honest and minimal: keyboard reach + core actions operable + screen-reader recognizable (interactive-accessible tier); no WCAG compliance claim, no full screen-reader narration (no aria-live announcements).
@@ -287,7 +317,7 @@ Keyboard capabilities (consumed only within the canvas focus scope, all rebindab
 - **Zoom**: `+`/`=`/`-` step ×1.2 around the viewport center.
 - **Pan**: space held + arrow keys pans in 50px screen steps.
 
-The Tab default binding is a behavior change (upgrade note): with the canvas focused, Tab goes from "leave the canvas" to "traverse nodes"; hosts relying on Tab to escape can `controller.commands.unbind({ key: 'tab', ctrl: false, alt: false, shift: false })`.
+The Tab default binding is a behavior change (upgrade note): with the canvas focused, Tab goes from "leave the canvas" to "traverse nodes". Hosts that need Tab to leave the canvas should prefer the switch `input={{ keyboard: { tabTraversal: false } }}` (keeps the binding, switchable at any time — see [Input configuration](#input-configuration-input)); alternatively `controller.commands.unbind({ key: 'tab', ctrl: false, alt: false, shift: false })`.
 
 aria: canvas root `role="application"` + `aria-label` + `tabindex=0`; `aria-activedescendant` follows the selection; nodes are `role="group"` + `aria-label` from the `displayNodeTitle` single source; the collapse button carries `aria-label` + `aria-expanded`. Edges carry no aria (visual-path concern); `aria-selected` is unused (illegal on a neutral container role; selection semantics are expressed solely by activedescendant). i18n: library-produced aria-labels are overridable via the optional `labels` prop:
 
@@ -1093,7 +1123,7 @@ The full public surface of controller and CanvasView props (verified against the
 | Property | Meaning |
 |---|---|
 | `registry` | the node registry (constructor-injected) |
-| `commands` | command registry face: built-ins + bind/unbind/executeCommand/bindings |
+| `commands` | command registry face: built-ins + bind/unbind/executeCommand/bindings + conditions (setCondition/isConditionEnabled) |
 | `viewSize` | view-size side-channel slot (published by CanvasView on mount) |
 | `exportEnv` | export-environment side-channel slot (theme + state bags) |
 | `onLinkEmptyDrop` | link-dragged-to-empty hook (settable) |
@@ -1136,6 +1166,7 @@ The full public surface of controller and CanvasView props (verified against the
 | `labels` | library-produced aria-label overrides |
 | `focus` | focus/dim set (`FocusSet` attribute hooks, pure presentation; absent = off) |
 | `readOnly` | read-only posture (undefined = don't touch the slot; true/false = declarative binding, reset false on unmount) |
+| `input` | input configuration (`keyboard.tabTraversal`; undefined = don't touch the condition slot, changes write through, unmount/back-to-undefined restores the pre-mount value) |
 | `animation` | animation config (plain data / serializable / versioned; omitted = the full 06 defaults; turn off with `mode:'none'`) |
 | `cull` | viewport culling (omitted = off; `true` = defaults; object form: `overscanPx` keep-ring in screen px + `pinnedIds` host-resident ids) |
 | `lod` | zoom-tier LOD (omitted / `false` = off; `true` = three-tier defaults; object form: `lowBelowScale` / `midBelowScale` (`false` = two tiers) / `fullIds` / `selectionFull`) |
