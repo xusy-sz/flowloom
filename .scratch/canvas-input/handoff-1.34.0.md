@@ -22,10 +22,10 @@ Status: 交接单（跨仓说明，不进发布包） · 2026-11-24
 | Esc 三层 / Shift+Esc | 有手势→取消、有选区→清选区、都无→向前出口（不修改选区）；Shift+Esc 向后，有手势 no-op；宿主改绑 plain Esc 后完全接管 | [画布出口](../../docs/usage.md#无障碍键盘与-aria) |
 | `--fl-focus-ring` | 画布根 `:focus-visible` 2px 内缩 outline；缺省别名 `--fl-selection`（深色自动跟随）；鼠标点选不出现 | [画布出口](../../docs/usage.md#无障碍键盘与-aria) |
 | `data-fl-empty-drag="pan"` | 仅 `emptyDrag:'pan'` 档挂在画布根，供宿主 CSS 自定光标；库不强制整块 `cursor: grab` | [输入配置](../../docs/usage.md#输入配置input) |
-| `controller.setInputPointer(pointer?)` / `getInputPointer()` | 指针配置槽；部分对象按缺省归一（未指定键取缺省），`undefined`=pan/ctrl；读面两键恒有值 | [API 参考](../../docs/usage.md#api-参考) |
-| `controller.getContextHitAt(x, y)` | 画布本地屏幕点复合命中（端口→节点→中继点→边→组→空白），与右键菜单同源；空白拖动路由只用来判「是否空白」 | [API 参考](../../docs/usage.md#api-参考) |
 | 键位存档可选 `condition` | `serializeKeyBindings`/`parseKeyBindings` 往返保留；`KEYBINDINGS_DOC_VERSION` 不变，旧档照常解析 | [输入配置](../../docs/usage.md#输入配置input) |
-| `CanvasInput` 类型族 + `DEFAULT_INPUT_POINTER` / `resolveInputPointer` | `flowloom/svelte` type/值导出；宿主组装配置或做类型注解时用 | [API 参考](../../docs/usage.md#api-参考) |
+| `CanvasInput` 类型族 | `CanvasInput` / `CanvasInputKeyboard` / `CanvasInputPointer` 类型导出（宿主做类型注解时用）；`DEFAULT_INPUT_POINTER` / `resolveInputPointer` 模块内部化，不入 barrel | [输入配置](../../docs/usage.md#输入配置input) |
+
+**内部缝（非宿主配置面）**：`controller.setInputPointer` / `getInputPointer` / `getContextHitAt` 是渲染层内部面（animationDriver 先例）——`CanvasView` 接线与空白拖动路由使用；宿主指针配置一律走 `CanvasView.input`，不要把这三个方法当稳定宿主 API。
 
 ## 升级迁移（必读）
 
@@ -45,7 +45,7 @@ Status: 交接单（跨仓说明，不进发布包） · 2026-11-24
 
 - `playground/a11y.html`（`npm run play` → `http://localhost:5199/a11y.html`；枢纽 `playground/hub.html`）：键盘全链 + aria 读数 + Tab 遍历开关（`#fl-tab-toggle`）+ 指针 pan/box 档（`#fl-pointer-toggle`）+ 画布前入口按钮（`#fl-enter`）与画布后探针（`#fl-after-canvas`）。
 - 取证句柄 `window.flDemo`：`controller`（直接读 `getViewport()` / `getSelectionState()` / `commands.bindings()` / `isConditionEnabled()`）、`setTabTraversal(bool)`、`setEmptyDrag('pan'|'box')`。
-- 本版真浏览器（CDP/Chromium 148，经 HTTP 服务）复验：Tab 开关 22/22、出口与焦点环 16/16、指针 P1–P4 29/29，三份 harness 均零页面 JS 异常、零 console error。V1–V3 + P1–P3 由 harness 覆盖，V4 由 usage 无障碍节交付；P4 `box` 回归档同场验证。
+- 本版真浏览器（CDP/Chromium 148，经 HTTP 服务）复验：Tab 开关 22/22、出口与焦点环 16/16、指针 P1–P4 29/29、菜单开面 Esc 10/10（复核 B 增；`contextmenu.html`），四份 harness 均零页面 JS 异常、零 console error。V1–V3 + P1–P3 由 harness 覆盖，V4 由 usage 无障碍节交付；P4 `box` 回归档同场验证。
 - 其他相关页：`playground/index.html`（基础交互）、`playground/observation.html`（观察窗八项能力，回归面）。
 
 ## 下游下限提升（lattice / lar）
@@ -57,4 +57,4 @@ Status: 交接单（跨仓说明，不进发布包） · 2026-11-24
 ## 验收结论
 
 - 版本：`package.json` / `package-lock.json`（root + `packages[""]`）= 1.34.0；CHANGELOG 1.34.0 行为审计、三份 ADR、usage 双语、README 双语、spec 交付记录、票 01–05 resolved 同批收口。
-- 门禁：`npm run check` 全绿（130 文件 / 1237 测试，code_limits 0 违规）；`npm run dist:build` 四件套重建并断言通过（`kernel.js` 零 import、`svelte.js` 只引 bare `svelte`、tokens 与源码逐字节同）；`npm run play:build` 通过。
+- 门禁：`npm run check` 全绿（131 文件 / 1240 测试，code_limits 0 违规）；`npm run dist:build` 四件套重建并断言通过（`kernel.js` 零 import、`svelte.js` 只引 bare `svelte`、tokens 与源码逐字节同）；`npm run play:build` 通过。

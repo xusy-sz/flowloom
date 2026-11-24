@@ -132,7 +132,7 @@ describe('input.pointer 声明式槽语义（票 04）', () => {
     }
   });
 
-  it('变更即更新：box↔pan 切换走 prop 重跑，data 钩与行为随动', () => {
+  it('变更即更新：box↔pan 双向切换走 prop 重跑，data 钩与路由同源随动', () => {
     const controller = makeController();
     const m = mountView(controller, { input: { pointer: { emptyDrag: 'box' } } });
     try {
@@ -150,6 +150,13 @@ describe('input.pointer 声明式槽语义（票 04）', () => {
       flushSync();
       expect(controller.getViewport()).toEqual({ scale: 1, offsetX: -40, offsetY: -20 });
       expect(selectedIds(m)).toEqual(['a']); // 平移不动选区
+      // 再切回 box：数据钩摘除与路由回框选必须同时发生（复核 C 的同源证明）
+      m.props.input = { pointer: { emptyDrag: 'box' } };
+      flushSync();
+      expect(m.canvas.hasAttribute('data-fl-empty-drag')).toBe(false);
+      dragBox(m, BOX_FROM, BOX_TO);
+      expect(selectedIds(m)).toEqual(['b']); // 路由确已回 box（替换框选）
+      expect(controller.getViewport()).toEqual({ scale: 1, offsetX: -40, offsetY: -20 });
     } finally {
       m.teardown();
     }

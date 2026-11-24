@@ -5,10 +5,15 @@
  * 平移复用视口机中键路——越过死区时以按下点合成 button=1 的 pointer-down，随后
  * 真 move 到达（首帧位移=整段拖动，画布跟手），其余三机由 panOccupied 让位。
  * 点击清选区以按下点合成 down/up 一对喂选区机（既有「点空白清场」语义）。
- * 双击兼容：两次 ≤3px 点击不产生平移，native dblclick 照常开搜索。 */
+ * 双击兼容：两次 ≤3px 点击不产生平移，native dblclick 照常开搜索。
+ * 配置读面经注入 getter（复核 C）：路由与 `data-fl-empty-drag` 数据钩同源
+ * （`CanvasView` 传 input-view 的 `$state` 镜像），不各读一处导致钩子/行为漂移。 */
 
 import type { KernelInputEvent, ModifierKey } from '../kernel/index';
 import type { CanvasController } from './controller';
+import type { ResolvedInputPointer } from './input-props';
+import { pointerGestureActive } from './canvas-gesture';
+import { capturePointer, releasePointer } from './pointer-capture';
 
 /** 起拖死区（屏幕 px）：总位移 ≤3px 视为点击（spec §5.2 点击清选区判定）。 */
 export const EMPTY_DRAG_DEAD_ZONE_PX = 3;
@@ -40,6 +45,8 @@ interface PanCandidate {
 interface RouterState {
   controller: CanvasController;
   root: () => HTMLElement | undefined;
+  /** 指针配置读面（与画布根数据钩同一来源——见头注复核 C）。 */
+  pointer: () => ResolvedInputPointer;
   candidate: PanCandidate | undefined;
 }
 
@@ -56,8 +63,9 @@ export interface EmptyDragRouter {
 export function createEmptyDragRouter(
   controller: CanvasController,
   root: () => HTMLElement | undefined,
+  pointer: () => ResolvedInputPointer,
 ): EmptyDragRouter {
-  const state: RouterState = { controller, root, candidate: undefined };
+  const state: RouterState = { controller, root, pointer, candidate: undefined };
   return {
     routeDown: (event, pointerId) => routeDown(state, event, pointerId),
     routeMove: (event, pointerId) => routeMove(state, event, pointerId),
@@ -73,8 +81,10 @@ function routeDown(
 ): DownRoute {
   const controller = state.controller;
   if (event.button !== LEFT_BUTTON) return 'pass';
-  if (controller.getViewportMachineState().spaceDown || gestureActive(controller)) return 'pass';
-  const config = controller.getInputPointer();
+  if (controller.getViewportMachineState().spaceDown || pointerGestureActive(controller)) {
+    return 'pass';
+  }
+  const config = state.pointer();
   if (config.emptyDrag === 'box') return 'pass';
   if (controller.getContextHitAt(event.x, event.y).kind !== 'empty') return 'pass';
   if (event.modifiers.includes(config.boxModifier)) {
@@ -82,7 +92,7 @@ function routeDown(
   }
   if (!isPanModifierSet(event.modifiers)) return 'pass';
   state.candidate = { pointerId, startX: event.x, startY: event.y, started: false };
-  capture(state.root, pointerId);
+  capturePointer(state.root(), pointerId);
   return 'candidate';
 }
 
@@ -126,7 +136,7 @@ function routeUp(
   if (candidate === undefined || candidate.pointerId !== pointerId) return false;
   if (button !== LEFT_BUTTON) return false;
   state.candidate = undefined;
-  release(state.root, pointerId);
+  releasePointer(state.root(), pointerId);
   if (candidate.started) {
     state.controller.dispatchInput(event); // 真松开结束平移（选区/连线/reroute 由守卫让位）
     return true;
@@ -145,22 +155,12 @@ function routeCancel(state: RouterState): boolean {
   const candidate = state.candidate;
   if (candidate === undefined) return false;
   state.candidate = undefined;
-  release(state.root, candidate.pointerId);
+  releasePointer(state.root(), candidate.pointerId);
   // 已起平移：喂既有取消路（pointer-up）结束平移态；未起=候选静默丢弃
   if (candidate.started) {
     state.controller.dispatchInput({ type: 'pointer-up', x: 0, y: 0, modifiers: [] });
   }
   return true;
-}
-
-/** 三机手势在途判定（空画布路由让位前置）：平移/选区/连线/reroute 任一 non-idle。 */
-export function gestureActive(controller: CanvasController): boolean {
-  return (
-    controller.getViewportMachineState().panning ||
-    controller.getSelectionState().gesture.kind !== 'idle' ||
-    controller.getLinkState().gesture.kind !== 'idle' ||
-    controller.getRerouteState().gesture.kind !== 'idle'
-  );
 }
 
 /** 无 Shift 且无 Ctrl/Alt/Meta 才是平移候选（有其他修饰=既有选区语义直通）。 */
@@ -190,24 +190,4 @@ function clickOnEmpty(controller: CanvasController, start: PanCandidate): void {
 
 function distanceFrom(start: PanCandidate, at: { x: number; y: number }): number {
   return Math.hypot(at.x - start.startX, at.y - start.startY);
-}
-
-/** 指针捕获容错（jsdom 无实现、指针已失效）：拖出画布仍持续收事件。 */
-function capture(root: () => HTMLElement | undefined, pointerId: number | undefined): void {
-  try {
-    if (pointerId !== undefined) root()?.setPointerCapture(pointerId);
-  } catch {
-    /* 环境无指针捕获 */
-  }
-}
-
-function release(root: () => HTMLElement | undefined, pointerId: number | undefined): void {
-  try {
-    const el = root();
-    if (pointerId !== undefined && el?.hasPointerCapture(pointerId)) {
-      el.releasePointerCapture(pointerId);
-    }
-  } catch {
-    /* 同上 */
-  }
 }

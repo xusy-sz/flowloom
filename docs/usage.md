@@ -288,7 +288,7 @@ const revived = parseKeyBindings(serializeKeyBindings(controller.commands.bindin
 <CanvasView {controller} input={{ keyboard: { tabTraversal: false } }} />
 ```
 
-`input.keyboard.tabTraversal`=Tab 遍历开关，缺省 `true`。`false` 时 Tab/Shift+Tab 不再被画布消费，浏览器原生 tab 序穿过画布（画布内控件/折叠钮照常停靠，最终离开画布）；`true` 逐字回到图序遍历（选区与 `aria-activedescendant` 跟随）。声明式语义：`input` 整体省略=不碰 controller 槽；部分对象只覆盖指定项；卸载或回 `undefined` 恢复挂载前的值（不冲掉宿主手调）。不持久化、不进图数据/undo/序列化/`semanticHash`；多画布各自解析。
+`input.keyboard.tabTraversal`=Tab 遍历开关，缺省 `true`。`false` 时 Tab/Shift+Tab 不再被画布消费，浏览器原生 tab 序穿过画布（画布内控件/折叠钮照常停靠，最终离开画布）；`true` 逐字回到图序遍历（选区与 `aria-activedescendant` 跟随）。声明式语义：`input` 整体省略=不碰 controller 槽；部分对象只覆盖指定项；卸载或回 `undefined` 恢复挂载前的值（不冲掉宿主手调）。子对象省略（只给 `keyboard` 不给 `pointer`）=该子对象对应的槽不写入（no-touch）；`pointer` 子对象在场时未指定的键按缺省解析（`pointer: {}` 即 pan/ctrl，不沿用上一次值），`keyboard.tabTraversal` 未给则不碰条件槽。不持久化、不进图数据/undo/序列化/`semanticHash`；多画布各自解析。
 
 **指针（`input.pointer`）**：空画布左键拖的总档位（只影响「从空白按下」的路由；点/拖节点、端口、边、中继点、组时既有行为逐字不变）。
 
@@ -296,7 +296,7 @@ const revived = parseKeyBindings(serializeKeyBindings(controller.commands.bindin
 |---|---|---|
 | plain 左键从空白拖 | 平移画布（与空格/中键同一条视口机路径） | 框选 |
 | plain 左键点空白（总位移 ≤3px） | 清空选区 | 清空选区 |
-| `boxModifier`（缺省 Ctrl）+ 拖空白 | **替换**框选（按下即清现选、空基底起框） | 追加框选 |
+| `boxModifier`（缺省 Ctrl；box 档忽略）+ 拖空白 | **替换**框选（按下即清现选、空基底起框） | 追加框选（Ctrl/Shift 均追加；该档忽略 `boxModifier`） |
 | Shift + 拖空白 | **追加**框选（现选为基底） | 追加框选 |
 | 中键拖 / 空格+拖 | 平移 | 平移 |
 | 双击空白 | 节点搜索面板 | 节点搜索面板 |
@@ -353,6 +353,8 @@ controller.commands.executeCommand('host:command'); // 条件不影响命令执�
 
 `Shift+Esc` 默认执行 `fl:exit-canvas-backward`（向后出口）：有在途手势时 no-op（不抢取消手势），有选区照常出口且不清选区；按键 repeat 只消费不执行。两条出口命令都可 `bind` / `unbind` 换绑，只读姿态下照常可用；无头装配下执行为 no-op。
 
+**菜单开面期**：右键菜单开着时，plain Esc 归关菜单（不出口、不清选区）；两条出口命令（含 `Shift+Esc`）此时 no-op——焦点不被从菜单下抽走。
+
 **宿主改绑接管**：把 plain Esc 改绑到任何其他命令后，Esc 完全归宿主，三层出口不再介入；只解绑不另绑时，plain Esc 仍走分层出口（spec 明定的「或该组合键未绑定」）。`Shift+Esc` 与两条出口命令同样可被宿主换绑。
 
 **升级注意**：1.33.0 中「无手势、无选区按 Esc」是无操作，本版起改为向前出口；依赖旧无操作语义的宿主把 plain Esc 改绑到自家命令（含 no-op 命令）即可完全接管。
@@ -380,7 +382,7 @@ Tab 默认绑定是行为变化（升级注意）：画布聚焦时 Tab 从「�
 <a href="#node-canvas" onclick={(event) => { event.preventDefault(); focusCanvas(); }}>
   跳到节点画布
 </a>
-<button type="button" onclick={focusCanvas}>进入画布（Esc 退出）</button>
+<button type="button" onclick={focusCanvas}>进入画布（Esc 出口）</button>
 <div id="node-canvas" bind:this={host}>
   <CanvasView {controller} />
 </div>
@@ -1201,8 +1203,8 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | 组与排布 | `toggleGroupSelection()` / `fitGroupsToContents()` / `alignSelection(axis)` / `distributeSelection(axis)` / `autoLayout(options?)` / `autoLayoutSelection(options?)` / `stackNodes(ids, options?)` |
 | 子图 | `convertSelectionToSubgraph()` / `enterSubgraph(id,fitSize?)` / `exitSubgraph(fitSize?)` / `navigateTo(path,fitSize?)` / `navigateBack()` |
 | 视口（不入 undo） | `setViewport(viewport)` / `fitView(width,height,margin?)` |
-| 输入 | `dispatchInput(event)`（归一化事件，无头直喂）/ `setInputPointer(pointer?)` / `getInputPointer()`（指针配置槽；解析后两键恒有值） |
-| 命中 | `getContextHitAt(x,y)`（画布本地屏幕点的复合命中，与右键菜单同源） |
+| 输入 | `dispatchInput(event)`（归一化事件，无头直喂） |
+| 内部缝（非宿主配置面） | `setInputPointer` / `getInputPointer` / `getContextHitAt`——渲染层内部面（animationDriver 先例）；宿主指针配置只走 `CanvasView.input` |
 | 旁边声明（零快照零通知） | `setNodeLocks(locks?)` / `setConnectionRules(rules?)` / `setEdgeShape(shape?)` |
 | 只读姿态 | `setReadOnly(bool)` / `isReadOnly()`（翻转恰一次通知；同值不通知） |
 | 历史 | `undo()` / `redo()` |
