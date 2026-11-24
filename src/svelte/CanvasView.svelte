@@ -153,9 +153,10 @@
   // 只读姿态观察面（票 14）：prop 声明式绑定+翻转收场（搜索/改名框）+反应式值。
   // svelte-ignore state_referenced_locally
   const readOnlyView = createReadOnlyView(controller, place, titleEdit);
-  // 输入配置声明式槽（票 02，input-view.svelte.ts）：挂载前条件值捕获+变更写入。
+  // 输入配置声明式槽（票 02/04，input-view.svelte.ts）：挂载前条件值捕获+变更写入；
+  // 指针档同槽声明式绑定（data-fl-empty-drag 数据钩读反应式镜像）。
   // svelte-ignore state_referenced_locally
-  const inputView = createInputView(controller.commands);
+  const inputView = createInputView(controller);
   // 键盘桥（票 50）：隔离守卫→空格平移分流→命令键→机内派发的三道次序单点。
   const keys = createKeyboardBridge({ controller, machine: () => machine });
   // aria 面（票 50）：词表解析+activedescendant 跟随（图序末位锚点单源）。
@@ -223,6 +224,7 @@
   data-fl-mounted-node-count={culler.nodes?.length ?? graph.nodes.length}
   data-fl-focus-active={focusActive(focus)}
   data-fl-read-only={readOnlyView.active ? 'true' : undefined}
+  data-fl-empty-drag={inputView.pointer.emptyDrag === 'pan' ? 'pan' : undefined}
   data-fl-lift-active={liftView.active ? 'true' : undefined}
   onpointerdown={pointer.onPointerDown}
   onpointermove={pointer.onPointerMove}

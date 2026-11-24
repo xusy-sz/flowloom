@@ -10,6 +10,7 @@ import type {
   CanvasUiFormat,
   CanvasViewport,
   ConnectionRules,
+  ContextHit,
   ContextMenuOpen,
   EdgeShape,
   DistributeAxis,
@@ -34,6 +35,7 @@ import type { ViewSizeSlot } from './view-size';
 import type { ExportEnvSlot } from './export-actions';
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
 import type { CommandActions } from './command-actions';
+import type { CanvasInputPointer, ResolvedInputPointer } from './input-props';
 
 export interface CanvasControllerOptions {
   registry: NodeRegistry;
@@ -317,6 +319,18 @@ export interface CanvasController<TNode extends CanvasNode<unknown, string> = Ca
    * 快照；`undefined`=缺省 'bezier' 零行为变化。CanvasView props `edgeShape` 同效
    * （挂载置入+卸载复位——nodeLocks 同款双入口）。 */
   setEdgeShape(shape: EdgeShape | undefined): void;
+  /** 输入指针配置槽（票 04，spec §4.1/§5.2）：渲染层 `CanvasView.input.pointer`
+   * 声明式写入；空画布左键路由只读。部分对象按缺省归一（未指定键取缺省，不沿用
+   * 上一次值）；`undefined`=缺省 pan/ctrl。零通知零快照零序列化（输入配置非图
+   * 数据——setEdgeShape 同款旁边声明纪律）。 */
+  setInputPointer(pointer: CanvasInputPointer | undefined): void;
+  /** 当前生效指针配置（解析后两键恒有值；空白拖动路由与 `data-fl-empty-drag`
+   * 数据钩的读面）。 */
+  getInputPointer(): ResolvedInputPointer;
+  /** 画布本地屏幕点的复合命中（票 04）：与右键菜单同源（端口→节点→中继点→边→
+   * 组→空白），喂完整世界（锁单/校验单/边形状齐全）。空白拖动路由只用它判「是否
+   * 空白」——不另建部分 LinkWorld，免边形状漂移误判；实际左键机序不变。 */
+  getContextHitAt(x: number, y: number): ContextHit;
   /** 视图尺寸旁挂缓存槽（票 45）：Minimap 缺省自量的库内侧通道——**controller
    * 实例上的被动存储面**（per-controller 缓存，多实例隔离天然成立），恒由视图层
    * 写入（CanvasView 挂载时量自身容器——fitView 同款读数的开放化、resize 经

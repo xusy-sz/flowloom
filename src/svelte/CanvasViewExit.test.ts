@@ -90,7 +90,12 @@ describe('出口命令 runner 覆写（票 03）', () => {
     const m = mountView();
     try {
       m.canvas.focus();
-      firePointer(m.canvas, 'pointerdown', { button: 0, clientX: 400, clientY: 400 });
+      firePointer(m.canvas, 'pointerdown', {
+        button: 0,
+        clientX: 400,
+        clientY: 400,
+        ctrlKey: true,
+      });
       flushSync();
       expect(m.controller.getSelectionState().gesture.kind).toBe('box');
       expect(m.controller.commands.executeCommand('fl:exit-canvas')).toBe(true); // 命令在册执行
@@ -119,9 +124,10 @@ describe('出口命令 runner 覆写（票 03）', () => {
   });
 });
 
-/** 在空白处按下（不起 pointerup）=选区框手势在途。 */
+/** 在空白处按下（不起 pointerup）=选区框手势在途。票 04 缺省 plain 拖=平移，
+ * 框选手势显式按 Ctrl（默认 boxModifier）起。 */
 function startBoxGesture(m: Mounted): void {
-  firePointer(m.canvas, 'pointerdown', { button: 0, clientX: 400, clientY: 400 });
+  firePointer(m.canvas, 'pointerdown', { button: 0, clientX: 400, clientY: 400, ctrlKey: true });
   flushSync();
 }
 

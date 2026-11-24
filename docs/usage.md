@@ -60,7 +60,7 @@ if (choice === 'dark' || choice === 'light') {
 } // 无值不挂属性 = 跟随系统
 ```
 
-一张画布一个 controller。卫星组件（NodeSearchBox / PropertiesPanel / Minimap / SelectionToolbox / ContextMenu）与画布共享同一 controller，各自挂载即用。`CanvasView` 自带 DOM 事件归一化管线：滚轮缩放（指针锚定）、空格或中键平移、FitView 开箱即用。
+一张画布一个 controller。卫星组件（NodeSearchBox / PropertiesPanel / Minimap / SelectionToolbox / ContextMenu）与画布共享同一 controller，各自挂载即用。`CanvasView` 自带 DOM 事件归一化管线：滚轮缩放（指针锚定）、空画布左键拖/空格/中键平移、Ctrl+拖框选、FitView 开箱即用。
 
 装配三件易漏项：① `tokens.css` 必须引入（不引则组件走内建浅色回退值）；② 主题属性挂 `<html>` 上；③ 容器尺寸归宿主测量（Minimap 除外，见[卫星组件](#卫星组件)）。
 
@@ -164,7 +164,7 @@ controller.setConnectionRules(undefined); // 撤销（opt-out）
 
 ## 选区、复制与撤销
 
-**选区**：框选、Ctrl 点选增减、整体拖动、Delete 删除（均为手势级快照粒度：拖动帧不入队，松开恰一张）。
+**选区**：框选（缺省 Ctrl+拖空白；`emptyDrag:'box'` 时为 plain 拖空白）、Ctrl 点选增减、整体拖动、Delete 删除（均为手势级快照粒度：拖动帧不入队，松开恰一张）。
 
 **复制粘贴**：画布聚焦时 Ctrl/Cmd+C 复制选中集、Ctrl/Cmd+V 粘贴。id 全量重映射、集内边保留、集外边不带入、连续粘贴逐次偏移、恰一张快照。剪贴板为版本化 JSON 契约（未知版本拒绝不炸），跨标签页/跨应用粘贴开箱成立：
 
@@ -281,7 +281,7 @@ const revived = parseKeyBindings(serializeKeyBindings(controller.commands.bindin
 |---|---|
 | 注册/数据 | `controller` 的 `nodeComponents` / `widgetComponents` / `contextMenuItems` / `nodeStates` / `nodeLocks` / `connectionRules` |
 | 呈现 | `focus` / `edgeShape` / `edgeJump` / `labels` / `cull` / `lod` / `lift` / `animation` + 焦点环 token |
-| 输入/姿态 | `readOnly` + `input.keyboard`（本版 `tabTraversal`） |
+| 输入/姿态 | `readOnly` + `input.keyboard`（`tabTraversal`）+ `input.pointer`（`emptyDrag` / `boxModifier`） |
 | 键位 | `controller.commands`（`bind` / `unbind` / `match` / `bindings` + `condition`） |
 
 ```svelte
@@ -289,6 +289,30 @@ const revived = parseKeyBindings(serializeKeyBindings(controller.commands.bindin
 ```
 
 `input.keyboard.tabTraversal`=Tab 遍历开关，缺省 `true`。`false` 时 Tab/Shift+Tab 不再被画布消费，浏览器原生 tab 序穿过画布（画布内控件/折叠钮照常停靠，最终离开画布）；`true` 逐字回到图序遍历（选区与 `aria-activedescendant` 跟随）。声明式语义：`input` 整体省略=不碰 controller 槽；部分对象只覆盖指定项；卸载或回 `undefined` 恢复挂载前的值（不冲掉宿主手调）。不持久化、不进图数据/undo/序列化/`semanticHash`；多画布各自解析。
+
+**指针（`input.pointer`）**：空画布左键拖的总档位（只影响「从空白按下」的路由；点/拖节点、端口、边、中继点、组时既有行为逐字不变）。
+
+| 输入 | 缺省（`emptyDrag:'pan'`） | `emptyDrag:'box'`（1.33.0 兼容档） |
+|---|---|---|
+| plain 左键从空白拖 | 平移画布（与空格/中键同一条视口机路径） | 框选 |
+| plain 左键点空白（总位移 ≤3px） | 清空选区 | 清空选区 |
+| `boxModifier`（缺省 Ctrl）+ 拖空白 | **替换**框选（按下即清现选、空基底起框） | 追加框选 |
+| Shift + 拖空白 | **追加**框选（现选为基底） | 追加框选 |
+| 中键拖 / 空格+拖 | 平移 | 平移 |
+| 双击空白 | 节点搜索面板 | 节点搜索面板 |
+
+```svelte
+<CanvasView {controller} input={{ pointer: { emptyDrag: 'pan', boxModifier: 'ctrl' } }} />
+<!-- 保留 1.33.0 框选缺省：plain 拖=框选，Ctrl/Shift 追加 -->
+<CanvasView {controller} input={{ pointer: { emptyDrag: 'box' } }} />
+```
+
+- `emptyDrag` 缺省 `'pan'`；`'box'` 逐字回到 1.33.0（`boxModifier` 在该档忽略）。
+- `boxModifier` 缺省 `'ctrl'`，可选 `'meta'` / `'alt'`；macOS 上 Ctrl+左键常被系统当右键——需要框选时设 `boxModifier: 'meta'`。
+- 空白按下后总位移 ≤3px 松开=点击：清空选区、不产生平移；>3px 才起平移。两次 ≤3px 点击不产生平移，双击空白照常开搜索。
+- 触摸：无修饰键，缺省即平移；需要框选的触摸宿主设 `emptyDrag:'box'`（本版不做触摸专用手势/双指平移）。
+- 光标钩：画布根**仅**在 `emptyDrag:'pan'` 档带 `data-fl-empty-drag="pan"`，供宿主 CSS 自定光标；库不强制整块 `cursor: grab`（节点/边/组语义不同会误导），拖拽中沿用 `.fl-panning` 的 `grabbing`。
+- 与 `input.keyboard` 同一套声明式语义：省略不碰槽、部分对象只覆盖指定项（**未指定键取缺省，不沿用旧值**）、卸载/回 `undefined` 恢复挂载前值；多画布各自解析。
 
 **渐进披露：普通宿主只碰开关，自定义键位宿主才碰条件。** 开关在实现上是默认 Tab/Shift+Tab 两条绑定的可序列化生效条件（`condition: 'tabTraversal'`），不删绑定；`bindings()` 与键位存档如实带该字段。只有宿主自己装配条件键位时才需要条件面：
 
@@ -1196,7 +1220,7 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | `labels` | 库产 aria-label 词表覆写 |
 | `focus` | 聚焦/调暗集（`FocusSet`，属性钩纯呈现；不传=关闭） |
 | `readOnly` | 只读姿态（undefined=不碰槽；true/false=声明式绑定槽，卸载复位 false） |
-| `input` | 输入配置（`keyboard.tabTraversal`；undefined=不碰条件槽，变更即写，卸载/回 undefined 恢复挂载前值） |
+| `input` | 输入配置（`keyboard.tabTraversal` + `pointer.emptyDrag` / `pointer.boxModifier`；undefined=不碰槽，变更即写，卸载/回 undefined 恢复挂载前值） |
 | `animation` | 动画配置（纯数据/可序列化/带版本；不传=06 全套缺省；关档用 `mode:'none'`） |
 | `cull` | 视口剔除（不传=关；`true`=缺省；对象档 `overscanPx` 屏幕 px 保留圈 + `pinnedIds` 宿主常驻项） |
 | `lod` | 缩放档低配（不传/`false`=关；`true`=三档缺省；对象档 `lowBelowScale`/`midBelowScale`（`false`=两档）/`fullIds`/`selectionFull`） |
