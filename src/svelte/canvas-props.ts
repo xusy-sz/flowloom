@@ -69,11 +69,11 @@ export interface CanvasViewProps {
    * content 档细节卡；可编辑画布只走 `controller.lift(id)`。纯呈现旁挂：卡片
    * 不进图数据/undo/序列化/semanticHash/导出/挂载计数；liftedId 侧车在 controller。 */
   lift?: LiftProp;
-  /** 输入配置（票 02，spec §4.1——唯一新增的输入配置顶层 prop）：本票只有
-   * `keyboard.tabTraversal`——false 让 Tab/Shift+Tab 不消费、原生穿过画布；缺省
-   * true 逐字回到图序遍历。undefined=不碰条件槽；对象变更即写；卸载或回 undefined
-   * 恢复挂载前的条件值（不硬复位，不冲掉宿主手调 `commands.setCondition`）。
-   * 不持久化、不进图数据/undo/序列化/semanticHash；多画布各自解析。 */
+  /** 输入配置（票 02/04，spec §4.1——唯一新增的输入配置顶层 prop）：完整形状见
+   * `input-props.ts`（`CanvasInput` = `keyboard.tabTraversal` + `pointer.emptyDrag` /
+   * `boxModifier`）。undefined=不碰槽；子对象省略=该槽不写；对象变更即写；卸载或回
+   * undefined 恢复挂载前的值（不硬复位，不冲掉宿主手调）。不持久化、不进图数据/
+   * undo/序列化/semanticHash；多画布各自解析。 */
   input?: CanvasInput;
 }
 

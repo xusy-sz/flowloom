@@ -291,7 +291,7 @@ Default bindings: Delete / Escape (cancels gestures; with no gesture and no sele
 <CanvasView {controller} input={{ keyboard: { tabTraversal: false } }} />
 ```
 
-`input.keyboard.tabTraversal` is the Tab traversal switch; default `true`. With `false`, Tab/Shift+Tab are no longer consumed by the canvas and the browser's native tab order passes through (in-canvas controls/collapse buttons still stop there, then the canvas is left); `true` returns verbatim to graph-order traversal (selection and `aria-activedescendant` follow). Declarative semantics: omitting `input` leaves the controller slot untouched; a partial object only overrides the keys it names; unmounting or returning to `undefined` restores the pre-mount value (never clobbers a host's manual setting). Not persisted, never enters graph data/undo/serialization/`semanticHash`; each canvas resolves its own.
+`input.keyboard.tabTraversal` is the Tab traversal switch; default `true`. With `false`, Tab/Shift+Tab are no longer consumed by the canvas and the browser's native tab order passes through (in-canvas controls/collapse buttons still stop there, then the canvas is left); `true` returns verbatim to graph-order traversal (selection and `aria-activedescendant` follow). Declarative semantics: omitting `input` leaves the controller slot untouched; a partial object only overrides the keys it names; unmounting or returning to `undefined` restores the pre-mount value (never clobbers a host's manual setting). Omitting a sub-object (e.g. providing `keyboard` but not `pointer`) leaves that sub-object's slot unwritten (no-touch); with `pointer` present, unspecified keys resolve to defaults (`pointer: {}` means pan/ctrl, not previous values), while an omitted `keyboard.tabTraversal` leaves the condition slot untouched. Not persisted, never enters graph data/undo/serialization/`semanticHash`; each canvas resolves its own.
 
 **Pointer (`input.pointer`)**: the top-level mode for left-dragging from empty canvas (it only affects the route taken when the press starts on empty canvas; presses/drags on nodes, ports, edges, reroute dots, and groups behave exactly as before).
 
@@ -299,7 +299,7 @@ Default bindings: Delete / Escape (cancels gestures; with no gesture and no sele
 |---|---|---|
 | Plain left-drag from empty | Pan the canvas (same viewport-machine route as space/middle) | Box select |
 | Plain left-click on empty (total movement ≤3px) | Clear the selection | Clear the selection |
-| `boxModifier` (Ctrl by default) + drag empty | **Replace** box select (clears on press, empty base) | Additive box select |
+| `boxModifier` (Ctrl by default; ignored in box mode) + drag empty | **Replace** box select (clears on press, empty base) | Additive box select (Ctrl or Shift; `boxModifier` is ignored in this mode) |
 | Shift + drag empty | **Additive** box select (current selection as base) | Additive box select |
 | Middle-drag / space+drag | Pan | Pan |
 | Double-click empty | Node search panel | Node search panel |
@@ -356,6 +356,8 @@ The canvas root is a single-tab-stop `role="application"` region: the library ow
 
 `Shift+Esc` defaults to `fl:exit-canvas-backward` (exit backward): with an active gesture it is a no-op (it never steals gesture cancellation); with a selection it still exits and leaves the selection intact; key repeat is consumed without executing. Both exit commands are rebindable via `bind` / `unbind`, stay available in the read-only posture, and are no-ops when executed headlessly.
 
+**While the context menu is open**: plain Esc closes only the menu (no exit, no selection change); both exit commands (including `Shift+Esc`) are no-ops, so focus is never pulled out from under the menu.
+
 **Host rebind takeover**: rebinding plain Esc to any other command returns Esc entirely to the host — the three-layer exit no longer steps in. Unbinding without rebinding keeps the layered exit (the spec's "or the combo is unbound"). `Shift+Esc` and both exit commands are equally rebindable.
 
 **Upgrade note**: in 1.33.0, Esc with no gesture and no selection was a no-op; from this release it is a forward exit. Hosts that rely on the old no-op bind plain Esc to their own command (a no-op command works) to take full ownership.
@@ -383,7 +385,7 @@ The library ships no in-canvas "enter canvas" control — `role="application"` s
 <a href="#node-canvas" onclick={(event) => { event.preventDefault(); focusCanvas(); }}>
   Skip to node canvas
 </a>
-<button type="button" onclick={focusCanvas}>Enter canvas (Esc exits)</button>
+<button type="button" onclick={focusCanvas}>Enter canvas (Esc to exit)</button>
 <div id="node-canvas" bind:this={host}>
   <CanvasView {controller} />
 </div>
@@ -1216,8 +1218,8 @@ The full public surface of controller and CanvasView props (verified against the
 | Groups & layout | `toggleGroupSelection()` / `fitGroupsToContents()` / `alignSelection(axis)` / `distributeSelection(axis)` / `autoLayout(options?)` / `autoLayoutSelection(options?)` / `stackNodes(ids, options?)` |
 | Subgraphs | `convertSelectionToSubgraph()` / `enterSubgraph(id,fitSize?)` / `exitSubgraph(fitSize?)` / `navigateTo(path,fitSize?)` / `navigateBack()` |
 | Viewport (never in undo) | `setViewport(viewport)` / `fitView(width,height,margin?)` |
-| Input | `dispatchInput(event)` (normalized event, direct feed for headless) / `setInputPointer(pointer?)` / `getInputPointer()` (pointer-config slot; both resolved keys always present) |
-| Hit testing | `getContextHitAt(x,y)` (composite hit at a canvas-local screen point, same source as the context menu) |
+| Input | `dispatchInput(event)` (normalized event, direct feed for headless) |
+| Internal seam (not host config surface) | `setInputPointer` / `getInputPointer` / `getContextHitAt` - rendering-layer internals (animationDriver precedent); hosts configure pointer input via `CanvasView.input` |
 | Side declarations (zero snapshots, zero notifications) | `setNodeLocks(locks?)` / `setConnectionRules(rules?)` / `setEdgeShape(shape?)` |
 | Read-only posture | `setReadOnly(bool)` / `isReadOnly()` (a flip notifies exactly once; same value no notify) |
 | History | `undo()` / `redo()` |

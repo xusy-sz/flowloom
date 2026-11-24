@@ -119,8 +119,6 @@
     animation: () => animation,
     root: () => root,
   });
-  // svelte-ignore state_referenced_locally
-  const pointer = createCanvasPointer(controller, () => root);
   // 悬停 tooltip 接线（票 15 跟随件）：hover-tooltip 工具模块（title-edit 先例同款）
   // svelte-ignore state_referenced_locally
   const hoverTip = createHoverTooltip({
@@ -154,9 +152,11 @@
   // svelte-ignore state_referenced_locally
   const readOnlyView = createReadOnlyView(controller, place, titleEdit);
   // 输入配置声明式槽（票 02/04，input-view.svelte.ts）：挂载前条件值捕获+变更写入；
-  // 指针档同槽声明式绑定（data-fl-empty-drag 数据钩读反应式镜像）。
+  // 指针档同槽声明式绑定（`data-fl-empty-drag` 数据钩与指针路由同读镜像——复核 C）。
   // svelte-ignore state_referenced_locally
   const inputView = createInputView(controller);
+  // 画布根指针接线：第三参=指针配置 getter（与数据钩同源，路由不另读 controller 槽）。
+  const pointer = createCanvasPointer(controller, () => root, () => inputView.pointer);
   // 键盘桥（票 50）：隔离守卫→空格平移分流→命令键→机内派发的三道次序单点。
   const keys = createKeyboardBridge({ controller, machine: () => machine });
   // aria 面（票 50）：词表解析+activedescendant 跟随（图序末位锚点单源）。

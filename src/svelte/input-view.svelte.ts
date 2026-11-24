@@ -3,8 +3,10 @@
  * undefined 恢复**挂载前**的值（不是硬复位——不冲掉宿主手调）。
  * 两档：`keyboard.tabTraversal` → `tabTraversal` 条件（条件关=默认 Tab/Shift+Tab
  * 两条绑定不参与 match，绑定仍在表里）；`pointer` → controller 指针配置槽（票 04，
- * 空画布左键路由与 `data-fl-empty-drag` 数据钩读面）。两档各自记「写过」标记，
- * 卸载只恢复写过的槽。pointer 另暴露 `$state` 反应式镜像供组件模板读。 */
+ * `data-fl-empty-drag` 数据钩与空画布左键路由同读的配置面）。两档共用声明式槽
+ * 骨架（复核 K：挂载前值捕获+「写过」标记），卸载只恢复写过的槽。pointer 另暴露
+ * `$state` 反应式镜像供组件模板与路由 getter 读（镜像更新点在写回调内，不藏进
+ * 骨架）。 */
 import { onDestroy } from 'svelte';
 import { TAB_TRAVERSAL_CONDITION } from '../kernel/index';
 import { resolveInputPointer } from './input-props';
@@ -30,6 +32,32 @@ interface PointerBinding extends SlotBinding {
   readonly current: ResolvedInputPointer;
 }
 
+/** 声明式槽骨架：undefined=不表态（没写过就不反写，避免冲掉宿主手调）；写过则
+ * 写回挂载前值。值→写的映射归各档（条件/指针槽）。 */
+interface DeclarativeSlot<T> {
+  bind(value: T | undefined): void;
+  restore(): void;
+}
+
+function createDeclarativeSlot<T>(initial: T, write: (value: T) => void): DeclarativeSlot<T> {
+  let wrote = false;
+  return {
+    bind(value) {
+      if (value === undefined) {
+        if (!wrote) return;
+        wrote = false;
+        write(initial);
+        return;
+      }
+      wrote = true;
+      write(value);
+    },
+    restore() {
+      if (wrote) write(initial);
+    },
+  };
+}
+
 export function createInputView(host: KeyboardHost & PointerHost): InputView {
   const keyboard = createKeyboardBinding(host);
   const pointer = createPointerBinding(host);
@@ -48,51 +76,35 @@ export function createInputView(host: KeyboardHost & PointerHost): InputView {
   };
 }
 
-/** 键盘档：条件值挂载前捕获+「写过」标记（没写过就不反写，避免冲掉宿主手调）。 */
+/** 键盘档：条件值经骨架声明式绑定（未给 tabTraversal=不碰条件槽）。 */
 function createKeyboardBinding(host: KeyboardHost): SlotBinding {
-  const initial = host.commands.isConditionEnabled(TAB_TRAVERSAL_CONDITION);
-  let wrote = false;
+  const slot = createDeclarativeSlot(
+    host.commands.isConditionEnabled(TAB_TRAVERSAL_CONDITION),
+    (enabled) => host.commands.setCondition(TAB_TRAVERSAL_CONDITION, enabled),
+  );
   return {
-    bind(input) {
-      const tabTraversal = input?.keyboard?.tabTraversal;
-      if (tabTraversal === undefined) {
-        if (!wrote) return;
-        wrote = false;
-        host.commands.setCondition(TAB_TRAVERSAL_CONDITION, initial);
-        return;
-      }
-      wrote = true;
-      host.commands.setCondition(TAB_TRAVERSAL_CONDITION, tabTraversal);
-    },
-    restore() {
-      if (wrote) host.commands.setCondition(TAB_TRAVERSAL_CONDITION, initial);
-    },
+    bind: (input) => slot.bind(input?.keyboard?.tabTraversal),
+    restore: slot.restore,
   };
 }
 
-/** 指针档同款语义；部分对象写解析值（未指定键取缺省，不沿用旧值），镜像随写更新。 */
+/** 指针档同款骨架；部分对象写解析值（未指定键取缺省，不沿用旧值）。写回调同步
+ * 更新 `$state` 镜像——模板与路由 getter 读同一份反应式值。 */
 function createPointerBinding(host: PointerHost): PointerBinding {
   const initial = host.getInputPointer();
-  let wrote = false;
   let current = $state<ResolvedInputPointer>(initial);
+  const slot = createDeclarativeSlot(initial, (value: ResolvedInputPointer) => {
+    host.setInputPointer(value);
+    current = host.getInputPointer();
+  });
   return {
     get current() {
       return current;
     },
     bind(input) {
-      if (input?.pointer === undefined) {
-        if (!wrote) return;
-        wrote = false;
-        host.setInputPointer(initial);
-        current = host.getInputPointer();
-        return;
-      }
-      wrote = true;
-      host.setInputPointer(resolveInputPointer(input.pointer));
-      current = host.getInputPointer();
+      const pointer = input?.pointer;
+      slot.bind(pointer === undefined ? undefined : resolveInputPointer(pointer));
     },
-    restore() {
-      if (wrote) host.setInputPointer(initial);
-    },
+    restore: slot.restore,
   };
 }

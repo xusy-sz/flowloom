@@ -3,7 +3,8 @@
  * 只留 runes 与模板（后续 input/出口命令在此加线）。 */
 import type { CanvasController } from './controller';
 import { BUILTIN_COMMANDS } from './command-actions';
-import { focusOutsideCanvas, hasActiveCanvasGesture } from './canvas-focus';
+import { focusOutsideCanvas } from './canvas-focus';
+import { canvasGestureActive } from './canvas-gesture';
 import { copyToSystemClipboard, pasteFromSystemClipboard } from './clipboard';
 import type { NodePlacement } from './placement.svelte';
 
@@ -36,17 +37,20 @@ export function attachCommandRunners(
 
 /** 出口命令的渲染层覆写（票 03）：DOM 焦点移出画布（向前/向后）。有在途手势
  * （选区框/拖、连线、reroute）时 no-op——手势取消仍归 Esc 既有取消路，出口不抢；
- * 只读姿态不拦（出口是导航，spec §4.3）。root getter 事件时取值（挂载/换代安全）。 */
+ * 右键菜单开面期同样 no-op（复核 B：Shift+Esc 不得把焦点从菜单下抽走）；只读姿态
+ * 不拦（出口是导航，spec §4.3）。root getter 事件时取值（挂载/换代安全）。 */
 export function attachExitRunners(
   controller: CanvasController,
   root: () => HTMLElement | undefined,
 ): void {
+  const blocked = (): boolean =>
+    canvasGestureActive(controller) || controller.getContextMenuState() !== undefined;
   controller.commands.setRunner(BUILTIN_COMMANDS.exitCanvas, () => {
-    if (hasActiveCanvasGesture(controller)) return;
+    if (blocked()) return;
     focusOutsideCanvas(root(), 'forward');
   });
   controller.commands.setRunner(BUILTIN_COMMANDS.exitCanvasBackward, () => {
-    if (hasActiveCanvasGesture(controller)) return;
+    if (blocked()) return;
     focusOutsideCanvas(root(), 'backward');
   });
 }

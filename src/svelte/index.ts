@@ -32,13 +32,7 @@ export {
 export type { FitSize } from './subgraph-navigation';
 export type { CommandActions, CommandHost } from './command-actions';
 export { BUILTIN_COMMANDS, KEYBOARD_ZOOM_FACTOR, TAB_TRAVERSAL_CONDITION } from './command-actions';
-export type {
-  CanvasInput,
-  CanvasInputKeyboard,
-  CanvasInputPointer,
-  ResolvedInputPointer,
-} from './input-props';
-export { DEFAULT_INPUT_POINTER, resolveInputPointer } from './input-props';
+export type { CanvasInput, CanvasInputKeyboard, CanvasInputPointer } from './input-props';
 export type { WidgetComponent, WidgetComponentProps } from './widgets';
 export type { NodeComponent, NodeContentProps } from './node-components';
 export type { NodeState } from './node-states';

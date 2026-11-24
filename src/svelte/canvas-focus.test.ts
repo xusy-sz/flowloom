@@ -5,7 +5,8 @@
 // 两侧皆无 root.blur()。正 tabindex 不重排、不穿 shadow DOM。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CanvasController } from './controller';
-import { focusOutsideCanvas, hasActiveCanvasGesture } from './canvas-focus';
+import { focusOutsideCanvas } from './canvas-focus';
+import { canvasGestureActive, pointerGestureActive } from './canvas-gesture';
 
 const active = (): Element | null => document.activeElement;
 
@@ -91,24 +92,36 @@ describe('焦点行走方向（票 03）', () => {
 });
 
 describe('在途手势判定（票 03——出口 no-op 与 Esc 分层的共判据）', () => {
-  /** 三机状态桩（只供 hasActiveCanvasGesture 读 gesture.kind）。 */
+  /** 三机状态桩（只供手势谓词读 gesture.kind / panning）。 */
   function machine(kind: string): { gesture: { kind: string } } {
     return { gesture: { kind } };
   }
-  function fake(selection: string, link: string, reroute: string): CanvasController {
+  function fake(
+    selection: string,
+    link: string,
+    reroute: string,
+    panning = false,
+  ): CanvasController {
     return {
       getSelectionState: () => machine(selection),
       getLinkState: () => machine(link),
       getRerouteState: () => machine(reroute),
+      getViewportMachineState: () => ({ panning }),
     } as unknown as CanvasController;
   }
 
   it('选区框/拖、连线、reroute 任一非 idle 即真；全 idle 假', () => {
-    expect(hasActiveCanvasGesture(fake('idle', 'idle', 'idle'))).toBe(false);
-    expect(hasActiveCanvasGesture(fake('box', 'idle', 'idle'))).toBe(true);
-    expect(hasActiveCanvasGesture(fake('drag', 'idle', 'idle'))).toBe(true);
-    expect(hasActiveCanvasGesture(fake('idle', 'drag', 'idle'))).toBe(true);
-    expect(hasActiveCanvasGesture(fake('idle', 'idle', 'drag'))).toBe(true);
+    expect(canvasGestureActive(fake('idle', 'idle', 'idle'))).toBe(false);
+    expect(canvasGestureActive(fake('box', 'idle', 'idle'))).toBe(true);
+    expect(canvasGestureActive(fake('drag', 'idle', 'idle'))).toBe(true);
+    expect(canvasGestureActive(fake('idle', 'drag', 'idle'))).toBe(true);
+    expect(canvasGestureActive(fake('idle', 'idle', 'drag'))).toBe(true);
+  });
+
+  it('pointerGestureActive 另含镜头平移（空白拖动路由让位判据）', () => {
+    expect(pointerGestureActive(fake('idle', 'idle', 'idle'))).toBe(false);
+    expect(pointerGestureActive(fake('idle', 'idle', 'idle', true))).toBe(true);
+    expect(pointerGestureActive(fake('box', 'idle', 'idle'))).toBe(true);
   });
 });
 

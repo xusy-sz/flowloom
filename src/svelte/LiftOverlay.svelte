@@ -14,6 +14,7 @@
    * （`prefix`，不与节点 id 前缀共享命名空间）。
    * 宿主内容组件的可聚焦元素是其自己的责任；shadow DOM 不在焦点收集面。 */
   import type { LiftView } from './lift-view.svelte';
+  import { FOCUSABLE_SELECTOR } from './focusable';
   import { satelliteIsolation } from './satellite';
 
   let { liftView, prefix }: { liftView: LiftView; prefix: string } = $props();
@@ -24,23 +25,9 @@
   /** 上次聚焦代次（数据更新/几何重算不重聚焦；换节点/重开才进焦点）。 */
   let focusedEpoch = -1;
 
-  const FOCUSABLE = [
-    'a[href]',
-    'area[href]',
-    'button:not([disabled])',
-    'input:not([disabled])',
-    'select:not([disabled])',
-    'textarea:not([disabled])',
-    'iframe',
-    'object',
-    'embed',
-    '[contenteditable="true"]',
-    '[tabindex]:not([tabindex="-1"])',
-  ].join(',');
-
   function focusables(): HTMLElement[] {
     if (cardEl === undefined) return [];
-    return [...cardEl.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    return [...cardEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)].filter(
       (el) => el.getAttribute('aria-hidden') !== 'true',
     );
   }
