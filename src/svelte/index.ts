@@ -31,7 +31,8 @@ export {
 } from './dragdrop';
 export type { FitSize } from './subgraph-navigation';
 export type { CommandActions, CommandHost } from './command-actions';
-export { BUILTIN_COMMANDS, KEYBOARD_ZOOM_FACTOR } from './command-actions';
+export { BUILTIN_COMMANDS, KEYBOARD_ZOOM_FACTOR, TAB_TRAVERSAL_CONDITION } from './command-actions';
+export type { CanvasInput, CanvasInputKeyboard } from './input-props';
 export type { WidgetComponent, WidgetComponentProps } from './widgets';
 export type { NodeComponent, NodeContentProps } from './node-components';
 export type { NodeState } from './node-states';

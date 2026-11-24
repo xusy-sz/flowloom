@@ -22,12 +22,18 @@ export interface KeyCombo {
   shift: boolean;
 }
 
+/** Tab 遍历条件名（票 02）：默认 Tab/Shift+Tab 两条绑定携带；宿主经
+ * setCondition 翻转即可——常量导出避免手写字符串。 */
+export const TAB_TRAVERSAL_CONDITION = 'tabTraversal';
+
 /** 键位绑定：组合键→命令 id（同一命令可绑多组合键；同组合键同作用域唯一——
- * 后绑覆写=宿主换键位单点）。 */
+ * 后绑覆写=宿主换键位单点）。condition=生效条件名（缺省恒生效；条件关闭时
+ * 绑定仍在表里、可序列化，但不参与 match——票 02）。 */
 export interface KeyBinding {
   combo: KeyCombo;
   commandId: string;
   scope: KeyBindingScope;
+  condition?: string;
 }
 
 /** 命令记录：可执行体是注入闭包（内建命令闭包门面方法、宿主命令闭包宿主逻辑），
@@ -47,8 +53,13 @@ export interface CommandTable {
   /** 声明/改写绑定（同组合键+作用域=覆写——换键语义单点）。 */
   bind(binding: KeyBinding): void;
   unbind(combo: KeyCombo, scope: KeyBindingScope): void;
-  /** 精确匹配（修饰位逐位比对；未命中 undefined）。 */
+  /** 精确匹配（修饰位逐位比对；条件关闭的绑定跳过；未命中 undefined）。 */
   match(combo: KeyCombo, scope: KeyBindingScope): KeyBinding | undefined;
+  /** 条件生效开关（票 02）：条件名→布尔旁挂映射，**缺省全开**（未被显式关闭
+   * 的条件名视为生效，含宿主自定义条件名）。只影响 match，不动绑定表。 */
+  setCondition(name: string, enabled: boolean): void;
+  /** 条件当前是否生效（未显式关闭=true）。 */
+  isConditionEnabled(name: string): boolean;
   bindings(): KeyBinding[];
 }
 
@@ -58,6 +69,8 @@ export function createCommandTable(
 ): CommandTable {
   const commands = new Map<string, CommandRecord>();
   const byCombo = new Map<string, KeyBinding>();
+  /** 条件名→生效布尔（票 02）：空映射=全开；显式 false 才算关闭。 */
+  const conditions = new Map<string, boolean>();
   for (const command of initialCommands) commands.set(command.id, command);
   for (const binding of initialBindings) byCombo.set(comboKey(binding), binding);
   return {
@@ -77,7 +90,13 @@ export function createCommandTable(
       byCombo.delete(comboKey({ combo, scope }));
     },
     match(combo, scope) {
-      return byCombo.get(comboKey({ combo, scope }));
+      return matchBinding(byCombo, conditions, combo, scope);
+    },
+    setCondition(name, enabled) {
+      conditions.set(name, enabled);
+    },
+    isConditionEnabled(name) {
+      return conditions.get(name) !== false;
     },
     bindings() {
       return [...byCombo.values()].map((binding) => ({ ...binding, combo: { ...binding.combo } }));
@@ -87,6 +106,21 @@ export function createCommandTable(
 
 function comboKey({ combo, scope }: Pick<KeyBinding, 'combo' | 'scope'>): string {
   return `${scope}|${combo.key}|${combo.ctrl}|${combo.alt}|${combo.shift}`;
+}
+
+/** 条件感知匹配（票 02）：命中组合键后，条件显式关闭的绑定视为未命中——绑定仍在
+ * 表里、可序列化；未声明的条件名恒开（含宿主自定义名）。 */
+function matchBinding(
+  byCombo: ReadonlyMap<string, KeyBinding>,
+  conditions: ReadonlyMap<string, boolean>,
+  combo: KeyCombo,
+  scope: KeyBindingScope,
+): KeyBinding | undefined {
+  const binding = byCombo.get(comboKey({ combo, scope }));
+  if (binding?.condition !== undefined && conditions.get(binding.condition) === false) {
+    return undefined;
+  }
+  return binding;
 }
 
 /** 归一化键序列：内核事件域（key+规范修饰集）→组合键域（ctrl|meta 合并主修饰、
@@ -167,11 +201,13 @@ export const DEFAULT_KEY_BINDINGS: readonly KeyBinding[] = [
     combo: { key: 'tab', ctrl: false, alt: false, shift: false },
     commandId: 'fl:select-next',
     scope: 'canvas',
+    condition: TAB_TRAVERSAL_CONDITION,
   },
   {
     combo: { key: 'tab', ctrl: false, alt: false, shift: true },
     commandId: 'fl:select-prev',
     scope: 'canvas',
+    condition: TAB_TRAVERSAL_CONDITION,
   },
   {
     combo: { key: 'arrowup', ctrl: false, alt: false, shift: false },
@@ -250,6 +286,8 @@ interface StoredBinding {
   shift?: boolean;
   commandId: string;
   scope?: KeyBindingScope;
+  /** 生效条件名（票 02 加性可选字段；旧档无此项照常解析）。 */
+  condition?: string;
 }
 
 interface StoredDoc {
@@ -267,6 +305,8 @@ export function serializeKeyBindings(bindings: readonly KeyBinding[]): string {
       shift: b.combo.shift,
       commandId: b.commandId,
       scope: b.scope,
+      // condition 缺省时 JSON.stringify 自动省略字段（旧宿主/旧档无感）
+      condition: b.condition,
     })),
   };
   return JSON.stringify(doc);
@@ -296,17 +336,33 @@ export function parseKeyBindings(text: string): KeyBinding[] | undefined {
 function reviveBinding(raw: unknown): KeyBinding | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined;
   const entry = raw as Partial<StoredBinding>;
-  if (typeof entry.key !== 'string' || entry.key === '') return undefined;
-  if (typeof entry.commandId !== 'string' || entry.commandId === '') return undefined;
-  if (entry.scope !== undefined && entry.scope !== 'canvas') return undefined;
+  if (!hasRequiredFields(entry)) return undefined; // 空 key/非串键/缺命令 id
+  if (!hasValidOptionalFields(entry)) return undefined; // 未知作用域/坏条件名
   if (!validFlags(entry)) return undefined; // 修饰位类型坏=条目丢（静默折 false 会错绑键）
   const combo: KeyCombo = {
-    key: entry.key.toLowerCase(),
+    key: entry.key!.toLowerCase(),
     ctrl: flag(entry.ctrl),
     alt: flag(entry.alt),
     shift: flag(entry.shift),
   };
-  return { combo, commandId: entry.commandId, scope: 'canvas' };
+  const binding: KeyBinding = { combo, commandId: entry.commandId!, scope: 'canvas' };
+  if (entry.condition !== undefined) binding.condition = entry.condition;
+  return binding;
+}
+
+/** 条目必填面（票 02 抽件守复杂度）：key/commandId 均为非空串。 */
+function hasRequiredFields(entry: Partial<StoredBinding>): boolean {
+  return nonEmptyString(entry.key) && nonEmptyString(entry.commandId);
+}
+
+/** 条目可选面（票 02 抽件守复杂度）：scope 仅 'canvas'；condition 在场须非空串。 */
+function hasValidOptionalFields(entry: Partial<StoredBinding>): boolean {
+  if (entry.scope !== undefined && entry.scope !== 'canvas') return false;
+  return entry.condition === undefined || nonEmptyString(entry.condition);
+}
+
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value !== '';
 }
 
 /** 修饰位三 Flag：缺省容忍（折 false），在场必须布尔——类型坏整条丢弃。 */

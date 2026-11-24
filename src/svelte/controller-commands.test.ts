@@ -4,6 +4,7 @@
 // 存档往返经门面。
 import { describe, expect, it, vi } from 'vitest';
 import {
+  TAB_TRAVERSAL_CONDITION,
   addNode,
   createGraph,
   parseKeyBindings,
@@ -219,6 +220,50 @@ describe('绑定改写与存档经门面', () => {
     const revived = parseKeyBindings(text)!;
     expect(revived.length).toBe(controller.commands.bindings().length);
     expect(revived.some((b) => b.commandId === 'fl:undo')).toBe(true);
+  });
+});
+
+describe('条件绑定经门面（票 02）', () => {
+  it('setCondition/isConditionEnabled + bind 第四参 condition：开关只拦匹配，executeCommand 恒可用', () => {
+    const controller = controllerWith(['a', 'b']);
+    const run = vi.fn();
+    controller.commands.register({ id: 'host:ping', label: '宿主命令', run });
+    controller.commands.bind(
+      { key: 'p', ctrl: true, alt: true, shift: false },
+      'host:ping',
+      'canvas',
+      'host:mode',
+    );
+    const ping = { key: 'p', ctrl: true, alt: true, shift: false };
+    expect(controller.commands.isConditionEnabled('host:mode')).toBe(true); // 自定义条件缺省开
+    expect(controller.commands.match(ping)?.commandId).toBe('host:ping');
+    controller.commands.setCondition('host:mode', false);
+    expect(controller.commands.isConditionEnabled('host:mode')).toBe(false);
+    expect(controller.commands.match(ping)).toBeUndefined();
+    const conditioned = controller.commands.bindings().find((b) => b.commandId === 'host:ping');
+    expect(conditioned?.condition).toBe('host:mode'); // bindings() 仍列条件
+    expect(controller.commands.executeCommand('host:ping')).toBe(true); // 命令存在性不受条件影响
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('默认 Tab 两条走门面条件：关闭后 match 不着、executeCommand 照跑；无 condition 绑定照常', () => {
+    const controller = controllerWith(['a', 'b']);
+    const tab = { key: 'tab', ctrl: false, alt: false, shift: false };
+    expect(controller.commands.match(tab)?.condition).toBe(TAB_TRAVERSAL_CONDITION);
+    expect(controller.commands.bindings().filter((b) => b.combo.key === 'tab')).toHaveLength(2);
+    controller.commands.setCondition(TAB_TRAVERSAL_CONDITION, false);
+    expect(controller.commands.match(tab)).toBeUndefined();
+    expect([...controller.getSelectionState().selected]).toEqual([]);
+    expect(controller.commands.executeCommand('fl:select-next')).toBe(true); // 程序化仍可用
+    expect([...controller.getSelectionState().selected]).toEqual(['a']);
+    controller.commands.bind(
+      { key: 'p', ctrl: false, alt: true, shift: false },
+      'host:plain',
+      'canvas',
+    );
+    expect(
+      controller.commands.match({ key: 'p', ctrl: false, alt: true, shift: false })?.condition,
+    ).toBeUndefined(); // 无 condition=恒生效
   });
 });
 
