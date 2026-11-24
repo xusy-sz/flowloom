@@ -313,6 +313,8 @@ Default bindings: Delete / Escape (cancels gestures; with no gesture and no sele
 - `emptyDrag` defaults to `'pan'`; `'box'` returns verbatim to 1.33.0 (`boxModifier` is ignored in that mode).
 - `boxModifier` defaults to `'ctrl'`, with `'meta'` / `'alt'` available. On macOS, Ctrl+left is commonly treated as a right-click by the system — use `boxModifier: 'meta'` when box select is needed.
 - A press on empty released within 3px of total movement is a click: it clears the selection and never pans. More than 3px starts panning. Two ≤3px clicks never pan, and native double-click still opens search.
+- Upgrade migration: hosts that pass no `input.pointer` get the new `emptyDrag:'pan'` default; to keep 1.33.0's plain-drag box select verbatim, set `emptyDrag:'box'` explicitly (`boxModifier` is ignored in that mode).
+- Read-only: panning, box select, and click-to-clear all keep working (selection is interaction state, not a graph write); empty-canvas dragging performs zero graph writes and zero snapshots.
 - Touch: no modifiers, so the default is panning; hosts that need box selection on touch set `emptyDrag:'box'` (no touch-specific gestures or two-finger pan in this release).
 - Cursor hook: the canvas root carries `data-fl-empty-drag="pan"` **only** in that mode, for host CSS; the library does not force a canvas-wide `cursor: grab` (node/edge/group semantics differ and would mislead) and keeps the existing `.fl-panning` `grabbing` during a drag.
 - Same declarative semantics as `input.keyboard`: omitting it leaves the slot untouched; a partial object only overrides the keys it names (**unspecified keys take defaults, not previous values**); unmounting or returning to `undefined` restores the pre-mount value; multiple canvases resolve independently.
@@ -355,6 +357,8 @@ The canvas root is a single-tab-stop `role="application"` region: the library ow
 `Shift+Esc` defaults to `fl:exit-canvas-backward` (exit backward): with an active gesture it is a no-op (it never steals gesture cancellation); with a selection it still exits and leaves the selection intact; key repeat is consumed without executing. Both exit commands are rebindable via `bind` / `unbind`, stay available in the read-only posture, and are no-ops when executed headlessly.
 
 **Host rebind takeover**: rebinding plain Esc to any other command returns Esc entirely to the host — the three-layer exit no longer steps in. Unbinding without rebinding keeps the layered exit (the spec's "or the combo is unbound"). `Shift+Esc` and both exit commands are equally rebindable.
+
+**Upgrade note**: in 1.33.0, Esc with no gesture and no selection was a no-op; from this release it is a forward exit. Hosts that rely on the old no-op bind plain Esc to their own command (a no-op command works) to take full ownership.
 
 **Exit target and limits**: in the canvas's owning document, take the first focusable element after/before the canvas in DOM order (same focusable vocabulary as the lift card), skipping the canvas root and its subtree plus `aria-hidden="true"` / `inert` regions; if that direction has none, try the opposite; if neither exists, focus returns to the body. Limits: positive `tabindex` is not reordered (DOM order, not tabindex value order) and shadow DOM is not pierced; targets scroll into view with the browser's default behavior.
 
@@ -1212,7 +1216,8 @@ The full public surface of controller and CanvasView props (verified against the
 | Groups & layout | `toggleGroupSelection()` / `fitGroupsToContents()` / `alignSelection(axis)` / `distributeSelection(axis)` / `autoLayout(options?)` / `autoLayoutSelection(options?)` / `stackNodes(ids, options?)` |
 | Subgraphs | `convertSelectionToSubgraph()` / `enterSubgraph(id,fitSize?)` / `exitSubgraph(fitSize?)` / `navigateTo(path,fitSize?)` / `navigateBack()` |
 | Viewport (never in undo) | `setViewport(viewport)` / `fitView(width,height,margin?)` |
-| Input | `dispatchInput(event)` (normalized event, direct feed for headless) |
+| Input | `dispatchInput(event)` (normalized event, direct feed for headless) / `setInputPointer(pointer?)` / `getInputPointer()` (pointer-config slot; both resolved keys always present) |
+| Hit testing | `getContextHitAt(x,y)` (composite hit at a canvas-local screen point, same source as the context menu) |
 | Side declarations (zero snapshots, zero notifications) | `setNodeLocks(locks?)` / `setConnectionRules(rules?)` / `setEdgeShape(shape?)` |
 | Read-only posture | `setReadOnly(bool)` / `isReadOnly()` (a flip notifies exactly once; same value no notify) |
 | History | `undo()` / `redo()` |
@@ -1302,7 +1307,7 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 | `selection.html` | host reactive wiring: $selection sidebar following + emission discipline |
 | `custom-widget.html` | custom widgets for complex structures: register → render → edit write-back |
 | `content-nodes.html` | rich content nodes: fixed-size image preview + grid view resized via applyExternal |
-| `a11y.html` | the a11y keyboard face + aria readouts |
+| `a11y.html` | the a11y keyboard face + aria readouts + Tab traversal switch + pointer pan/box modes |
 | `edge-shapes.html` | the four edge shapes compared + registry per-type override |
 | `edge-jump.html` | cross-over bridges: crossing arcs + switch comparison |
 | `cull.html` | viewport-culling pressure page: 5000 nodes + cull switch + keep-ring slider + zoom + mounted/frame-time readouts |

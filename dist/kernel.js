@@ -3147,9 +3147,14 @@ function packLayer(source, nodes, row, lr) {
 }
 //#endregion
 //#region src/kernel/commands.ts
+/** Tab 遍历条件名（票 02）：默认 Tab/Shift+Tab 两条绑定携带；宿主经
+* setCondition 翻转即可——常量导出避免手写字符串。 */
+var TAB_TRAVERSAL_CONDITION = "tabTraversal";
 function createCommandTable(initialCommands = [], initialBindings = []) {
 	const commands = /* @__PURE__ */ new Map();
 	const byCombo = /* @__PURE__ */ new Map();
+	/** 条件名→生效布尔（票 02）：空映射=全开；显式 false 才算关闭。 */
+	const conditions = /* @__PURE__ */ new Map();
 	for (const command of initialCommands) commands.set(command.id, command);
 	for (const binding of initialBindings) byCombo.set(comboKey(binding), binding);
 	return {
@@ -3172,10 +3177,13 @@ function createCommandTable(initialCommands = [], initialBindings = []) {
 			}));
 		},
 		match(combo, scope) {
-			return byCombo.get(comboKey({
-				combo,
-				scope
-			}));
+			return matchBinding(byCombo, conditions, combo, scope);
+		},
+		setCondition(name, enabled) {
+			conditions.set(name, enabled);
+		},
+		isConditionEnabled(name) {
+			return conditions.get(name) !== false;
 		},
 		bindings() {
 			return [...byCombo.values()].map((binding) => ({
@@ -3187,6 +3195,16 @@ function createCommandTable(initialCommands = [], initialBindings = []) {
 }
 function comboKey({ combo, scope }) {
 	return `${scope}|${combo.key}|${combo.ctrl}|${combo.alt}|${combo.shift}`;
+}
+/** 条件感知匹配（票 02）：命中组合键后，条件显式关闭的绑定视为未命中——绑定仍在
+* 表里、可序列化；未声明的条件名恒开（含宿主自定义名）。 */
+function matchBinding(byCombo, conditions, combo, scope) {
+	const binding = byCombo.get(comboKey({
+		combo,
+		scope
+	}));
+	if (binding?.condition !== void 0 && conditions.get(binding.condition) === false) return;
+	return binding;
 }
 /** 归一化键序列：内核事件域（key+规范修饰集）→组合键域（ctrl|meta 合并主修饰、
 * 键名小写化——渲染层从 DOM 事件归一后经此单点入组合键域）。 */
@@ -3223,6 +3241,16 @@ var DEFAULT_KEY_BINDINGS = [
 			shift: false
 		},
 		commandId: "fl:cancel-gesture",
+		scope: "canvas"
+	},
+	{
+		combo: {
+			key: "escape",
+			ctrl: false,
+			alt: false,
+			shift: true
+		},
+		commandId: "fl:exit-canvas-backward",
 		scope: "canvas"
 	},
 	{
@@ -3323,7 +3351,8 @@ var DEFAULT_KEY_BINDINGS = [
 			shift: false
 		},
 		commandId: "fl:select-next",
-		scope: "canvas"
+		scope: "canvas",
+		condition: TAB_TRAVERSAL_CONDITION
 	},
 	{
 		combo: {
@@ -3333,7 +3362,8 @@ var DEFAULT_KEY_BINDINGS = [
 			shift: true
 		},
 		commandId: "fl:select-prev",
-		scope: "canvas"
+		scope: "canvas",
+		condition: TAB_TRAVERSAL_CONDITION
 	},
 	{
 		combo: {
@@ -3477,7 +3507,8 @@ function serializeKeyBindings(bindings) {
 			alt: b.combo.alt,
 			shift: b.combo.shift,
 			commandId: b.commandId,
-			scope: b.scope
+			scope: b.scope,
+			condition: b.condition
 		}))
 	};
 	return JSON.stringify(doc);
@@ -3505,11 +3536,10 @@ function parseKeyBindings(text) {
 function reviveBinding(raw) {
 	if (typeof raw !== "object" || raw === null) return void 0;
 	const entry = raw;
-	if (typeof entry.key !== "string" || entry.key === "") return void 0;
-	if (typeof entry.commandId !== "string" || entry.commandId === "") return void 0;
-	if (entry.scope !== void 0 && entry.scope !== "canvas") return void 0;
+	if (!hasRequiredFields(entry)) return void 0;
+	if (!hasValidOptionalFields(entry)) return void 0;
 	if (!validFlags(entry)) return void 0;
-	return {
+	const binding = {
 		combo: {
 			key: entry.key.toLowerCase(),
 			ctrl: flag(entry.ctrl),
@@ -3519,6 +3549,20 @@ function reviveBinding(raw) {
 		commandId: entry.commandId,
 		scope: "canvas"
 	};
+	if (entry.condition !== void 0) binding.condition = entry.condition;
+	return binding;
+}
+/** 条目必填面（票 02 抽件守复杂度）：key/commandId 均为非空串。 */
+function hasRequiredFields(entry) {
+	return nonEmptyString(entry.key) && nonEmptyString(entry.commandId);
+}
+/** 条目可选面（票 02 抽件守复杂度）：scope 仅 'canvas'；condition 在场须非空串。 */
+function hasValidOptionalFields(entry) {
+	if (entry.scope !== void 0 && entry.scope !== "canvas") return false;
+	return entry.condition === void 0 || nonEmptyString(entry.condition);
+}
+function nonEmptyString(value) {
+	return typeof value === "string" && value !== "";
 }
 /** 修饰位三 Flag：缺省容忍（折 false），在场必须布尔——类型坏整条丢弃。 */
 function validFlags(entry) {
@@ -4532,4 +4576,4 @@ function partialEdgePoints(a, b, shape, t) {
 	return prefixPolyline(shapePolyline(a, b, shape, PARTIAL_BEZIER_SAMPLES), t);
 }
 //#endregion
-export { ANIMATION_CONFIG_VERSION, ANIMATION_DEFAULTS, ANIM_EASING, AUTO_LAYOUT_GAP_X, AUTO_LAYOUT_GAP_Y, CLIPBOARD_FORMAT_VERSION, COLLECTION_KEYS, DEFAULT_EDGE_SHAPE, DEFAULT_KEY_BINDINGS, DEFAULT_VIEWPORT_LIMITS, EDGE_CULL_PAD_PX, EDGE_SHAPES, EXTERNAL_PLACE_GAP, FIT_VIEW_MARGIN, GROUP_ID_PREFIX, GROUP_PADDING, INPUT_EVENT_CONTRACT_VERSION, KEYBINDINGS_DOC_VERSION, KEYBOARD_PAN_STEP_PX, LINK_EDGE_ID_PREFIX, LOD_DEFAULT_LOW_BELOW_SCALE, LOD_DEFAULT_MID_BELOW_SCALE, NODE_DEFAULT_HEIGHT, NODE_DEFAULT_WIDTH, NODE_HEADER_HEIGHT, PASTE_OFFSET_PX, PORT_HIT_RADIUS, PORT_ROW_HEIGHT, REROUTE_HIT_RADIUS, SUBGRAPH_ID_PREFIX, SUBGRAPH_INPUT_TYPE_ID, SUBGRAPH_OUTPUT_TYPE_ID, SUBGRAPH_PORT_ROW, SUBGRAPH_TYPE_ID, TITLE_DATA_KEY, VIEWPORT_MEMORY_CAPACITY, WHEEL_ZOOM_RATE, WIDGET_BLOCK_TAIL, WIDGET_COLLAPSED_HEIGHT, WIDGET_MIN_WIDTH, WIDGET_ROW_HEIGHT, WIDGET_TEXTAREA_ROWS, addEdge, addNode, alignNodes, applyExternalChangeSet, assertChangeSet, assertEdgeChange, assertGroupChange, assertNodeChange, autoLayoutNodes, bezierPointAt, boxRect, centerViewportOn, clampNavPath, clipboardFromSelection, compatiblePortOn, compileEntryTimeline, containerViewAt, convertSelectionToSubgraph, createCommandTable, createGraph, createNodeRegistry, createSnapshotStore, createViewportMemory, dataEquals, deletableIds, diffExternalGraph, displayNodeTitle, distributeNodes, edgeArrowDirection, edgeById, edgeIdOf, edgeShapeOf, edgeWaypoints, effectiveNodeDef, entryCameraViewport, entryOffsetVector, exportBounds, externalNode, firstAllowedPortOn, fitGroupToContents, fitSelectedGroupsToContents, fitView, fromUiFormat, globalEdgeIds, globalNodeIds, graphBounds, graphToScreen, groupById, groupContainingAll, groupIdOf, groupNodes, hasEdgeBetween, hitTestEdgePath, hitTestGroup, hitTestNode, hitTestPort, hitTestReroutePoint, initialLinkMachineState, initialRerouteMachineState, initialSelectionMachineState, initialViewportMachineState, insertReroute, isEdgeFrozen, isEdgeShape, isNodeLocked, isNodeLockedById, isPlainObject, isReservedNode, keyComboFrom, linkControlPoints, linkDropAllowed, linkDropCompatible, moveNode, moveNodes, moveNodesTo, moveReroute, nextEdgeSeq, nextGroupSeq, nodeById, nodeCategoryColor, nodeChrome, nodeContentSize, nodeCustomTitle, nodePorts, nodeRect, nodeRectsOf, nodeSize, nodeWidgets, nodesBounding, nodesIntersectingRect, panBy, parseClipboard, parseKeyBindings, partialEdgePoints, pasteClipboard, pastedAt, portAnchor, portPositions, portRefOf, portRowCount, portRowPairs, pruneBoundaryPorts, pruneSelection, pruneSubgraphCascades, pruneSubgraphs, rectsIntersect, reduceLinkEvent, reduceRerouteEvent, reduceSelectionEvent, reduceViewportEvent, removeEdge, removeNode, removeNodes, removeReroute, resolveAnimationConfig, resolveConnectionRules, resolveContextHit, resolveEdgeShape, resolveLodThresholds, resolveLodTier, resolveNodeLocks, sameMemberSet, samePortRef, screenToGraph, selectedNodes, selectionAnchor, semanticEdge, semanticHash, serializeClipboard, serializeKeyBindings, shapePolyline, stackNodes, stepCorners, subgraphById, subgraphConversionLocked, subgraphDefaultName, subgraphIdOf, toUiFormat, toggleGroup, toggleNodeCollapse, topmostFirst, traverseSelection, tweenViewport, ungroup, updateNodeData, viewportFocus, visibleEdges, visibleGraphRect, visibleGroups, visibleNodes, widgetBlockHeight, widgetRowHeight, withContainer, withoutMembers, zoomAt };
+export { ANIMATION_CONFIG_VERSION, ANIMATION_DEFAULTS, ANIM_EASING, AUTO_LAYOUT_GAP_X, AUTO_LAYOUT_GAP_Y, CLIPBOARD_FORMAT_VERSION, COLLECTION_KEYS, DEFAULT_EDGE_SHAPE, DEFAULT_KEY_BINDINGS, DEFAULT_VIEWPORT_LIMITS, EDGE_CULL_PAD_PX, EDGE_SHAPES, EXTERNAL_PLACE_GAP, FIT_VIEW_MARGIN, GROUP_ID_PREFIX, GROUP_PADDING, INPUT_EVENT_CONTRACT_VERSION, KEYBINDINGS_DOC_VERSION, KEYBOARD_PAN_STEP_PX, LINK_EDGE_ID_PREFIX, LOD_DEFAULT_LOW_BELOW_SCALE, LOD_DEFAULT_MID_BELOW_SCALE, NODE_DEFAULT_HEIGHT, NODE_DEFAULT_WIDTH, NODE_HEADER_HEIGHT, PASTE_OFFSET_PX, PORT_HIT_RADIUS, PORT_ROW_HEIGHT, REROUTE_HIT_RADIUS, SUBGRAPH_ID_PREFIX, SUBGRAPH_INPUT_TYPE_ID, SUBGRAPH_OUTPUT_TYPE_ID, SUBGRAPH_PORT_ROW, SUBGRAPH_TYPE_ID, TAB_TRAVERSAL_CONDITION, TITLE_DATA_KEY, VIEWPORT_MEMORY_CAPACITY, WHEEL_ZOOM_RATE, WIDGET_BLOCK_TAIL, WIDGET_COLLAPSED_HEIGHT, WIDGET_MIN_WIDTH, WIDGET_ROW_HEIGHT, WIDGET_TEXTAREA_ROWS, addEdge, addNode, alignNodes, applyExternalChangeSet, assertChangeSet, assertEdgeChange, assertGroupChange, assertNodeChange, autoLayoutNodes, bezierPointAt, boxRect, centerViewportOn, clampNavPath, clipboardFromSelection, compatiblePortOn, compileEntryTimeline, containerViewAt, convertSelectionToSubgraph, createCommandTable, createGraph, createNodeRegistry, createSnapshotStore, createViewportMemory, dataEquals, deletableIds, diffExternalGraph, displayNodeTitle, distributeNodes, edgeArrowDirection, edgeById, edgeIdOf, edgeShapeOf, edgeWaypoints, effectiveNodeDef, entryCameraViewport, entryOffsetVector, exportBounds, externalNode, firstAllowedPortOn, fitGroupToContents, fitSelectedGroupsToContents, fitView, fromUiFormat, globalEdgeIds, globalNodeIds, graphBounds, graphToScreen, groupById, groupContainingAll, groupIdOf, groupNodes, hasEdgeBetween, hitTestEdgePath, hitTestGroup, hitTestNode, hitTestPort, hitTestReroutePoint, initialLinkMachineState, initialRerouteMachineState, initialSelectionMachineState, initialViewportMachineState, insertReroute, isEdgeFrozen, isEdgeShape, isNodeLocked, isNodeLockedById, isPlainObject, isReservedNode, keyComboFrom, linkControlPoints, linkDropAllowed, linkDropCompatible, moveNode, moveNodes, moveNodesTo, moveReroute, nextEdgeSeq, nextGroupSeq, nodeById, nodeCategoryColor, nodeChrome, nodeContentSize, nodeCustomTitle, nodePorts, nodeRect, nodeRectsOf, nodeSize, nodeWidgets, nodesBounding, nodesIntersectingRect, panBy, parseClipboard, parseKeyBindings, partialEdgePoints, pasteClipboard, pastedAt, portAnchor, portPositions, portRefOf, portRowCount, portRowPairs, pruneBoundaryPorts, pruneSelection, pruneSubgraphCascades, pruneSubgraphs, rectsIntersect, reduceLinkEvent, reduceRerouteEvent, reduceSelectionEvent, reduceViewportEvent, removeEdge, removeNode, removeNodes, removeReroute, resolveAnimationConfig, resolveConnectionRules, resolveContextHit, resolveEdgeShape, resolveLodThresholds, resolveLodTier, resolveNodeLocks, sameMemberSet, samePortRef, screenToGraph, selectedNodes, selectionAnchor, semanticEdge, semanticHash, serializeClipboard, serializeKeyBindings, shapePolyline, stackNodes, stepCorners, subgraphById, subgraphConversionLocked, subgraphDefaultName, subgraphIdOf, toUiFormat, toggleGroup, toggleNodeCollapse, topmostFirst, traverseSelection, tweenViewport, ungroup, updateNodeData, viewportFocus, visibleEdges, visibleGraphRect, visibleGroups, visibleNodes, widgetBlockHeight, widgetRowHeight, withContainer, withoutMembers, zoomAt };
