@@ -257,7 +257,7 @@ controller.stackNodes(['T-101', 'T-104', 'T-110'], { top: 120, left: 400 });
 
 ## 命令注册制与快捷键
 
-命令（id+label+可执行）与键位绑定分离：内建廿三命令已注册+默认键位表在册；宿主注册自家命令、换键、查表、存档全程不碰库码。键位只在画布聚焦域触发（不劫持宿主全局键）；未命中组合键照常落内核交互机：
+命令（id+label+可执行）与键位绑定分离：内建廿五命令已注册+默认键位表在册；宿主注册自家命令、换键、查表、存档全程不碰库码。键位只在画布聚焦域触发（不劫持宿主全局键）；未命中组合键照常落内核交互机：
 
 ```js
 controller.commands.register({ id: 'host:ping', label: '宿主命令', run: () => {...} });
@@ -269,9 +269,9 @@ const revived = parseKeyBindings(serializeKeyBindings(controller.commands.bindin
 // 键位存档=独立键版本化文档，不入 UI 格式，存储介质归宿主；坏档 undefined→回退默认表
 ```
 
-内建命令：`fl:undo` `fl:redo` `fl:copy` `fl:paste` `fl:delete-selection` `fl:cancel-gesture` `fl:fit-view` `fl:auto-layout` `fl:group-toggle` `fl:convert-subgraph` + 键盘面 `fl:select-next` `fl:select-prev` `fl:nudge-up/down/left/right` 与 `*-large` 八件、`fl:activate-selection` `fl:zoom-in` `fl:zoom-out`。
+内建命令：`fl:undo` `fl:redo` `fl:copy` `fl:paste` `fl:delete-selection` `fl:cancel-gesture` `fl:fit-view` `fl:auto-layout` `fl:group-toggle` `fl:convert-subgraph` + 键盘面 `fl:select-next` `fl:select-prev` `fl:nudge-up/down/left/right` 与 `*-large` 八件、`fl:activate-selection` `fl:zoom-in` `fl:zoom-out` + 出口 `fl:exit-canvas` `fl:exit-canvas-backward`（无头 no-op，`CanvasView` 挂载后为 DOM 焦点转移）。
 
-默认键位：Delete 删除 / Escape 取消手势 / Ctrl+C·V / Ctrl+Z·Ctrl+Shift+Z·Ctrl+Y / F 适配全图 / L 自动排布 / Ctrl+G / Ctrl+Shift+E + 键盘面（Tab·Shift+Tab 遍历 / 方向键 nudge / Shift+方向 大步 / Enter 激活 / +·=·- 缩放）。Delete/Escape 语义住内核交互机，命令是其绑定面别名，解绑后回落机内原语义。
+默认键位：Delete 删除 / Escape 取消手势（无手势无选区时向前出口） / Shift+Esc 向后出口 / Ctrl+C·V / Ctrl+Z·Ctrl+Shift+Z·Ctrl+Y / F 适配全图 / L 自动排布 / Ctrl+G / Ctrl+Shift+E + 键盘面（Tab·Shift+Tab 遍历 / 方向键 nudge / Shift+方向 大步 / Enter 激活 / +·=·- 缩放）。Delete/Escape 语义住内核交互机，命令是其绑定面别名，解绑后回落机内原语义。
 
 ## 输入配置（`input`）
 
@@ -313,8 +313,52 @@ controller.commands.executeCommand('host:command'); // 条件不影响命令执�
 - **Enter 激活**：选中节点上 Enter=双击面完整等效（`onNodeDoubleClick` 钩子改道优先，缺省回落原位改名）；子图占位=进入；空选区 no-op。
 - **缩放**：`+`/`=`/`-` 绕视口中心步进 ×1.2。
 - **平移**：空格按住+方向键=屏幕域 50px 步进。
+- **出口**：Esc 三层（手势→取消、选区→清选区、都无→向前出口）；Shift+Esc 向后出口。
 
-Tab 默认绑定是行为变化（升级注意）：画布聚焦时 Tab 从「离开画布」变「遍历节点」。需要 Tab 跳出画布的宿主优先用开关 `input={{ keyboard: { tabTraversal: false } }}`（保留绑定、随时切回，见[输入配置](#输入配置input)）；也可 `controller.commands.unbind({ key: 'tab', ctrl: false, alt: false, shift: false })`。
+### 画布出口（Esc / Shift+Esc）
+
+画布根是单 tab stop 的 `role="application"` 区域，库在接管键盘的同时提供出口。plain Esc（无 Ctrl/Alt/Meta/Shift）按三层判定——仅当它仍指向内建 `fl:cancel-gesture` 或该组合键未绑定时生效：
+
+| 状态 | 行为 |
+|---|---|
+| 有手势（框选/拖动、连线、reroute） | 取消手势（既有语义） |
+| 无手势、有选区 | 清空选区（既有语义） |
+| 无手势、无选区 | 执行 `fl:exit-canvas` 向前出口，不修改选区 |
+
+`Shift+Esc` 默认执行 `fl:exit-canvas-backward`（向后出口）：有在途手势时 no-op（不抢取消手势），有选区照常出口且不清选区；按键 repeat 只消费不执行。两条出口命令都可 `bind` / `unbind` 换绑，只读姿态下照常可用；无头装配下执行为 no-op。
+
+**宿主改绑接管**：把 plain Esc 改绑到任何其他命令后，Esc 完全归宿主，三层出口不再介入；只解绑不另绑时，plain Esc 仍走分层出口（spec 明定的「或该组合键未绑定」）。`Shift+Esc` 与两条出口命令同样可被宿主换绑。
+
+**出口落点与限制**：在画布所属文档按 DOM 序取画布之后/之前的首个可聚焦元素（与抬升卡同一可聚焦词表），跳过画布根及其子树与 `aria-hidden="true"` / `inert` 区；本向没有则试对侧，两侧都没有则焦点回 body。限制：正 `tabindex` 不重排（按 DOM 序而非 tabindex 值序）、不穿 shadow DOM；目标滚入视口用浏览器默认滚动。
+
+焦点环：画布根键盘聚焦（`:focus-visible`）显示 2px `--fl-focus-ring`（缺省别名 `--fl-selection`，深色自动跟随）内缩 outline；鼠标点选不出现。
+
+### `role="application"` 键盘契约与 Tab 开关
+
+画布根 `role="application"` 的契约：焦点进入画布后键盘由库接管——Tab/Shift+Tab 图序遍历、方向键 nudge、Enter 激活、Esc/Shift+Esc 出口。Tab 遍历开关（`input.keyboard.tabTraversal`，缺省开）关闭时，两条 Tab 绑定仍在表里但不参与匹配，浏览器原生 tab 序穿过画布（画布内折叠钮/widget 输入框成为正常 tab stop）；宿主自绑的 Tab 命令（无 condition）不受开关影响。所有键位仍经 `controller.commands` 可换绑。
+
+Tab 默认绑定是行为变化（升级注意）：画布聚焦时 Tab 从「离开画布」变「遍历节点」。需要 Tab 跳出画布的宿主优先用开关（保留绑定、随时切回，见[输入配置](#输入配置input)）；也可 `controller.commands.unbind({ key: 'tab', ctrl: false, alt: false, shift: false })`。
+
+### 宿主入口：skip link / 入口按钮
+
+库不做库内「进入画布」入口——`role="application"` 仍需要宿主把焦点送进来。两种常见装配：
+
+```svelte
+<script>
+  let host;
+  const focusCanvas = () => host?.querySelector('.fl-canvas')?.focus();
+</script>
+
+<a href="#node-canvas" onclick={(event) => { event.preventDefault(); focusCanvas(); }}>
+  跳到节点画布
+</a>
+<button type="button" onclick={focusCanvas}>进入画布（Esc 退出）</button>
+<div id="node-canvas" bind:this={host}>
+  <CanvasView {controller} />
+</div>
+```
+
+skip link 放文档最前（视觉隐藏、聚焦可见）；入口按钮适合嵌在工具条。焦点进入后 Esc/Shift+Esc 一次即可离开，不会形成键盘陷阱。
 
 aria：画布根 `role="application"` + `aria-label` + `tabindex=0`；`aria-activedescendant` 跟随选区；节点 `role="group"` + `aria-label`=`displayNodeTitle` 单源；折叠钮两态 `aria-label`+`aria-expanded`。边不挂 aria（视觉路径关注点）、`aria-selected` 不用（中性容器角色不合法承载，选中语义由 activedescendant 单点表达）。i18n：库产 aria-label 经 `CanvasView` 可选 `labels` props 覆写：
 

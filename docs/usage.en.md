@@ -259,7 +259,7 @@ controller.stackNodes(['T-101', 'T-104', 'T-110'], { top: 120, left: 400 });
 
 ## Command registry and keybindings
 
-Commands (id + label + executable) are separated from keybindings: twenty-three built-in commands are registered with a default binding table; hosts register their own commands, rebind, inspect, and persist without touching library code. Bindings only fire within the canvas focus scope (host-global keys are never hijacked); unmatched combos fall through to the kernel interaction machines:
+Commands (id + label + executable) are separated from keybindings: twenty-five built-in commands are registered with a default binding table; hosts register their own commands, rebind, inspect, and persist without touching library code. Bindings only fire within the canvas focus scope (host-global keys are never hijacked); unmatched combos fall through to the kernel interaction machines:
 
 ```js
 controller.commands.register({ id: 'host:ping', label: 'Host command', run: () => {...} });
@@ -272,9 +272,9 @@ const revived = parseKeyBindings(serializeKeyBindings(controller.commands.bindin
 // a bad archive parses to undefined → fall back to the default table
 ```
 
-Built-in commands: `fl:undo` `fl:redo` `fl:copy` `fl:paste` `fl:delete-selection` `fl:cancel-gesture` `fl:fit-view` `fl:auto-layout` `fl:group-toggle` `fl:convert-subgraph` + the keyboard face `fl:select-next` `fl:select-prev` `fl:nudge-up/down/left/right` and the eight `*-large` variants, `fl:activate-selection` `fl:zoom-in` `fl:zoom-out`.
+Built-in commands: `fl:undo` `fl:redo` `fl:copy` `fl:paste` `fl:delete-selection` `fl:cancel-gesture` `fl:fit-view` `fl:auto-layout` `fl:group-toggle` `fl:convert-subgraph` + the keyboard face `fl:select-next` `fl:select-prev` `fl:nudge-up/down/left/right` and the eight `*-large` variants, `fl:activate-selection` `fl:zoom-in` `fl:zoom-out` + the exits `fl:exit-canvas` `fl:exit-canvas-backward` (headless no-op; `CanvasView` mount replaces them with DOM focus transfer).
 
-Default bindings: Delete / Escape / Ctrl+C·V / Ctrl+Z·Ctrl+Shift+Z·Ctrl+Y / F fit-view / L auto-layout / Ctrl+G / Ctrl+Shift+E + the keyboard face (Tab·Shift+Tab traversal / arrow-key nudge / Shift+arrow large step / Enter activate / +·=·- zoom). Delete/Escape semantics live in the kernel interaction machines; commands are their bindable aliases — unbinding falls back to the in-machine semantics.
+Default bindings: Delete / Escape (cancels gestures; with no gesture and no selection it exits forward) / Shift+Esc exits backward / Ctrl+C·V / Ctrl+Z·Ctrl+Shift+Z·Ctrl+Y / F fit-view / L auto-layout / Ctrl+G / Ctrl+Shift+E + the keyboard face (Tab·Shift+Tab traversal / arrow-key nudge / Shift+arrow large step / Enter activate / +·=·- zoom). Delete/Escape semantics live in the kernel interaction machines; commands are their bindable aliases — unbinding falls back to the in-machine semantics.
 
 ## Input configuration (`input`)
 
@@ -316,8 +316,52 @@ Keyboard capabilities (consumed only within the canvas focus scope, all rebindab
 - **Enter activate**: Enter on a selected node is fully equivalent to double-click (the `onNodeDoubleClick` diversion takes priority, falling back to inline rename); on a subgraph placeholder, it enters; with an empty selection, a no-op.
 - **Zoom**: `+`/`=`/`-` step ×1.2 around the viewport center.
 - **Pan**: space held + arrow keys pans in 50px screen steps.
+- **Exit**: Esc has three layers (gesture → cancel, selection → clear, neither → exit forward); Shift+Esc exits backward.
 
-The Tab default binding is a behavior change (upgrade note): with the canvas focused, Tab goes from "leave the canvas" to "traverse nodes". Hosts that need Tab to leave the canvas should prefer the switch `input={{ keyboard: { tabTraversal: false } }}` (keeps the binding, switchable at any time — see [Input configuration](#input-configuration-input)); alternatively `controller.commands.unbind({ key: 'tab', ctrl: false, alt: false, shift: false })`.
+### Canvas exit (Esc / Shift+Esc)
+
+The canvas root is a single-tab-stop `role="application"` region: the library owns the keyboard once focus enters, so it also ships the exit. Plain Esc (no Ctrl/Alt/Meta/Shift) is resolved in three layers — only while it still points at the built-in `fl:cancel-gesture` or the combo is unbound:
+
+| State | Behavior |
+|---|---|
+| Active gesture (box/drag, link, reroute) | Cancel the gesture (existing behavior) |
+| No gesture, non-empty selection | Clear the selection (existing behavior) |
+| No gesture, empty selection | Execute `fl:exit-canvas` (exit forward); the selection is untouched |
+
+`Shift+Esc` defaults to `fl:exit-canvas-backward` (exit backward): with an active gesture it is a no-op (it never steals gesture cancellation); with a selection it still exits and leaves the selection intact; key repeat is consumed without executing. Both exit commands are rebindable via `bind` / `unbind`, stay available in the read-only posture, and are no-ops when executed headlessly.
+
+**Host rebind takeover**: rebinding plain Esc to any other command returns Esc entirely to the host — the three-layer exit no longer steps in. Unbinding without rebinding keeps the layered exit (the spec's "or the combo is unbound"). `Shift+Esc` and both exit commands are equally rebindable.
+
+**Exit target and limits**: in the canvas's owning document, take the first focusable element after/before the canvas in DOM order (same focusable vocabulary as the lift card), skipping the canvas root and its subtree plus `aria-hidden="true"` / `inert` regions; if that direction has none, try the opposite; if neither exists, focus returns to the body. Limits: positive `tabindex` is not reordered (DOM order, not tabindex value order) and shadow DOM is not pierced; targets scroll into view with the browser's default behavior.
+
+Focus ring: keyboard focus on the canvas root (`:focus-visible`) draws a 2px inset outline in `--fl-focus-ring` (defaults to an alias of `--fl-selection`, follows dark themes automatically); mouse clicks do not show it.
+
+### `role="application"` keyboard contract and the Tab switch
+
+The canvas root's `role="application"` contract: once focus enters, the library owns the keyboard — Tab/Shift+Tab traverse the graph, arrow keys nudge, Enter activates, and Esc/Shift+Esc exit. With the Tab traversal switch (`input.keyboard.tabTraversal`, on by default) turned off, the two Tab bindings remain in the table but no longer match: the browser's native tab order passes through the canvas (in-canvas collapse buttons/widget inputs become normal tab stops); host-bound Tab commands (no condition) are unaffected. Every binding remains rebindable via `controller.commands`.
+
+The Tab default binding is a behavior change (upgrade note): with the canvas focused, Tab goes from "leave the canvas" to "traverse nodes". Hosts that need Tab to leave the canvas should prefer the switch (keeps the binding, switchable at any time — see [Input configuration](#input-configuration-input)); alternatively `controller.commands.unbind({ key: 'tab', ctrl: false, alt: false, shift: false })`.
+
+### Host entry: skip link / entry button
+
+The library ships no in-canvas "enter canvas" control — `role="application"` still needs the host to send focus in. Two common setups:
+
+```svelte
+<script>
+  let host;
+  const focusCanvas = () => host?.querySelector('.fl-canvas')?.focus();
+</script>
+
+<a href="#node-canvas" onclick={(event) => { event.preventDefault(); focusCanvas(); }}>
+  Skip to node canvas
+</a>
+<button type="button" onclick={focusCanvas}>Enter canvas (Esc exits)</button>
+<div id="node-canvas" bind:this={host}>
+  <CanvasView {controller} />
+</div>
+```
+
+Put the skip link first in the document (visually hidden, visible on focus); the entry button suits a toolbar. Once focus is inside, one Esc/Shift+Esc leaves — no keyboard trap.
 
 aria: canvas root `role="application"` + `aria-label` + `tabindex=0`; `aria-activedescendant` follows the selection; nodes are `role="group"` + `aria-label` from the `displayNodeTitle` single source; the collapse button carries `aria-label` + `aria-expanded`. Edges carry no aria (visual-path concern); `aria-selected` is unused (illegal on a neutral container role; selection semantics are expressed solely by activedescendant). i18n: library-produced aria-labels are overridable via the optional `labels` prop:
 

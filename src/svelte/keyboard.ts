@@ -1,16 +1,53 @@
 /** CanvasView 键盘桥（票 50 自组件搬出守 400 行红线——context-menu.ts 卫星接线
- * 先例同款）：key-down/key-up/blur 三处理器的单点。三道次序（票 47 裁 7+裁 5）：
- * ①键盘隔离守卫——起自控件域（data-fl-satellite/widget）的键不进命令接线与派发环
- *（isIsolatedEventTarget 双保险：常态包裹层自吞之外、panYield 让位态包裹层整撤后
- * 仍拦——Tab 绑定后输入框 Tab 被吞=表单不可用的防线收口；失焦保护=画布根 blur
- * 已派发空格 key-up，卡态无门）；②空格模式态方向键=机内平移直落（混合缝位：模式
- * 态归机不归命令表，命令表 nudge 不触发）；③命令注册制键位（票 14 接线原样）；未
- * 命中回落归一化派发管线（交互机语义原样）。 */
+ * 先例同款）：key-down/key-up/blur 三处理器的单点。四道次序（票 47 裁 7+裁 5+
+ * 票 03 Esc 分层）：①键盘隔离守卫——起自控件域（data-fl-satellite/widget）的键
+ * 不进命令接线与派发环（isIsolatedEventTarget 双保险：常态包裹层自吞之外、panYield
+ * 让位态包裹层整撤后仍拦——Tab 绑定后输入框 Tab 被吞=表单不可用的防线收口；失焦
+ * 保护=画布根 blur 已派发空格 key-up，卡态无门）；①′plain Esc 分层——手势/选区走
+ * 既有取消路（不拦截），都无则消费并向前出口（宿主改绑后归属宿主）；②空格模式态
+ * 方向键=机内平移直落（混合缝位：模式态归机不归命令表，命令表 nudge 不触发）；
+ * ③命令注册制键位（票 14 接线原样）；未命中回落归一化派发管线（交互机语义原样）。 */
 import type { CanvasController } from './controller';
-import type { ViewportMachineState } from '../kernel/index';
+import type { KeyCombo, ViewportMachineState } from '../kernel/index';
+import { BUILTIN_COMMANDS } from './command-actions';
+import { hasActiveCanvasGesture } from './canvas-focus';
 import { isIsolatedEventTarget } from './satellite';
 import { handleCommandKey } from './keybindings';
 import { normalizeKey } from './input-normalize';
+
+/** plain Esc 组合键（分层判定键——与默认键位表同形）。 */
+const PLAIN_ESCAPE: KeyCombo = { key: 'escape', ctrl: false, alt: false, shift: false };
+
+/** DOM 事件是否 plain Esc（无 Ctrl/Alt/Meta/Shift——带修饰的 Esc 不归分层）。 */
+function isPlainEscape(e: KeyboardEvent): boolean {
+  return e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
+}
+
+/** 宿主是否接管 plain Esc：组合键已改绑到非内建取消命令。未绑仍走出口分层
+ * （spec §5.1「或该组合键未绑定」）。 */
+function hostOwnsPlainEscape(controller: CanvasController): boolean {
+  const binding = controller.commands.match(PLAIN_ESCAPE);
+  return binding !== undefined && binding.commandId !== BUILTIN_COMMANDS.cancelGesture;
+}
+
+/** plain Esc 三层（票 03）：有手势→既有取消手势路；无手势有选区→既有清选区路
+ * （两者都不拦截，照常落命令表/派发环）；都无→消费并执行向前出口，不碰选区。
+ * repeat 只消费不执行（出口键防抖）；返回 true=本层已消费。 */
+function handlePlainEscapeLayer(e: KeyboardEvent, controller: CanvasController): boolean {
+  if (hasActiveCanvasGesture(controller)) return false;
+  if (controller.getSelectionState().selected.size > 0) return false;
+  e.preventDefault();
+  if (!e.repeat) controller.commands.executeCommand(BUILTIN_COMMANDS.exitCanvas);
+  return true;
+}
+
+/** plain Esc 分层总入口（抽件守复杂度）：非 plain/宿主已接管返回 false 交命令表；
+ * 否则交三层判定（手势/选区回落既有路，都无则消费出口）。 */
+function handleEscapeLayers(e: KeyboardEvent, controller: CanvasController): boolean {
+  if (!isPlainEscape(e)) return false;
+  if (hostOwnsPlainEscape(controller)) return false;
+  return handlePlainEscapeLayer(e, controller);
+}
 
 export interface KeyboardBridgeDeps {
   controller: CanvasController;
@@ -29,6 +66,9 @@ export function createKeyboardBridge(deps: KeyboardBridgeDeps): KeyboardBridge {
   return {
     onKeyDown(e: KeyboardEvent) {
       if (isIsolatedEventTarget(e.target)) return; // ①隔离守卫（命令+派发环双不进）
+      // ①′ plain Esc 三层（票 03）：只在 Esc 仍指内建取消（或未绑）时生效；宿主
+      // 改绑后完全归宿主（不拦截，交命令表）。手势/选区两态不拦截=既有取消路原样。
+      if (handleEscapeLayers(e, deps.controller)) return;
       if (e.key === ' ') e.preventDefault(); // 画布空格=平移模式，不滚动页面
       if (deps.machine().spaceDown && e.key.startsWith('Arrow')) {
         // ②空格模式态方向键=机内平移（镜头域）——绕命令表，防抖口径不辖（连续步进）

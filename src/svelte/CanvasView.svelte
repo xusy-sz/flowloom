@@ -36,6 +36,7 @@
   import { canvasClassOf, groupSelectedOf, worldTransformOf } from './canvas-surface';
   import {
     attachCommandRunners,
+    attachExitRunners,
     attachLinkEmptyDrop,
     createCrumbTarget,
     fitViewOf,
@@ -180,6 +181,8 @@
   $effect(() => attachExportEnvPublish(controller, nodeStates));
   // 命令执行体渲染层覆写（票 14；票 01 抽件 canvas-wiring.ts）：量测/系统桥闭包。
   $effect(() => attachCommandRunners(controller, fitView, place));
+  // 出口命令覆写（票 03）：DOM 焦点转移（有在途手势 no-op——不抢取消手势）。
+  $effect(() => attachExitRunners(controller, () => root));
 
   // wheel 守卫（passive:false 防 preventDefault 告警——接线面在 input-normalize）
   $effect(() => attachWheelGuard(root, controller));
@@ -338,7 +341,12 @@
     color-scheme: var(--fl-color-scheme, light);
     touch-action: none;
     user-select: none;
-    outline: none;
+  }
+  /* 焦点环（票 03）：键盘聚焦可见、鼠标点选不出现（:focus-visible 语义）；
+   * 2px 内缩 outline（不占布局；forced-colors 由 UA 接管——不用 box-shadow） */
+  .fl-canvas:focus-visible {
+    outline: 2px solid var(--fl-focus-ring, #2563eb);
+    outline-offset: -2px;
   }
   .fl-canvas.fl-pan-mode {
     cursor: grab;

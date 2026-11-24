@@ -35,7 +35,7 @@ function selectAt(controller: CanvasController, index = 0): void {
 }
 
 describe('controller.commands 内建命令集', () => {
-  it('内建廿三命令齐（id/label/可执行体）；默认键位表在册（票 50 键盘面+）', () => {
+  it('内建廿五命令齐（id/label/可执行体）；默认键位表在册（票 50 键盘面+票 03 出口）', () => {
     const controller = controllerWith();
     const ids = controller.commands
       .all()
@@ -48,6 +48,8 @@ describe('controller.commands 内建命令集', () => {
       'fl:convert-subgraph',
       'fl:copy',
       'fl:delete-selection',
+      'fl:exit-canvas',
+      'fl:exit-canvas-backward',
       'fl:fit-view',
       'fl:group-toggle',
       'fl:nudge-down',
@@ -84,6 +86,22 @@ describe('controller.commands 内建命令集', () => {
     expect(bound('+', true)).toBe('fl:zoom-in');
     expect(bound('=')).toBe('fl:zoom-in');
     expect(bound('-')).toBe('fl:zoom-out');
+    // 出口键（票 03）：Shift+Esc=向后出口默认绑定；plain Esc 仍指内建取消（桥分层前提）
+    expect(bound('escape', true)).toBe('fl:exit-canvas-backward');
+    expect(bound('escape')).toBe('fl:cancel-gesture');
+  });
+
+  it('出口命令（票 03）：无头执行体 no-op、只读姿态放行、不修改选区/图/视口', () => {
+    const controller = controllerWith(['a']);
+    selectAt(controller, 0);
+    controller.setReadOnly(true); // 只读是导航面非图写——出口照常可用
+    const graph = controller.getState();
+    const viewport = controller.getViewport();
+    expect(controller.commands.executeCommand('fl:exit-canvas')).toBe(true);
+    expect(controller.commands.executeCommand('fl:exit-canvas-backward')).toBe(true);
+    expect(controller.getState()).toBe(graph); // 无头占位零图效果
+    expect(controller.getViewport()).toBe(viewport);
+    expect([...controller.getSelectionState().selected]).toEqual(['a']); // 出口不碰选区
   });
 
   it('executeCommand：undo/redo 真效果；未知 id 返回 false', () => {

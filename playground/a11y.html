@@ -159,6 +159,7 @@
         <button id="fl-reset" type="button">复位图</button>
         <button id="fl-tab-toggle" type="button" aria-pressed="true">Tab 遍历：开</button>
         <button id="fl-theme" type="button">主题：自动</button>
+        <button id="fl-enter" type="button">进入画布（Esc 退出）</button>
       </div>
       <div class="fl-demo-stats" id="fl-demo-stats"></div>
       <div class="fl-demo-side">
@@ -187,6 +188,13 @@
           不再被画布消费——浏览器原生 tab 序接管 （控件/折叠钮逐个停靠），向后最终到达 DOM
           序在画布之后的<strong>「画布外下一站」</strong>按钮（页脚探针）；开启时 Tab
           只做图序遍历、DOM 焦点留在画布根。
+        </p>
+        <p>
+          <strong>出口（票 03）</strong>：画布聚焦时 <kbd>Esc</kbd> 三层——有手势取消手势、
+          无手势有选区清选区、都没有则<strong>向前离开画布</strong>；<kbd>Shift+Esc</kbd>
+          向后离开（有手势时 no-op，不抢取消）。出口不修改选区。演示条
+          <code>进入画布</code> 是宿主入口样例；键盘聚焦画布根可见 2px token 焦点环，
+          鼠标点选不出现。
         </p>
         <p>
           aria 面：画布根 <code>role="application"</code>；节点

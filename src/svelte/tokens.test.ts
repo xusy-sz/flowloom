@@ -79,6 +79,12 @@ describe('主题 token 集中表（票 22）', () => {
     expect(darkAttr.get('--fl-selection')).toBe('#60a5fa');
   });
 
+  it('焦点环 token（票 03）：浅色段别名 --fl-selection；深色段不单独覆盖', () => {
+    expect(light.get('--fl-focus-ring')).toBe('var(--fl-selection)');
+    expect(darkAttr.has('--fl-focus-ring')).toBe(false); // 随 --fl-selection 自动换
+    expect(darkMedia.has('--fl-focus-ring')).toBe(false);
+  });
+
   it('组件面引用的静态 token 全有座（降级通道不分叉）', () => {
     // 组件清单自动收集（.svelte 全量——新增组件漏检面不存在）
     const files = readdirSync(dir).filter((f) => f.endsWith('.svelte'));

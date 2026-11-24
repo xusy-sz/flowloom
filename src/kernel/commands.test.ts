@@ -186,6 +186,9 @@ describe('默认键位表（v1）', () => {
     );
     expect(byCombo.get('delete|false|false|false')).toBe('fl:delete-selection');
     expect(byCombo.get('escape|false|false|false')).toBe('fl:cancel-gesture');
+    // 出口键（票 03）：Shift+Esc 向后出口；plain Esc 无默认绑定（键盘桥前置分层走它）
+    expect(byCombo.get('escape|false|false|true')).toBe('fl:exit-canvas-backward');
+    expect(byCombo.has('escape|false|false|false')).toBe(true); // 仍只指内建取消（分层前提）
     expect(byCombo.get('c|true|false|false')).toBe('fl:copy');
     expect(byCombo.get('v|true|false|false')).toBe('fl:paste');
     expect(byCombo.get('z|true|false|false')).toBe('fl:undo');
