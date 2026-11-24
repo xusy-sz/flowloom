@@ -134,6 +134,11 @@ document.getElementById('fl-reset').addEventListener('click', () => {
   bootFit(3);
 });
 
+// 宿主入口样例（票 03）：库不做库内入口，宿主把焦点送进画布根即可；Esc/Shift+Esc 出口
+document.getElementById('fl-enter').addEventListener('click', () => {
+  app.querySelector('.fl-canvas')?.focus();
+});
+
 // boot 适配：IAB 后台标签首帧前 rect 可为 0×0（layout 未起）——fitView 失败即重试
 function bootFit(fallback) {
   if (!view.fitView(60) && fallback > 0) setTimeout(() => bootFit(fallback - 1), 120);

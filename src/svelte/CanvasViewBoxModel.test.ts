@@ -24,6 +24,30 @@ function styleRules(source: string): Array<[string, string]> {
   return [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1]!, m[2]!]);
 }
 
+describe('画布焦点环（票 03——键盘可见、鼠标不出现）', () => {
+  // 注释剥除后按选择器精确定位（styleRules 的选择器捕获会把前置注释算进来）
+  const source = componentSource('CanvasView.svelte').replace(/\/\*[\S\s]*?\*\//g, '');
+  const rules = styleRules(source);
+  const canvasRule = rules.find(([selectors]) => selectors.trim() === '.fl-canvas');
+  const focusVisibleRule = rules.find(
+    ([selectors]) => selectors.trim() === '.fl-canvas:focus-visible',
+  );
+
+  it('画布根删 outline: none；:focus-visible 为 2px token 色内缩 outline', () => {
+    expect(canvasRule, '.fl-canvas 规则在场').toBeDefined();
+    expect(canvasRule![1]).not.toContain('outline: none');
+    expect(focusVisibleRule, '.fl-canvas:focus-visible 规则在场').toBeDefined();
+    expect(focusVisibleRule![1]).toContain('outline: 2px solid var(--fl-focus-ring, #2563eb)');
+    expect(focusVisibleRule![1]).toContain('outline-offset: -2px');
+    expect(focusVisibleRule![1]).not.toContain('box-shadow'); // 环走 outline（forced-colors 交 UA）
+  });
+
+  it('深色不单独覆盖：焦点环只用 --fl-focus-ring 别名 --fl-selection', () => {
+    expect(focusVisibleRule![1]).toContain('--fl-focus-ring');
+    expect(source).not.toMatch(/--fl-focus-ring\s*:/);
+  });
+});
+
 describe('渲染盒几何对齐（票 18——DOM 盒=kernel 矩形）', () => {
   it('帧族三选择器（node/group/selection-box）border-box 在场——装饰含在 kernel 尺寸内', () => {
     const borderBoxSelectors = [

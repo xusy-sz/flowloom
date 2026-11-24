@@ -272,6 +272,20 @@ describe('键盘隔离守卫（票 50——票 47 裁 7 双保险：控件域键
     }
   });
 
+  it('控件内 Esc 不出口也不清选区（隔离守卫先于 Esc 三层；焦点留输入框）', () => {
+    const m = mountView();
+    try {
+      const input = widgetInput(m);
+      input.focus();
+      const before = selectedIds(m);
+      expect(fireKey(input, { key: 'Escape' })).toBe(true); // 未 preventDefault
+      expect(document.activeElement).toBe(input); // 未被出口移出画布
+      expect(selectedIds(m)).toEqual(before); // 选区未被清
+    } finally {
+      m.teardown();
+    }
+  });
+
   it('panYield 让位态（空格按住、包裹层整撤）守卫仍拦：控件内 Tab 不成遍历', () => {
     const m = mountView();
     try {

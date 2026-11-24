@@ -75,6 +75,9 @@ export const BUILTIN_COMMANDS = {
   activateSelection: 'fl:activate-selection',
   zoomIn: 'fl:zoom-in',
   zoomOut: 'fl:zoom-out',
+  /** 画布出口（票 03）：DOM 焦点转移；无头 no-op，CanvasView 挂载时覆写。 */
+  exitCanvas: 'fl:exit-canvas',
+  exitCanvasBackward: 'fl:exit-canvas-backward',
 } as const;
 
 /** 只读姿态下按 id 拦死的内建编辑命令（票 14 §4，票 08 定稿）：undo/redo/paste/
@@ -121,6 +124,9 @@ function commandBuiltins(host: CommandHost): CommandRecord[] {
       run: () => host.dispatchKey('Escape'),
     },
     { id: BUILTIN_COMMANDS.fitView, label: '适配全图', run: noMeasure },
+    // 出口命令（票 03）：焦点转移是渲染层职责，无头与 fit-view 同档占位（no-op）
+    { id: BUILTIN_COMMANDS.exitCanvas, label: '离开画布（向前）', run: noMeasure },
+    { id: BUILTIN_COMMANDS.exitCanvasBackward, label: '离开画布（向后）', run: noMeasure },
     { id: BUILTIN_COMMANDS.autoLayout, label: '自动排布', run: () => host.autoLayout() },
     {
       id: BUILTIN_COMMANDS.groupToggle,

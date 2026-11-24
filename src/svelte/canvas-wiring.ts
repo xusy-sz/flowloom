@@ -2,6 +2,8 @@
  * 前缀跳转、实例 fitView 实现——纯搬移自组件 script，行为/DOM 逐字不变；组件
  * 只留 runes 与模板（后续 input/出口命令在此加线）。 */
 import type { CanvasController } from './controller';
+import { BUILTIN_COMMANDS } from './command-actions';
+import { focusOutsideCanvas, hasActiveCanvasGesture } from './canvas-focus';
 import { copyToSystemClipboard, pasteFromSystemClipboard } from './clipboard';
 import type { NodePlacement } from './placement.svelte';
 
@@ -30,6 +32,23 @@ export function attachCommandRunners(
   controller.commands.setRunner('fl:activate-selection', place.activateSelection);
   controller.commands.setRunner('fl:copy', () => copyToSystemClipboard(controller));
   controller.commands.setRunner('fl:paste', () => void pasteFromSystemClipboard(controller));
+}
+
+/** 出口命令的渲染层覆写（票 03）：DOM 焦点移出画布（向前/向后）。有在途手势
+ * （选区框/拖、连线、reroute）时 no-op——手势取消仍归 Esc 既有取消路，出口不抢；
+ * 只读姿态不拦（出口是导航，spec §4.3）。root getter 事件时取值（挂载/换代安全）。 */
+export function attachExitRunners(
+  controller: CanvasController,
+  root: () => HTMLElement | undefined,
+): void {
+  controller.commands.setRunner(BUILTIN_COMMANDS.exitCanvas, () => {
+    if (hasActiveCanvasGesture(controller)) return;
+    focusOutsideCanvas(root(), 'forward');
+  });
+  controller.commands.setRunner(BUILTIN_COMMANDS.exitCanvasBackward, () => {
+    if (hasActiveCanvasGesture(controller)) return;
+    focusOutsideCanvas(root(), 'backward');
+  });
 }
 
 /** 面包屑点击：跳到该前缀路径（量自身容器尺寸做适配兜底——无 LRU 记忆时）。 */

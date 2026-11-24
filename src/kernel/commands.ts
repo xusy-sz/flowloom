@@ -151,6 +151,13 @@ export const DEFAULT_KEY_BINDINGS: readonly KeyBinding[] = [
     commandId: 'fl:cancel-gesture',
     scope: 'canvas',
   },
+  // 向后出口（票 03）：Shift+Esc 走命令表；plain Esc 无默认绑定——键盘桥前置分层
+  // 只在 plain Esc 仍指内建取消（或未绑）时走 fl:exit-canvas，宿主改绑后完全归宿主。
+  {
+    combo: { key: 'escape', ctrl: false, alt: false, shift: true },
+    commandId: 'fl:exit-canvas-backward',
+    scope: 'canvas',
+  },
   {
     combo: { key: 'c', ctrl: true, alt: false, shift: false },
     commandId: 'fl:copy',
