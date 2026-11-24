@@ -310,6 +310,8 @@ const revived = parseKeyBindings(serializeKeyBindings(controller.commands.bindin
 - `emptyDrag` 缺省 `'pan'`；`'box'` 逐字回到 1.33.0（`boxModifier` 在该档忽略）。
 - `boxModifier` 缺省 `'ctrl'`，可选 `'meta'` / `'alt'`；macOS 上 Ctrl+左键常被系统当右键——需要框选时设 `boxModifier: 'meta'`。
 - 空白按下后总位移 ≤3px 松开=点击：清空选区、不产生平移；>3px 才起平移。两次 ≤3px 点击不产生平移，双击空白照常开搜索。
+- 升级迁移：不传 `input.pointer` 的旧宿主升级后得到 `emptyDrag:'pan'` 新缺省；要逐字保留 1.33.0 的 plain 拖=框选，显式设 `emptyDrag:'box'`（`boxModifier` 在该档忽略）。
+- 只读：平移、框选、点空白清选区照常（选区是交互态不是图写）；空白拖动全程零图写、零快照。
 - 触摸：无修饰键，缺省即平移；需要框选的触摸宿主设 `emptyDrag:'box'`（本版不做触摸专用手势/双指平移）。
 - 光标钩：画布根**仅**在 `emptyDrag:'pan'` 档带 `data-fl-empty-drag="pan"`，供宿主 CSS 自定光标；库不强制整块 `cursor: grab`（节点/边/组语义不同会误导），拖拽中沿用 `.fl-panning` 的 `grabbing`。
 - 与 `input.keyboard` 同一套声明式语义：省略不碰槽、部分对象只覆盖指定项（**未指定键取缺省，不沿用旧值**）、卸载/回 `undefined` 恢复挂载前值；多画布各自解析。
@@ -352,6 +354,8 @@ controller.commands.executeCommand('host:command'); // 条件不影响命令执�
 `Shift+Esc` 默认执行 `fl:exit-canvas-backward`（向后出口）：有在途手势时 no-op（不抢取消手势），有选区照常出口且不清选区；按键 repeat 只消费不执行。两条出口命令都可 `bind` / `unbind` 换绑，只读姿态下照常可用；无头装配下执行为 no-op。
 
 **宿主改绑接管**：把 plain Esc 改绑到任何其他命令后，Esc 完全归宿主，三层出口不再介入；只解绑不另绑时，plain Esc 仍走分层出口（spec 明定的「或该组合键未绑定」）。`Shift+Esc` 与两条出口命令同样可被宿主换绑。
+
+**升级注意**：1.33.0 中「无手势、无选区按 Esc」是无操作，本版起改为向前出口；依赖旧无操作语义的宿主把 plain Esc 改绑到自家命令（含 no-op 命令）即可完全接管。
 
 **出口落点与限制**：在画布所属文档按 DOM 序取画布之后/之前的首个可聚焦元素（与抬升卡同一可聚焦词表），跳过画布根及其子树与 `aria-hidden="true"` / `inert` 区；本向没有则试对侧，两侧都没有则焦点回 body。限制：正 `tabindex` 不重排（按 DOM 序而非 tabindex 值序）、不穿 shadow DOM；目标滚入视口用浏览器默认滚动。
 
@@ -1197,7 +1201,8 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | 组与排布 | `toggleGroupSelection()` / `fitGroupsToContents()` / `alignSelection(axis)` / `distributeSelection(axis)` / `autoLayout(options?)` / `autoLayoutSelection(options?)` / `stackNodes(ids, options?)` |
 | 子图 | `convertSelectionToSubgraph()` / `enterSubgraph(id,fitSize?)` / `exitSubgraph(fitSize?)` / `navigateTo(path,fitSize?)` / `navigateBack()` |
 | 视口（不入 undo） | `setViewport(viewport)` / `fitView(width,height,margin?)` |
-| 输入 | `dispatchInput(event)`（归一化事件，无头直喂） |
+| 输入 | `dispatchInput(event)`（归一化事件，无头直喂）/ `setInputPointer(pointer?)` / `getInputPointer()`（指针配置槽；解析后两键恒有值） |
+| 命中 | `getContextHitAt(x,y)`（画布本地屏幕点的复合命中，与右键菜单同源） |
 | 旁边声明（零快照零通知） | `setNodeLocks(locks?)` / `setConnectionRules(rules?)` / `setEdgeShape(shape?)` |
 | 只读姿态 | `setReadOnly(bool)` / `isReadOnly()`（翻转恰一次通知；同值不通知） |
 | 历史 | `undo()` / `redo()` |
@@ -1287,7 +1292,7 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 | `selection.html` | 宿主响应式接线：$selection 侧栏跟随+发射纪律 |
 | `custom-widget.html` | 复杂结构自定义 widget：注册→渲染→编辑回写 |
 | `content-nodes.html` | 富内容节点：图片预览固定尺寸+网格视图经 applyExternal 切尺寸 |
-| `a11y.html` | 无障碍键盘面+aria 读数 |
+| `a11y.html` | 无障碍键盘面+aria 读数+Tab 遍历开关+指针 pan/box 档 |
 | `edge-shapes.html` | 边形状四型对照+词表 per-type 覆盖 |
 | `edge-jump.html` | 跨线桥：交叉弧+开关对照 |
 | `cull.html` | 视口剔除压力页：5000 节点+剔除开关+保留圈滑杆+缩放+挂载/帧耗时读数 |

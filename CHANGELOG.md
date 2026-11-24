@@ -2,6 +2,59 @@
 
 semver；每里程碑发版。
 
+## 1.34.0 — 画布输入契约（键盘出口 / 条件键位 / 指针拖动缺省）（2026-11-24）
+
+动机：LF-82 实机复现的画布键盘陷阱——画布根是单 tab stop 的 `role="application"`，Tab/Shift+Tab 被绑成图序遍历，无出口键、焦点环不可见，键盘用户进得去出不来（WCAG 2.1.2）；同时第一用户（维护者本人）的指针习惯是空画布左键拖=平移，1.33.0 的框选缺省日常误触。本版把「键盘出口 + 焦点环 + Tab 遍历开关 + 条件键位 + 指针拖动缺省」合成一次发布：出口与指针缺省是可回退的交互契约，条件键位与 `input` 是声明式配置面，全部能力不进图数据/undo/序列化。
+
+**版本裁定（维护者 2026-11-24 钉）**：1.34.0 = minor + 行为审计，不是 major。新增公共 API 全部为加法（新 prop / 字段 / 方法 / 命令 / token / DOM 钩）；唯二 breaking 面是交互缺省（指针 plain 拖从框选变平移、Ctrl 拖从追加变替换；Esc 无手势无选区从无操作变向前出口）与键盘焦点环可见。前者可用 `input.pointer.emptyDrag:'box'` 逐字回退、把 plain Esc 改绑即完全接管；后者可覆写 token/CSS。按仓库惯例在「行为变化审计」逐条披露，不升 major。
+
+**行为变化审计**：
+
+- **指针缺省翻转**：空画布 plain 左键拖=平移（原框选）；Ctrl+左键拖=**替换**框选（原追加）；Shift+左键拖=追加（意图不变）；plain 点空白=清选区（1.33.0 同义，未变）；`emptyDrag:'box'` 档逐字回到 1.33.0（plain 拖=框选、Ctrl/Shift 追加、`boxModifier` 忽略）。点/拖节点、端口、中继点、边、组时既有行为逐字不变；中键/空格+拖平移、双击空白搜索不变。
+- **Esc 行为变化**：无手势、无选区时 plain Esc 从「无操作」变「向前出口」；有手势→取消手势、有选区→清选区的两层语义不变。分层只在 plain Esc 仍指内建 `fl:cancel-gesture`（或该组合键未绑定）时生效，宿主改绑后 Esc 完全归宿主。`Shift+Esc` 新增默认绑定 `fl:exit-canvas-backward`（向后），有手势时 no-op。
+- **焦点环可见**：键盘聚焦画布根出现 2px `--fl-focus-ring` 内缩 outline（缺省别名 `--fl-selection`，深色自动跟随）；鼠标点选不出现（`:focus-visible` 语义）。原先的 `outline: none` 删除。
+- **Tab 遍历开关（缺省不变）**：默认 Tab/Shift+Tab 绑定仍生效，只改为携带 `condition:'tabTraversal'`；`input.keyboard.tabTraversal=false` 时条件关闭、绑定仍在表里但不参与 `match`，浏览器原生 tab 序穿过画布。宿主自绑的无条件 Tab 命令不受开关影响。旧键位档/旧宿主零迁移。
+
+**一、条件键位与 Tab 遍历开关（票 02）**——`KeyBinding.condition` / `TAB_TRAVERSAL_CONDITION` / `commands.bind` 第 4 参 / `setCondition` / `isConditionEnabled` / `CanvasView.input.keyboard.tabTraversal`：
+
+- `KeyBinding` 增可选 `condition?: string`；`CommandTable` 持「条件名→布尔」映射，未显式关闭的条件名一律生效（含宿主自定义名）。`match()` 跳过条件已关闭的绑定；`bindings()` 仍返回全部绑定及其条件；`executeCommand` 不受条件影响（关的是绑定生效，不是命令存在）。
+- 默认 Tab/Shift+Tab 两条绑定带 `condition: TAB_TRAVERSAL_CONDITION`；开关翻条件不删绑定。关闭档 Tab/Shift+Tab 不被 `preventDefault`，画布内折叠钮/widget 输入框成为正常 tab stop，控件域既有隔离守卫不回归；开启档遍历改选区与 `aria-activedescendant` 跟随逐字不变。
+- 序列化保留可选 `condition`；`KEYBINDINGS_DOC_VERSION` 不变，旧档（无该字段）照常解析；坏条件名（空串/非串）条目丢弃。
+- `input` 声明式槽：省略不碰 controller；部分对象只覆盖指定项；卸载/回 `undefined` 恢复挂载前值；不持久化、不进图数据/undo/序列化/`semanticHash`；多画布各自解析。
+- 公共类型/值导出：`CanvasInput` / `CanvasInputKeyboard` / `CanvasInputPointer` / `ResolvedInputPointer` / `DEFAULT_INPUT_POINTER` / `resolveInputPointer`。
+
+**二、画布出口 + 焦点环（票 03）**——`fl:exit-canvas` / `fl:exit-canvas-backward` / `--fl-focus-ring`：
+
+- plain Esc 三层：有手势→取消手势；无手势有选区→清选区；都无→向前出口（不修改选区）。`Shift+Esc` 默认向后出口；有手势时 no-op（不抢取消）；有选区照出且不清选区；repeat 只消费不执行。
+- 两条出口命令进 `BUILTIN_COMMANDS`：无头执行为 no-op；`CanvasView` 挂载时 `setRunner` 覆写为 DOM 焦点转移；只读姿态下照常可用（不进 `READ_ONLY_BLOCKED_IDS`）；宿主可 `bind`/`unbind`/换绑。
+- 焦点行走：画布所属文档内按 DOM 序取可聚焦候选（与 `LiftOverlay` 同一词表），跳过画布根及其子树与 `aria-hidden`/`inert`；逐个 `focus()` 并以 `activeElement` 验证；本向无则试对侧，两侧皆无则 `root.blur()`。限制：正 `tabindex` 不重排、不穿 shadow DOM；目标滚入视口用默认滚动。
+- 焦点环：`tokens.css` `:root` 增 `--fl-focus-ring: var(--fl-selection)`；画布根删 `outline: none`，改 `:focus-visible` 2px 内缩 outline；鼠标点选不出现；forced-colors 由 UA 接管（不用 `box-shadow`）。
+- 控件域/卫星件（`data-fl-widget` / `data-fl-satellite`）内的 Esc/Tab 不进桥接与派发环，出口逻辑不穿透。
+
+**三、指针拖动缺省 + `input.pointer`（票 04）**——`CanvasView.input.pointer` / `controller.setInputPointer` / `getInputPointer` / `getContextHitAt` / `data-fl-empty-drag`：
+
+- 左键 pointer-down 用既有复合命中（端口→节点→中继点→边→组→空白）判空白；只有命中空白且 `emptyDrag:'pan'` 才进入平移路由，命中非空白时既有行为逐字不变。
+- `emptyDrag:'pan'`（缺省）：plain 拖空白=平移（与空格/中键同一条视口机路径）；plain 点空白（总位移 ≤3px）=清选区、不产生平移；>3px 起平移；`boxModifier`（缺省 Ctrl）+拖=替换框选（按下清现选、空基底起框）；Shift+拖=追加框选；双击空白仍开搜索。空白拖动零图写、零快照。
+- `boxModifier` 可选 `'ctrl'` / `'meta'` / `'alt'`；`emptyDrag:'box'` 档忽略本项。macOS 的 Ctrl+左键常被系统当右键，需要框选时设 `'meta'`；触摸无修饰键，缺省即平移，需要框选的触摸宿主设 `'box'`（本版不做触摸专用手势/双指平移）。
+- `emptyDrag:'box'` 逐字回到 1.33.0：plain 拖=框选、Ctrl/Shift 追加、plain 点空白清选区；作为回归钉保留。
+- 画布根仅在 pan 档带 `data-fl-empty-drag="pan"` 供宿主 CSS；库不强制整块 `cursor: grab`，拖拽中沿用 `.fl-panning` 的 `grabbing`。只读下平移/框选/点空白清选区照常。
+- `setInputPointer`/`getInputPointer` 为 controller 槽：部分对象按缺省归一（未指定键取缺省、不沿用旧值），`undefined`=pan/ctrl；零通知零快照零序列化；`getContextHitAt` 与右键菜单同源，供宿主/自动化判命中。
+
+**四、CanvasView 抽件（票 01，prefactor）**——无公共 API、无行为/DOM 变化：既有内部接线（量测/命令执行体覆写/根节点辅助）搬进 `canvas-wiring.ts`，为 02–04 腾出 400 行红线 headroom；既有 a11y/DOM 基线测试逐字通过。`CanvasView.svelte` 394 行。
+
+**五、公共 API 增量汇总（全部加法）**：`CanvasView.input`（`keyboard.tabTraversal` / `pointer.emptyDrag` / `pointer.boxModifier`）；`KeyBinding.condition`；`commands.bind` 第 4 参 `condition`；`commands.setCondition` / `isConditionEnabled`；`TAB_TRAVERSAL_CONDITION`；`fl:exit-canvas` / `fl:exit-canvas-backward`；`--fl-focus-ring`；`data-fl-empty-drag="pan"`；`controller.setInputPointer` / `getInputPointer` / `getContextHitAt`；键位序列化可选 `condition` 字段（文档版本不变）；`CanvasInput` 类型族与 `DEFAULT_INPUT_POINTER` / `resolveInputPointer`。
+
+**迁移路径（旧宿主）**：
+
+1. 指针：要保留 1.33.0 框选缺省，设 `input={{ pointer: { emptyDrag: 'box' } }}`；macOS 框选用 `boxModifier:'meta'`。
+2. Esc：依赖「无手势无选区 Esc 无操作」的宿主把 plain Esc 改绑到自家命令（含 no-op）即完全接管；Shift+Esc 与出口命令同样可换绑。
+3. 焦点环：可覆写 `--fl-focus-ring` 或 `.fl-canvas:focus-visible`；建议保留无障碍修复。
+4. Tab：需要原生 Tab 穿过的宿主用 `input.keyboard.tabTraversal=false`（保留绑定、随时切回）或 `commands.unbind` 两条 Tab；旧键位档无需迁移。
+
+**文档与演示**：`docs/usage.md` + `docs/usage.en.md` 收口「四层配置」表、`input.keyboard` / `input.pointer` 两节（缺省、修饰键、点击清选区、光标钩、触摸/macOS、升级迁移、只读面）、无障碍节（Esc 三层、宿主改绑接管、焦点行走限制、`role="application"` 契约、Tab 开关、skip link/入口按钮样例、焦点环）、API 参考（`input` prop、条件面、`setInputPointer`/`getInputPointer`/`getContextHitAt`）；`README.md` / `README.zh-CN.md` 功能表新增「输入与无障碍」一行；`playground/a11y.html` 增 Tab 开关与指针 pan/box 档（读数面同步），既有 `hub.html` 索引不变。新增 ADR 三份：`docs/adr/0001-condition-key-bindings.md`、`0002-canvas-keyboard-exit.md`、`0003-pointer-empty-drag-default.md`（breaking 交互缺省单列裁）。
+
+**测试数与 dist**：`npm run check` 全绿——130 文件 / 1237 测试（1.33.0 基线 1167，本 effort 01–04 共新增 70 面），code_limits 0 违规、0 豁免；`npm run play:build` 通过。真浏览器（CDP/Chromium 148，经 HTTP 服务）三份 harness 全过：Tab 开关 22/22、出口与焦点环 16/16、指针 29/29，零页面 JS 异常/console error。`dist/` 四件套本版统一重建提交：`index.js` 58 B / `kernel.js` 170 KB / `svelte.js` 319 KB / `tokens.css` 7 KB（`dist/kernel.js` 零 import、`dist/svelte.js` 只引 bare `svelte`、tokens 与 `src/svelte/tokens.css` 逐字节同）。
+
 ## 1.33.0 — 观察窗能力八件（富内容 / 动画 / 聚焦 / 只读 / 剔除 / 增量布局 / 缩放档 / 抬升查看）（2026-10-30）
 
 动机：agent-labeling 的观察窗要一张能直接 vendor 的画布——外部真源逐批推送、历史一次性瞬现、只有新事件做动画；全貌档扛住数千节点的 DOM 与绘制；选中节点能浮成可读的细节卡；整张画布只读但看/选/缩放/平移照常。本版把八项通用能力做成默认关闭、互不耦合的声明式旁挂面（semver minor：新公共 API 全部为加法——新 props/方法/字段/属性/配置组；不传新参数时既有行为不变）。下游无需 fork 或私有补丁，vendor `dist/` 四件套或按源码键消费即可（见 `docs/usage.md`「dist 入口与源码消费」）。
