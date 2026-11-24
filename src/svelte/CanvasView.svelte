@@ -13,7 +13,6 @@
   import CanvasLinks from './CanvasLinks.svelte';
   import CanvasNodes from './CanvasNodes.svelte';
   import ContextMenu from './ContextMenu.svelte';
-  import { copyToSystemClipboard, pasteFromSystemClipboard } from './clipboard';
   import { createContextMenuDom } from './context-menu';
   import { attachWheelGuard } from './input-normalize';
   import { createKeyboardBridge } from './keyboard';
@@ -34,6 +33,12 @@
   import { createCanvasPointer } from './canvas-pointer';
   import { createCanvasViewState } from './canvas-state.svelte';
   import { canvasClassOf, groupSelectedOf, worldTransformOf } from './canvas-surface';
+  import {
+    attachCommandRunners,
+    attachLinkEmptyDrop,
+    createCrumbTarget,
+    fitViewOf,
+  } from './canvas-wiring';
   import { attachViewSizePublish } from './view-size';
   import { createAnimationView } from './animation-view.svelte';
   import { boxRect, graphToScreen, nodeSize } from '../kernel/index';
@@ -160,27 +165,14 @@
   );
   // 只读 prop 声明式绑定（票 14）：undefined 不碰槽；true/false 写槽；卸载复位。
   $effect(() => readOnlyView.bindProp(readOnly));
-  // 拖线空白落点钩子接线（票 03）：连线机空白终局→同款搜索面板（携起拖端口）
-  $effect(() => {
-    controller.onLinkEmptyDrop = place.openLinkSearch;
-    return () => {
-      if (controller.onLinkEmptyDrop === place.openLinkSearch) {
-        controller.onLinkEmptyDrop = undefined;
-      }
-    };
-  });
+  // 拖线空白落点钩子接线（票 03；票 01 抽件 canvas-wiring.ts）：连线机空白终局同款面板。
+  $effect(() => attachLinkEmptyDrop(controller, place));
   // 旁边声明贯入（票 36/51/52——sidecar-props.ts）+导出环境发布（票 56：nodeStates
   // 袋+主题镜像 tokens.css 级联——export-actions.ts）。
   $effect(() => attachSidecarDecls(controller, { nodeLocks, connectionRules, edgeShape }));
   $effect(() => attachExportEnvPublish(controller, nodeStates));
-  // 命令执行体的渲染层覆写（票 14）：量测/系统桥类闭包画布根与系统剪贴板——无头
-  // 占位在此替换；键位与工具条按钮同走 controller.commands（票 50 增 activate-selection）。
-  $effect(() => {
-    controller.commands.setRunner('fl:fit-view', fitView);
-    controller.commands.setRunner('fl:activate-selection', place.activateSelection);
-    controller.commands.setRunner('fl:copy', () => copyToSystemClipboard(controller));
-    controller.commands.setRunner('fl:paste', () => void pasteFromSystemClipboard(controller));
-  });
+  // 命令执行体渲染层覆写（票 14；票 01 抽件 canvas-wiring.ts）：量测/系统桥闭包。
+  $effect(() => attachCommandRunners(controller, fitView, place));
 
   // wheel 守卫（passive:false 防 preventDefault 告警——接线面在 input-normalize）
   $effect(() => attachWheelGuard(root, controller));
@@ -200,25 +192,12 @@
 
   const canvasClass = $derived(canvasClassOf(machine));
 
-  /** 组框选中态（票 09）：组全成员皆在选区=整组被选中（点组框即成员全选的面）。 */
-  function isGroupSelected(memberIds: string[]): boolean {
-    return groupSelectedOf(memberIds, selection.selected);
-  }
-
   /** 面包屑点击：跳到该前缀路径（量自身容器尺寸做适配兜底——无 LRU 记忆时）。 */
-  function crumbTarget(index: number): void {
-    const path = controller.getNavPath().slice(0, index);
-    const el = root;
-    const fitSize =
-      el === undefined ? undefined : { width: el.clientWidth, height: el.clientHeight };
-    controller.navigateTo(path, fitSize);
-  }
+  const crumbTarget = createCrumbTarget(controller, () => root);
 
   /** 一键全图适配（量自身容器尺寸；空图/零尺寸 no-op）。 */
   export function fitView(margin?: number): boolean {
-    const el = root;
-    if (el === undefined) return false;
-    return controller.fitView(el.clientWidth, el.clientHeight, margin);
+    return fitViewOf(controller, root, margin);
   }
 </script>
 
@@ -257,7 +236,7 @@
       <!-- 组框（票 09）：层级在边/节点之下；命中判定在内核坐标面，DOM 不吞事件 -->
       <div
         class="fl-group"
-        class:fl-group-selected={isGroupSelected(group.memberIds)}
+        class:fl-group-selected={groupSelectedOf(group.memberIds, selection.selected)}
         data-fl-group={group.id}
         style:left="{group.x}px"
         style:top="{group.y}px"
