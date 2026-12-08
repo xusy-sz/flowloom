@@ -7,6 +7,7 @@ import type { CanvasController } from './controller';
 import type { BackgroundOptions } from './background-props';
 import type { ContextMenuItemsSource } from './context-menu';
 import type { EdgeComponent } from './edge-components';
+import type { EdgeLayer } from './edge-layer-canvas';
 import type { FocusSet } from './focus-props';
 import type { CanvasInput } from './input-props';
 import type { CanvasLabels } from './labels';
@@ -64,6 +65,14 @@ export interface CanvasViewProps {
    * 画布根落 `data-fl-edge-hidden="true"`。纯呈现旁挂：不进图/undo/序列化/
    * semanticHash。 */
   edgeHidden?: boolean;
+  /** 2D 基础边层（票 18，spec §4.15）：缺省/`'svg'`=1.34.0 行为不变（全部边轨迹
+   * 走 SVG）。`'canvas'`=简单边（无中继点/宿主内容/选中/悬停/动画/隐藏/邻接选中
+   * 节点）的基础描边走单张 2D 位图——无箭头/标签/中继点/跨线桥/入场动画/选中光晕；
+   * 箭头、命中、选中/悬停钩子、剪断与复杂边仍由 SVG 负责。`'auto'`=简单边数 ≥
+   * `EDGE_LAYER_AUTO_THRESHOLD`（1000）时切 canvas。位图按 DPR 放大，超 8M 像素或
+   * 2D 上下文缺席（jsdom）自动回退 SVG。纯渲染旁挂：不改图/序列化/`semanticHash`/
+   * 交互语义；`edgeHidden` 仍整层卸载。 */
+  edgeLayer?: EdgeLayer;
   /** 库产 aria-label 词表覆写（票 50）：画布根/折叠钮两态——缺省中文零行为变化。 */
   labels?: CanvasLabels;
   /** 聚焦/调暗集（票 13）：纯呈现旁挂；不传/null=关闭，空集=旗标亮零标记。 */
