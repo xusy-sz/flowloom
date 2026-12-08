@@ -93,7 +93,10 @@
   const reroute = $derived(view.reroute);
   const breadcrumb = $derived(view.breadcrumb);
   const viewSize = $derived(view.viewSize);
-  const edgeHover = createEdgeHover(controller, () => root, () => edgeShape); // 票 13 边悬停
+  // 票 13 边悬停；票 14 hidden 跳过命中并清 hovered（连线视觉层卸载时无几何计算）
+  const edgeHover = createEdgeHover(
+    controller, () => root, () => edgeShape, () => edgeHidden === true,
+  );
   // 落位两路接线（票 02）+票 15 双击面收口（普通节点分派标题编辑）——工具模块持态
   // svelte-ignore state_referenced_locally
   const titleEdit = createTitleEdit(controller, () => graph);
@@ -178,12 +181,10 @@
     controller,
     enabled: () => edgeTools === true && !readOnlyView.active,
     hidden: () => edgeHidden === true,
-    hoveredEdge: () => edgeHover.edgeId,
-    pointerType: () => edgeHover.pointerType,
-    graph: () => graph,
-    viewport: () => viewport,
-    edgeShape: () => edgeShape,
-    root: () => root,
+    hoveredEdge: () => edgeHover.edgeId, pointerType: () => edgeHover.pointerType,
+    edgeLocked: (edgeId) => controller.isEdgeLocked(edgeId),
+    graph: () => graph, viewport: () => viewport,
+    edgeShape: () => edgeShape, root: () => root,
   });
   // 输入配置声明式槽（票 02/04，input-view.svelte.ts）：挂载前条件值捕获+变更写入；
   // 指针档同槽声明式绑定（`data-fl-empty-drag` 数据钩与指针路由同读镜像——复核 C）。

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { addEdge, addNode, createGraph } from '../kernel/index';
 import type { CanvasGraphState } from '../kernel/index';
+import * as kernelModule from '../kernel/index';
 import { createNodeRegistry } from '../kernel/registry';
 import { createCanvasController } from './controller';
 import type { CanvasController } from './controller-types';
@@ -221,6 +222,47 @@ describe('CanvasView 边悬停剪断（票 14）', () => {
       readOnly.teardown();
     }
   });
+
+  it('锁定端点（Delete 同判据）：不显钮、点击拒绝零快照；解锁后可剪', () => {
+    const f = mountCanvas({ edgeTools: true });
+    try {
+      f.controller.setNodeLocks({ ids: ['a'] }); // e1=a→b 冻结
+      hoverEdge(f);
+      vi.advanceTimersByTime(400);
+      flushSync();
+      expect(cutButton(f)).toBeNull(); // 冻结边不揭示
+      expect(f.controller.canUndo()).toBe(false);
+
+      // 先揭示再上锁（锁单零通知、target 未重算）：点击必须二次拒绝
+      f.controller.setNodeLocks(undefined);
+      firePointer(f.canvas, 'pointermove', { clientX: 500, clientY: 300 });
+      flushSync();
+      hoverEdge(f);
+      vi.advanceTimersByTime(400);
+      flushSync();
+      expect(cutButton(f)).not.toBeNull();
+      f.controller.setNodeLocks({ ids: ['a'] });
+      cutButton(f)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      flushSync();
+      expect(f.controller.getState().edges.map((e) => e.id)).toEqual(['e1', 'e2']);
+      expect(f.controller.canUndo()).toBe(false); // 零快照
+      expect(cutButton(f)).toBeNull();
+
+      // 解锁后移开再回：重新揭示并可剪（一张快照）
+      f.controller.setNodeLocks(undefined);
+      firePointer(f.canvas, 'pointermove', { clientX: 500, clientY: 300 });
+      flushSync();
+      hoverEdge(f);
+      vi.advanceTimersByTime(400);
+      flushSync();
+      cutButton(f)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      flushSync();
+      expect(f.controller.getState().edges.map((e) => e.id)).toEqual(['e2']);
+      expect(f.controller.canUndo()).toBe(true);
+    } finally {
+      f.teardown();
+    }
+  });
 });
 
 describe('CanvasView 隐藏连线（票 14）', () => {
@@ -275,6 +317,29 @@ describe('CanvasView 隐藏连线（票 14）', () => {
       expect(edgePath(f, 'e1')).not.toBeNull();
       expect(edgePath(f, 'e1')!.hasAttribute('data-fl-edge-selected')).toBe(false);
     } finally {
+      f.teardown();
+    }
+  });
+
+  it('edgeHidden 跳过边命中（不调 hitTestSelectableEdge）并清悬停态', () => {
+    const spy = vi.spyOn(kernelModule, 'hitTestSelectableEdge');
+    const f = mountReactive();
+    try {
+      hoverEdge(f);
+      expect(spy).toHaveBeenCalledTimes(1); // 正常态照常命中（ticket 13 钩子）
+      expect(edgePath(f, 'e1')!.hasAttribute('data-fl-edge-hover')).toBe(true);
+
+      f.props.edgeHidden = true;
+      flushSync();
+      spy.mockClear();
+      hoverEdge(f); // 隐藏态 pointermove：不跑边命中
+      expect(spy).not.toHaveBeenCalled();
+
+      f.props.edgeHidden = false;
+      flushSync();
+      expect(edgePath(f, 'e1')!.hasAttribute('data-fl-edge-hover')).toBe(false);
+    } finally {
+      spy.mockRestore();
       f.teardown();
     }
   });

@@ -69,6 +69,19 @@ describe('controller 边工具公共面（票 14）', () => {
     expect(c.canUndo()).toBe(true);
   });
 
+  it('isEdgeLocked：任一端锁定=冻结（ids/谓词同源）；removeEdge 程序化不受限', () => {
+    const c = createCanvasController({ registry, initialGraph: demoGraph() });
+    expect(c.isEdgeLocked('e1')).toBe(false);
+    c.setNodeLocks({ ids: ['a'] });
+    expect(c.isEdgeLocked('e1')).toBe(true); // a→b：from 端锁定
+    expect(c.isEdgeLocked('e2')).toBe(false); // b→c：两端皆未锁
+    c.setNodeLocks({ predicate: (node) => node.id === 'c' });
+    expect(c.isEdgeLocked('e2')).toBe(true); // to 端谓词锁定
+    expect(c.isEdgeLocked('ghost')).toBe(false); // 未知边
+    expect(c.removeEdge('e1')).toBe(true); // 程序化面不查锁
+    expect(c.getState().edges.map((e) => e.id)).toEqual(['e2']);
+  });
+
   it('clearEdgeSelection 只清边集：节点选区保留、零图变零快照、无变化 false', () => {
     const c = createCanvasController({ registry, initialGraph: demoGraph() });
     c.dispatchInput({ type: 'pointer-down', x: 80, y: 24, button: 0, modifiers: [] });

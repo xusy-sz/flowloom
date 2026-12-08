@@ -30,6 +30,8 @@ export interface EdgeToolsDeps {
   readonly hidden: () => boolean;
   readonly hoveredEdge: () => string | undefined;
   readonly pointerType: () => string | undefined;
+  /** 边冻结判据（controller.isEdgeLocked——与 Delete 同一 isEdgeFrozen 单点）。 */
+  readonly edgeLocked: (edgeId: string) => boolean;
   readonly graph: () => CanvasGraphState;
   readonly viewport: () => CanvasViewport;
   readonly edgeShape: () => EdgeShape | undefined;
@@ -68,6 +70,7 @@ class EdgeToolsRuntime implements EdgeToolsView {
       return;
     }
     if (id === this.suppressedEdgeId || id === this.shownEdgeId) return;
+    if (this.deps.edgeLocked(id)) return this.reset(); // 冻结边（任一端锁定）不可剪
     this.suppressedEdgeId = undefined;
     const timer = setTimeout(() => {
       this.shownEdgeId = id;
@@ -80,12 +83,13 @@ class EdgeToolsRuntime implements EdgeToolsView {
     if (this.deps.hidden()) this.deps.controller.clearEdgeSelection();
   }
 
-  /** 点击剪断（组件回调直传——箭头字段保 this 绑定）。 */
+  /** 点击剪断（组件回调直传——箭头字段保 this 绑定）；冻结边拒绝零快照。 */
   cut = (): boolean => {
     const id = this.shownEdgeId;
     if (id === undefined) return false;
     this.suppressedEdgeId = id;
     this.dismiss();
+    if (this.deps.edgeLocked(id)) return false;
     return this.deps.controller.removeEdge(id);
   };
 
@@ -161,7 +165,7 @@ export function createEdgeTools(deps: EdgeToolsDeps): EdgeToolsView {
 function edgeCutTarget(deps: EdgeToolsDeps, edgeId: string): EdgeCutTarget | undefined {
   const graph = deps.graph();
   const edge = graph.edges.find((candidate) => candidate.id === edgeId);
-  if (edge === undefined) return undefined;
+  if (edge === undefined || deps.edgeLocked(edgeId)) return undefined;
   const world = {
     registry: deps.controller.registry,
     subgraphs: graph.subgraphs,

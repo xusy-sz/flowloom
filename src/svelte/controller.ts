@@ -223,6 +223,9 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   /** 单边删除（票 14 剪断）：恰一张快照/未知 false——语义见 controller-types。 */
   removeEdge = (edgeId: string): boolean => this.edits.removeEdge(edgeId);
 
+  /** 边冻结查询（票 14 剪断工具内部缝）：与 Delete 同一 isEdgeFrozen——见 controller-types。 */
+  isEdgeLocked = (edgeId: string): boolean => this.edits.isEdgeLocked(edgeId);
+
   moveNode = (nodeId: string, x: number, y: number): void => this.edits.moveNode(nodeId, x, y);
 
   setNodeData = (nodeId: string, patch: Readonly<Record<string, unknown>>): void =>

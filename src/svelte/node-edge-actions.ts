@@ -3,10 +3,17 @@
  * toggleNodeCollapsed 的 kernel 接线，快照与通知统一经 host.mutate 收口（既有
  * 语义逐字不变：恰一张快照、no-op 同引用零快照）。公共门面只留一行委托——
  * 后续边数据（票 15 setEdgeData）与折叠（票 10）在此扩面，不再挤门面。 */
-import type { CanvasEdge, CanvasGraphState, CanvasNode, DefSource } from '../kernel/index';
+import type {
+  CanvasEdge,
+  CanvasGraphState,
+  CanvasNode,
+  DefSource,
+  NodeLocks,
+} from '../kernel/index';
 import {
   addEdge,
   addNode,
+  isEdgeFrozen,
   moveNode,
   nodeChrome,
   removeEdge as removeEdgeFromGraph,
@@ -20,6 +27,8 @@ export interface NodeEdgeHost {
   view(): CanvasGraphState;
   /** 派生尺寸查询源（content 档折叠判定吃 widget/词表几何）。 */
   source(): DefSource;
+  /** 结构面锁单解析形（票 36——Delete 冻结边判据同源；票 14 剪断只读查询）。 */
+  locks(): NodeLocks | undefined;
   /** 命令式变更收口（容器写回+恰一张快照+通知+选区修剪）。 */
   mutate(next: CanvasGraphState): void;
 }
@@ -44,6 +53,14 @@ export class NodeEdgeCommands {
     if (next === view) return false;
     this.host.mutate(next);
     return true;
+  }
+
+  /** 边冻结查询（票 14 剪断工具**渲染层内部缝**）：与 Delete 同一 isEdgeFrozen
+   * 单点（任一端节点锁定=冻结）；只读查询零通知零快照。 */
+  isEdgeLocked(edgeId: string): boolean {
+    const view = this.host.view();
+    const edge = view.edges.find((candidate) => candidate.id === edgeId);
+    return edge !== undefined && isEdgeFrozen(this.host.locks(), view, edge);
   }
 
   addEdge(edge: CanvasEdge): void {
