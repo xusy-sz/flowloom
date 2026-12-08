@@ -191,9 +191,9 @@ describe('CanvasView 分组折叠渲染（票 10）', () => {
       flushSync();
       expect(f.controller.getSelectionState().selected).toEqual(new Set());
       expect(f.controller.getState().nodes.find((n) => n.id === 'b')?.x).toBe(200); // 未被拖动
-      // 组外节点照常可选
-      fire(f.canvas, 'pointerdown', { button: 0, clientX: 680, clientY: 24 });
-      fire(f.canvas, 'pointerup', { clientX: 680, clientY: 24 });
+      // 组外节点照常可选（票 11 让位后 c 左移 180：600→420，点新位置）
+      fire(f.canvas, 'pointerdown', { button: 0, clientX: 500, clientY: 24 });
+      fire(f.canvas, 'pointerup', { clientX: 500, clientY: 24 });
       flushSync();
       expect(f.controller.getSelectionState().selected).toEqual(new Set(['c']));
     } finally {

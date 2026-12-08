@@ -17,12 +17,12 @@ import type {
 import {
   alignNodes,
   autoLayoutNodes,
+  collapseGroupLayout,
   distributeNodes,
   fitSelectedGroupsToContents,
   resizeGroupToBounds,
   stackNodes,
   toggleGroup,
-  toggleGroupCollapse,
 } from '../kernel/index';
 
 export interface LayoutHost {
@@ -30,12 +30,13 @@ export interface LayoutHost {
   view(): CanvasGraphState;
   /** 派生尺寸查询源（票 21：命令吃 widget 长高后的节点几何）。 */
   source(): DefSource;
+  /** 结构锁单解析形（票 11 折叠让位不推锁定外部节点；票 12 组框缩放成员结算尊重
+   * 锁定——锁定节点不移入/移出）。 */
+  locks(): NodeLocks | undefined;
   /** 当前选区（对齐/分布/选区排布/分组的域）。 */
   selected(): ReadonlySet<string>;
   /** 组 id 取号（对活图查重跳号——门面计数器单点，ids.ts）。 */
   nextGroupId(graph: CanvasGraphState): string;
-  /** 结构面锁单（票 12）：组框缩放的成员结算尊重锁定——锁定节点不移入/移出。 */
-  locks?(): NodeLocks | undefined;
   /** 命令式变更收口（容器写回+恰一张快照+通知+选区修剪）。 */
   mutate(next: CanvasGraphState): void;
 }
@@ -101,11 +102,18 @@ export class LayoutCommands {
     return changed;
   }
 
-  /** 分组折叠/展开 toggle（票 10，折叠钮/双击组头两入口共用）：内核纯函数图效果
-   * ——展开框记录/复原，恰一张快照（undo 回相位）；未知组同引用=零快照 false。
+  /** 分组折叠/展开 toggle（票 10，折叠钮/双击组头两入口共用；票 11 并入让位）：
+   * 图效果 = collapseGroupLayout 纯函数——折叠按 28px 行/列带推动同排右侧/同列下方
+   * 后继（锁定不推、碰撞放弃该轴），展开从压缩相位反解并保留手动位置；折叠态与让位
+   * 记录同一次 mutate ⇒ 恰一张快照（undo 回相位+原位）。未知组同引用=零快照 false。
    * 只读姿态由门面拦截（命令式方法不进内核输入契约）。 */
   toggleGroupCollapsed(groupId: string): boolean {
-    return this.commit(toggleGroupCollapse(this.host.view(), groupId));
+    return this.commit(
+      collapseGroupLayout(this.host.view(), groupId, {
+        source: this.host.source(),
+        locks: this.host.locks(),
+      }).graph,
+    );
   }
 
   /** 组框缩放与成员归属结算（票 12）：框几何+成员籍一次同值提交（恰一张快照），
