@@ -75,8 +75,9 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   private readonly listeners = new Set<() => void>();
   /** 节点/边/组/子图四类 id 取号单点（计数器住门面——kernel 只持纯函数，见 ids.ts）。 */
   readonly ids = createGraphIdSource();
-  /** 子图导航状态面（路径+回溯栈+视口 LRU——视口域不入 undo）。 */
-  private readonly nav: SubgraphNavigation;
+  /** 子图导航状态面（路径+回溯栈+视口 LRU——视口域不入 undo）。装配面公开
+   * （ControllerInternals 内部缝——类不出模块）。 */
+  readonly nav: SubgraphNavigation;
   /** 导航命令委托壳（集成期抽件：四导航方法+路径/面包屑查询——零快照域）。 */
   private readonly navigator: NavigationCommands;
   /** 落位/排布与分组/子图转换/外部摄入命令面——placement/layout-actions/subgraph-actions/external-actions。 */
