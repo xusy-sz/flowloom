@@ -171,17 +171,12 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     this.exports = new ExportActions(exportHostOf(this));
   }
 
-  getState(): CanvasGraphState {
-    return this.graph;
-  }
-  getViewport(): CanvasViewport {
-    return this.loop.viewport;
-  }
+  getState = (): CanvasGraphState => this.graph;
+  getViewport = (): CanvasViewport => this.loop.viewport;
   getViewportMachineState = () => this.loop.machineState;
   getSelectionState = () => this.loop.selectionState;
-  getSelectedNodes(): CanvasNode[] {
-    return selectedNodes(this.graph, this.loop.selectionState.selected);
-  }
+  getSelectedNodes = (): CanvasNode[] =>
+    selectedNodes(this.graph, this.loop.selectionState.selected);
   /** 选中边对象数组（票 13）：投影与状态单源归派发环（选区态持有者）。 */
   getSelectedEdges(): CanvasEdge[] {
     return this.loop.getSelectedEdges();

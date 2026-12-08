@@ -38,8 +38,7 @@
   import { createLiftView } from './lift-view.svelte';
   import { createCanvasPointer } from './canvas-pointer';
   import { createCanvasViewState } from './canvas-state.svelte';
-  import { createEdgeHover } from './edge-hover.svelte';
-  import { createEdgeTools } from './edge-tools.svelte';
+  import { createEdgeView } from './edge-view.svelte';
   import { createGroupHoverView } from './group-hover.svelte';
   import { canvasClassOf, worldTransformOf } from './canvas-surface';
   import {
@@ -93,10 +92,6 @@
   const reroute = $derived(view.reroute);
   const breadcrumb = $derived(view.breadcrumb);
   const viewSize = $derived(view.viewSize);
-  // 票 13 边悬停；票 14 hidden 跳过命中并清 hovered（连线视觉层卸载时无几何计算）
-  const edgeHover = createEdgeHover(
-    controller, () => root, () => edgeShape, () => edgeHidden === true,
-  );
   // 落位两路接线（票 02）+票 15 双击面收口（普通节点分派标题编辑）——工具模块持态
   // svelte-ignore state_referenced_locally
   const titleEdit = createTitleEdit(controller, () => graph);
@@ -174,17 +169,17 @@
   // 只读姿态观察面（票 14）：prop 声明式绑定+翻转收场（搜索/改名框）+反应式值。
   // svelte-ignore state_referenced_locally
   const readOnlyView = createReadOnlyView(controller, place, titleEdit);
-  // 边工具接线（票 14，edge-tools.svelte.ts）：悬停约 400ms 揭示中点剪断钮；只读/
-  // 触屏/隐藏态不启用；进入 edgeHidden 清边选中（零图变零快照）。定位派生盯图/视口。
+  // 边交互接线（票 13/14 组合件 edge-view.svelte.ts）：悬停命中+剪断工具；只读/
+  // 触屏/隐藏态不启用剪断；进入 edgeHidden 清边选中（零图变零快照）。
   // svelte-ignore state_referenced_locally
-  const edgeToolsView = createEdgeTools({
+  const edgeView = createEdgeView({
     controller,
+    root: () => root,
+    edgeShape: () => edgeShape,
     enabled: () => edgeTools === true && !readOnlyView.active,
     hidden: () => edgeHidden === true,
-    hoveredEdge: () => edgeHover.edgeId, pointerType: () => edgeHover.pointerType,
-    edgeLocked: (edgeId) => controller.isEdgeLocked(edgeId),
-    graph: () => graph, viewport: () => viewport,
-    edgeShape: () => edgeShape, root: () => root,
+    graph: () => graph,
+    viewport: () => viewport,
   });
   // 输入配置声明式槽（票 02/04，input-view.svelte.ts）：挂载前条件值捕获+变更写入；
   // 指针档同槽声明式绑定（`data-fl-empty-drag` 数据钩与指针路由同读镜像——复核 C）。
@@ -301,7 +296,7 @@
       linkGesture={link.gesture}
       rerouteGesture={reroute.gesture}
       selected={selection.selected}
-      edgeSelection={selection.edges} hoveredEdge={edgeHover.edgeId}
+      edgeSelection={selection.edges} hoveredEdge={edgeView.hover.edgeId}
       scale={viewport.scale}
       {edgeShape}
       {edgeJump}
@@ -337,7 +332,7 @@
     <CanvasOverlay {overlay} interactive={overlayInteractive} />
   </div>
   <!-- 边悬停剪断钮（票 14）：画布本地屏幕坐标定位，只吃自身命中面 -->
-  <EdgeCutButton target={edgeToolsView.target} onCut={edgeToolsView.cut} />
+  <EdgeCutButton target={edgeView.tools.target} onCut={edgeView.tools.cut} />
   <CanvasOverlays
     {controller}
     {liftView}
