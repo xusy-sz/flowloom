@@ -22,6 +22,7 @@ export * from './subgraph-ports';
 export * from './subgraph-prune';
 export * from './viewport-memory';
 export * from './layout';
+export * from './gap-layout';
 export * from './commands';
 export * from './context-menu';
 export * from './external';
