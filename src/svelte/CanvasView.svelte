@@ -19,6 +19,8 @@
   import CanvasOverlay from './CanvasOverlay.svelte';
   import CanvasOverlays from './CanvasOverlays.svelte';
   import CanvasSelectionBox from './CanvasSelectionBox.svelte';
+  import BatchConnectHandle from './BatchConnectHandle.svelte';
+  import { createBatchConnectView } from './batch-connect-view.svelte';
   import EdgeCutButton from './EdgeCutButton.svelte';
   import { createContextMenuDom } from './context-menu';
   import { attachWheelGuard } from './input-normalize';
@@ -77,6 +79,7 @@
     overlay,
     overlayInteractive,
     snap,
+    onBatchConnect,
   }: CanvasViewProps = $props();
   let root: HTMLDivElement | undefined = $state();
   /** 节点 DOM id 前缀（票 50 aria-activedescendant 引用面）：实例随机前缀保多画布文档级唯一。 */
@@ -119,30 +122,19 @@
   // 集合（选中/标题编辑/宿主 fullIds，抬升节点豁免选中路——22 侧车缝）。
   // svelte-ignore state_referenced_locally
   const lodView = createLodView({
-    controller,
-    lod: () => lod,
-    scale: () => viewport.scale,
-    selected: () => selection.selected,
-    titleEditNodeId: () => titleEdit.open?.nodeId,
+    controller, lod: () => lod, scale: () => viewport.scale,
+    selected: () => selection.selected, titleEditNodeId: () => titleEdit.open?.nodeId,
   });
   // 抬升查看（票 22）：侧车+卡几何+内建触发——lift-view.svelte.ts
   const liftView = createLiftView({
-    controller,
-    lift: () => lift,
-    nodeComponents: () => nodeComponents,
-    animation: () => animation,
-    root: () => root,
+    controller, lift: () => lift, nodeComponents: () => nodeComponents,
+    animation: () => animation, root: () => root,
   });
   // 悬停 tooltip 接线（票 15 跟随件）：hover-tooltip 工具模块（title-edit 先例同款）
   // svelte-ignore state_referenced_locally
   const hoverTip = createHoverTooltip({
-    controller,
-    graph: () => graph,
-    selection: () => selection,
-    link: () => link,
-    reroute: () => reroute,
-    root: () => root,
-    editing: () => titleEdit.open !== undefined,
+    controller, graph: () => graph, selection: () => selection, link: () => link,
+    reroute: () => reroute, root: () => root, editing: () => titleEdit.open !== undefined,
   });
   const tooltip = $derived(hoverTip.tip);
   // 分组悬浮面（票 10）：组框悬浮/成员选中时显现折叠钮——命中派生走内核 hitTestGroup
@@ -166,6 +158,11 @@
       ).width;
       titleEdit.begin(node.id, topLeft, width * viewport.scale);
     },
+  });
+  // 多选批量连线（票 16）：连接柄+预览+结果回调（接线住 batch-connect-view.svelte.ts）
+  const batchConnect = createBatchConnectView({
+    controller, root: () => root, openLinkSearch: place.openLinkSearch,
+    onResult: () => onBatchConnect,
   });
   // 只读姿态观察面（票 14）：prop 声明式绑定+翻转收场（搜索/改名框）+反应式值。
   // svelte-ignore state_referenced_locally
@@ -328,6 +325,8 @@
     />
     <!-- 吸附参考线（票 08）：世界坐标、节点之上、pointer-events:none（不合成画布事件） -->
     <SnapGuides guides={snapView.guides} {viewport} {viewSize} />
+    <!-- 多选批量连线柄（票 16）：≥2 普通节点选中时出柄+拖动预览；空白穿透 -->
+    <BatchConnectHandle view={batchConnect} />
     {#if selection.gesture.kind === 'box'}
       <CanvasSelectionBox gesture={selection.gesture} />
     {/if}

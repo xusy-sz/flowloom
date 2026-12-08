@@ -3,6 +3,7 @@
 import type {
   AlignAxis,
   AutoLayoutOptions,
+  BatchConnectTarget,
   Bounds,
   CanvasEdge,
   CanvasGraphState,
@@ -57,6 +58,7 @@ import { HistoryCommands, type HistoryEntry } from './history-actions';
 import type { NodeEdgeCommands } from './node-edge-actions';
 import type { ViewportCommands } from './viewport-actions';
 import { SnapActions } from './snap-actions';
+import { runBatchConnect } from './batch-connect-actions';
 import type { GapActions } from './gap-actions';
 import {
   DEFAULT_VIEWPORT_LIMITS,
@@ -159,13 +161,13 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     this.snapshots = createSnapshotStore(this.root, options.undoLimit ?? 100);
     this.history = new HistoryCommands({
       snapshots: this.snapshots,
+      notify: () => this.notify(),
       restoreRoot: (state) => {
         this.root = state;
         this.nav.clamp();
         this.refreshView();
         this.loop.selectionState = pruneSelection(this.loop.selectionState, this.graph);
       },
-      notify: () => this.notify(),
     });
     this.commands = wireCommands(this, wired.keyboard);
     this.exports = new ExportActions(exportHostOf(this));
@@ -178,9 +180,7 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   getSelectedNodes = (): CanvasNode[] =>
     selectedNodes(this.graph, this.loop.selectionState.selected);
   /** 选中边对象数组（票 13）：投影与状态单源归派发环（选区态持有者）。 */
-  getSelectedEdges(): CanvasEdge[] {
-    return this.loop.getSelectedEdges();
-  }
+  getSelectedEdges = (): CanvasEdge[] => this.loop.getSelectedEdges();
   /** 程序化边选中（票 13）：迁移/通知归派发环；零图变零快照（选区是交互态）。 */
   selectEdge(edgeId: string, options?: { readonly additive?: boolean }): boolean {
     return this.loop.selectEdge(edgeId, options?.additive === true);
@@ -215,6 +215,9 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
 
   addEdge = (edge: CanvasEdge): void => this.edits.addEdge(edge);
 
+  /** 多选批量连线（票 16）：恰一张快照；只读拦命令路，纯内核面恒放行——见接口 JSDoc。 */
+  connectSelectionTo = (target: BatchConnectTarget) => runBatchConnect(wiringHostOf(this), target);
+
   /** 单边删除（票 14 剪断）：恰一张快照/未知 false——语义见 controller-types。 */
   removeEdge = (edgeId: string): boolean => this.edits.removeEdge(edgeId);
 
@@ -222,11 +225,9 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   isEdgeLocked = (edgeId: string): boolean => this.edits.isEdgeLocked(edgeId);
 
   moveNode = (nodeId: string, x: number, y: number): void => this.edits.moveNode(nodeId, x, y);
-
   /** 边宿主数据浅合并（票 15）：恰一张快照/未知与空 patch false——见 controller-types。 */
   setEdgeData = (edgeId: string, patch: Readonly<Record<string, unknown>>): boolean =>
     this.edits.setEdgeData(edgeId, patch);
-
   setNodeData = (nodeId: string, patch: Readonly<Record<string, unknown>>): void =>
     this.edits.setNodeData(nodeId, patch);
 
