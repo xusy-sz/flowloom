@@ -17,6 +17,7 @@
   import CanvasLinks from './CanvasLinks.svelte';
   import CanvasNodes from './CanvasNodes.svelte';
   import CanvasOverlay from './CanvasOverlay.svelte';
+  import CanvasSelectionBox from './CanvasSelectionBox.svelte';
   import ContextMenu from './ContextMenu.svelte';
   import { createContextMenuDom } from './context-menu';
   import { attachWheelGuard } from './input-normalize';
@@ -49,7 +50,7 @@
   } from './canvas-wiring';
   import { attachViewSizePublish } from './view-size';
   import { createAnimationView } from './animation-view.svelte';
-  import { boxRect, graphToScreen, nodeSize } from '../kernel/index';
+  import { graphToScreen, nodeSize } from '../kernel/index';
 
   let {
     controller,
@@ -300,15 +301,7 @@
       lod={lodView}
     />
     {#if selection.gesture.kind === 'box'}
-      {@const rect = boxRect(selection.gesture)}
-      <div
-        class="fl-selection-box"
-        data-fl-selection-box
-        style:left="{rect.x}px"
-        style:top="{rect.y}px"
-        style:width="{rect.width}px"
-        style:height="{rect.height}px"
-      ></div>
+      <CanvasSelectionBox gesture={selection.gesture} />
     {/if}
     <CanvasOverlay {overlay} interactive={overlayInteractive} />
   </div>
@@ -379,17 +372,12 @@
   }
   /* 帧族 border-box（票 18）：kernel 矩形是命中/端口锚定/包围盒的单一几何源，
    * 装饰（padding/border）必须含在 kernel width/height 内——DOM 盒=kernel 矩形
-   * （.fl-node 同款规则住 CanvasNodes——节点渲染票 21 起内部件化）。组框规则随
-   * 渲染层迁 CanvasGroups（票 01）；此处 :global 保留帧族声明供盒模型静态审计
-   * （票 18 扫描面不扩），与组件内同值声明并存——非第二数值源。 */
+   * （.fl-node 同款规则住 CanvasNodes——节点渲染票 21 起内部件化）。组框/框选框
+   * 规则随渲染层迁 CanvasGroups/CanvasSelectionBox（票 01/集成期抽件）；此处
+   * :global 保留帧族声明供盒模型静态审计（票 18 扫描面不扩），与组件内同值声明
+   * 并存——非第二数值源。 */
   .fl-world :global(.fl-group),
-  .fl-selection-box {
+  .fl-world :global(.fl-selection-box) {
     box-sizing: border-box;
-  }
-  .fl-selection-box {
-    position: absolute;
-    border: 1px solid var(--fl-selection, #2563eb);
-    background: color-mix(in srgb, var(--fl-selection, #2563eb) 8%, transparent);
-    pointer-events: none;
   }
 </style>
