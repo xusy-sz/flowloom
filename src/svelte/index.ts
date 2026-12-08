@@ -48,6 +48,7 @@ export type { HistoryTimelineLabels } from './history-labels';
 export type { LodOptions, LodProp } from './lod-props';
 export type { LiftOptions, LiftProp } from './lift-props';
 export type { CullOptions } from './canvas-props';
+export type { BackgroundOptions } from './background-props';
 export type { ExportImageOptions, ExportPngOptions, ExportTheme } from './export-image';
 export type {
   AnimatedApplyOptions,
