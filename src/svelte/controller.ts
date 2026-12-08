@@ -45,7 +45,7 @@ import { ExportActions, createExportEnvSlot, exportHostOf } from './export-actio
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
 import type { CanvasInputPointer, ResolvedInputPointer } from './input-props';
 import { SubgraphNavigation, breadcrumbOf, type FitSize } from './subgraph-navigation';
-import { HistoryCommands } from './history-actions';
+import { HistoryCommands, type HistoryEntry } from './history-actions';
 import type { NodeEdgeCommands } from './node-edge-actions';
 import type { ViewportCommands } from './viewport-actions';
 import {
@@ -310,6 +310,10 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   canRedo = (): boolean => this.history.canRedo();
   undo = (): boolean => this.history.undo();
   redo = (): boolean => this.history.redo();
+  /** 历史时间线条目（票 05）：标签读取时差分，不暴露图快照。 */
+  getHistory = (): readonly HistoryEntry[] => this.history.getHistory();
+  /** 跳转任意历史格（票 05）：与连续 undo/redo 等价；越界 false。 */
+  jumpToHistory = (index: number): boolean => this.history.jumpToHistory(index);
   toUiFormat(): CanvasUiFormat {
     return toUiFormat(this.root, this.loop.viewport);
   }

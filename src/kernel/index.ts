@@ -9,6 +9,7 @@ export * from './hittest';
 export * from './registry';
 export * from './serialize';
 export * from './snapshot';
+export * from './describe-change';
 export * from './interaction';
 export * from './selection';
 export * from './link';
