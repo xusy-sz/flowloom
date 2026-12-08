@@ -42,6 +42,11 @@ export interface CanvasControllerEdit<TNode extends CanvasNode<unknown, string>>
   onNodeDoubleClick: ((node: CanvasNode, screen: Point) => boolean | void) | undefined;
   removeNode(nodeId: string): void;
   addEdge(edge: CanvasEdge): void;
+  /** 删除单条边（票 14 悬停剪断的公共命令面）：恰一张快照可撤销；未知边 no-op
+   * 返回 false（零快照零通知）。选区经图改写修剪（被删边的选中项一并剔出）。
+   * 只读姿态只拦用户手势（渲染层隐藏剪断钮），本程序化方法恒放行
+   * （duplicateSelection 同款口径）。 */
+  removeEdge(edgeId: string): boolean;
   moveNode(nodeId: string, x: number, y: number): void;
   /** widget 编辑回写（票 07）：浅合并 patch 进节点 data（kernel updateNodeData），
    * 恰一张快照可撤销。提交粒度=命令式（票 07 票内定）：控件「值已定」的提交
