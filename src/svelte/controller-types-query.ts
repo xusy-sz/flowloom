@@ -2,6 +2,7 @@
  * 的组合片段——宿主仍只认 CanvasController 复合面，本文件不入 barrel）：状态读取、
  * 外部摄入、入场动画与抬升查看。后续新增查询/动画方法在此扩面，不再挤复合面。 */
 import type {
+  CanvasEdge,
   CanvasGraphState,
   CanvasNode,
   CanvasViewport,
@@ -12,6 +13,7 @@ import type {
   NodeRegistry,
   RerouteMachineState,
   SelectionMachineState,
+  SnapArena,
   SnapGuide,
   SnapOptions,
   ViewportMachineState,
@@ -47,6 +49,15 @@ export interface CanvasControllerQuery<TNode extends CanvasNode<unknown, string>
    * 集、找出选中的那个节点宿主要自己遍历」的接缝收口；非响应式场景（事件处理
    * 器/断言）用此面，响应式跟随用 createSelectionStore。 */
   getSelectedNodes(): TNode[];
+  /** 选中边对象数组（票 13，`getSelectedNodes` 的边侧姊妹）：kernel `selectedEdges`
+   * 投影——图序保形（与点选次序无关）、边对象同引用（图不可变值语义）；空边集空
+   * 数组。边选中是交互态（选区机 `edges` 集），不进图/undo/semanticHash。 */
+  getSelectedEdges(): CanvasEdge[];
+  /** 程序化边选中（票 13，宿主 API；指针点边同走选区机同一迁移函数）：未知边
+   * no-op 返回 false（零图变/零快照/零通知）；`additive`=在边集里切换该边且保留
+   * 节点选区（共存），否则=替换整选区（节点清空、只留该边）。选区是交互态：
+   * 恒零图变零快照，仅在确实变化时通知一次；只读姿态不拦（选=看，Delete 才拦）。 */
+  selectEdge(edgeId: string, options?: { readonly additive?: boolean }): boolean;
   /** 连线机状态快照（在途手势——渲染层预览线/改连隐藏随动依据）。 */
   getLinkState(): LinkMachineState;
   /** reroute 机状态快照（票 11，在途手势——渲染层中继点拖拽高亮随动依据）。 */
@@ -121,6 +132,10 @@ export interface CanvasControllerQuery<TNode extends CanvasNode<unknown, string>
    * 开启时非空；手势结束/空闲恒空数组（侧车态，不进图/undo/序列化）。宿主正常
    * 只经 CanvasView.snap prop 配置，无需调用本方法。 */
   getSnapGuides(): readonly SnapGuide[];
+  /** 吸附候选场（票 08/12 **渲染层内部缝**）：CanvasView.snap 关档时 undefined；候选
+   * 已按视口剔除并排除 movingIds（组框缩放传成员 id——框边只吸附其他节点）。宿主
+   * 正常只经 CanvasView.snap 配置，无需调用本方法。 */
+  snapArena(movingIds: ReadonlySet<string>): SnapArena | undefined;
   /** CanvasView.snap prop 的声明式写入缝（票 08 **渲染层内部面**——非宿主 API；
    * 与 animationDriver 同档：CanvasView 挂载/变更写槽、卸载复位关闭）。 */
   setSnapOptions(snap: boolean | SnapOptions | undefined): void;

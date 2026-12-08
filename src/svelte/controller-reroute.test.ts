@@ -42,12 +42,14 @@ function reroutesOf(c: CanvasController) {
 }
 
 describe('controller reroute（dispatchInput 真实事件路——手势级快照粒度）', () => {
-  it('拖出中继点：按压即插、逐帧拖动、松开恰一张快照（undo 一次全回退）', () => {
+  it('拖出中继点：按下 pending 零图变、越阈插点、逐帧拖动、松开恰一张快照', () => {
     const c = canvas();
-    down(c, 235, 89); // 边路径 t=.5 处按压=原位插点并抓起
-    expect(reroutesOf(c)).toEqual([{ x: 235, y: 89 }]);
+    down(c, 235, 89); // 边路径 t=.5 处按压=pending（点击=选中）
+    expect(c.getRerouteState().gesture).toMatchObject({ kind: 'pending', edgeId: 'e1' });
+    expect(reroutesOf(c)).toBeUndefined(); // 未越阈不插点
+    move(c, 240, 100); // 越 3px 死区：原按压点插点并跟到指针
     expect(c.getRerouteState().gesture).toMatchObject({ kind: 'drag', edgeId: 'e1', index: 0 });
-    move(c, 240, 100);
+    expect(reroutesOf(c)).toEqual([{ x: 240, y: 100 }]);
     move(c, 250, 120);
     expect(reroutesOf(c)).toEqual([{ x: 250, y: 120 }]);
     up(c, 250, 120);
@@ -60,13 +62,14 @@ describe('controller reroute（dispatchInput 真实事件路——手势级快�
   it('点击删点：既有中继点上无位移松开=摘点恰一张快照；undo 复原', () => {
     const c = canvas();
     down(c, 235, 89);
-    up(c, 235, 89); // 留点（点击留点）
-    expect(reroutesOf(c)).toEqual([{ x: 235, y: 89 }]);
-    down(c, 235, 89);
-    up(c, 235, 89); // 既有上点击=删点
+    move(c, 245, 95); // 拖动插点（点击不再留点，票 13 行为变更）
+    up(c, 245, 95);
+    expect(reroutesOf(c)).toEqual([{ x: 245, y: 95 }]);
+    down(c, 245, 95);
+    up(c, 245, 95); // 既有上点击=删点
     expect(reroutesOf(c)).toBeUndefined();
     expect(c.undo()).toBe(true);
-    expect(reroutesOf(c)).toEqual([{ x: 235, y: 89 }]); // 删点一张快照回退=点复原
+    expect(reroutesOf(c)).toEqual([{ x: 245, y: 95 }]); // 删点一张快照回退=点复原
   });
 
   it('Escape 中止拖点：有变才 commit（留半程位一张快照；抓起未动零快照）', () => {
@@ -122,10 +125,11 @@ describe('controller reroute（dispatchInput 真实事件路——手势级快�
     const c = canvas();
     const hash0 = semanticHash(c.toUiFormat());
     down(c, 235, 89);
-    up(c, 235, 89);
+    move(c, 245, 95); // 越阈插点（点击不留点，票 13）
+    up(c, 245, 95);
     move(c, 0, 0); // no-op 杂事件不入账
     expect(semanticHash(c.toUiFormat())).toBe(hash0);
-    expect(c.toUiFormat().layout.reroutes).toEqual({ e1: [{ x: 235, y: 89 }] });
+    expect(c.toUiFormat().layout.reroutes).toEqual({ e1: [{ x: 245, y: 95 }] });
     expect(c.toUiFormat().semantic.edges[0]).not.toHaveProperty('reroutes');
   });
 });

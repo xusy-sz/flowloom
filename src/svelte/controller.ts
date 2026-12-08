@@ -3,6 +3,7 @@
 import type {
   AlignAxis,
   AutoLayoutOptions,
+  Bounds,
   CanvasEdge,
   CanvasGraphState,
   CanvasNode,
@@ -180,6 +181,14 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   getSelectedNodes(): CanvasNode[] {
     return selectedNodes(this.graph, this.loop.selectionState.selected);
   }
+  /** 选中边对象数组（票 13）：投影与状态单源归派发环（选区态持有者）。 */
+  getSelectedEdges(): CanvasEdge[] {
+    return this.loop.getSelectedEdges();
+  }
+  /** 程序化边选中（票 13）：迁移/通知归派发环；零图变零快照（选区是交互态）。 */
+  selectEdge(edgeId: string, options?: { readonly additive?: boolean }): boolean {
+    return this.loop.selectEdge(edgeId, options?.additive === true);
+  }
   getLinkState = () => this.loop.linkState;
   getRerouteState = () => this.loop.rerouteState;
   getNavPath = (): readonly string[] => this.navigator.path();
@@ -224,6 +233,9 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   /** 分组折叠/展开 toggle（票 10）：只读拦截（false 零快照）；图效果归排布协作件。 */
   toggleGroupCollapsed = (groupId: string): boolean =>
     !this.readOnlySlot.value && this.layout.toggleGroupCollapsed(groupId);
+  /** 组框缩放+成员结算（票 12）：恰一张快照——语义见 controller-types。 */
+  resizeGroup = (groupId: string, bounds: Bounds): boolean =>
+    this.layout.resizeGroup(groupId, bounds);
 
   alignSelection(axis: AlignAxis): boolean {
     return this.layout.align(axis);
@@ -264,7 +276,11 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
       subgraphs: [...written.subgraphs, plan.subgraph],
     });
     this.refreshView();
-    this.loop.selectionState = { selected: new Set([plan.subgraph.id]), gesture: { kind: 'idle' } };
+    this.loop.selectionState = {
+      selected: new Set([plan.subgraph.id]),
+      edges: new Set(),
+      gesture: { kind: 'idle' },
+    };
     this.snapshots.commit(this.root);
     this.notify();
     return true;

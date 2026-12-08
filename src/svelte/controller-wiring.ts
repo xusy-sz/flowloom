@@ -108,7 +108,7 @@ export function wiringHostOf(impl: ControllerInternals): WiringHost {
     root: () => impl.root,
     selected: () => impl.loop.selectionState.selected,
     setSelection: (ids) => {
-      impl.loop.selectionState = { selected: ids, gesture: { kind: 'idle' } };
+      impl.loop.selectionState = { selected: ids, edges: new Set(), gesture: { kind: 'idle' } };
     },
     writeView: (next) => impl.writeView(next),
     mutate: (next) => impl.mutate(next),
@@ -177,6 +177,18 @@ function wireLoop(
   });
 }
 
+/** 排布命令装配（票 12 抽件）：锁单贯入成员结算后 wireCommandModules 守 40 行红线。 */
+function wireLayout(host: WiringHost): LayoutCommands {
+  return new LayoutCommands({
+    view: host.view,
+    source: host.sizeSource,
+    selected: host.selected,
+    nextGroupId: (g) => host.ids().group(host.root(), g),
+    locks: host.locks,
+    mutate: host.mutate,
+  });
+}
+
 /** 落位/排布/子图/剪贴板/外部门/直连/视口七模块装配（锁单贯入落位与子图两命令面
  * ——票 36；校验单贯入落位命令面——票 51，读派发环旁边位[装配期已持 loop，不扩
  * host 缝]）。直连/视口两协作件票 01 自门面构造迁入——门面构造器留行数余量。 */
@@ -196,13 +208,7 @@ function wireCommandModules(
       edgeId: (graph) => host.ids().edge(root(), graph),
       mutate: host.mutate,
     }),
-    layout: new LayoutCommands({
-      view: host.view,
-      source: host.sizeSource,
-      selected,
-      nextGroupId: (g) => host.ids().group(root(), g),
-      mutate: host.mutate,
-    }),
+    layout: wireLayout(host),
     subgraph: wireSubgraph(host, root, selected),
     pasteboard: wirePasteboard(host, root, selected),
     external: new ExternalGate({

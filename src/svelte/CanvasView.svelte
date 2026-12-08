@@ -41,6 +41,7 @@
   import LiftOverlay from './LiftOverlay.svelte';
   import { createCanvasPointer } from './canvas-pointer';
   import { createCanvasViewState } from './canvas-state.svelte';
+  import { createEdgeHover } from './edge-hover.svelte';
   import { createGroupHoverView } from './group-hover.svelte';
   import { canvasClassOf, worldTransformOf } from './canvas-surface';
   import {
@@ -92,6 +93,7 @@
   const reroute = $derived(view.reroute);
   const breadcrumb = $derived(view.breadcrumb);
   const viewSize = $derived(view.viewSize);
+  const edgeHover = createEdgeHover(controller, () => root, () => edgeShape); // 票 13 边悬停
   // 落位两路接线（票 02）+票 15 双击面收口（普通节点分派标题编辑）——工具模块持态
   // svelte-ignore state_referenced_locally
   const titleEdit = createTitleEdit(controller, () => graph);
@@ -223,7 +225,6 @@
   });
 
   const worldTransform = $derived(worldTransformOf(viewport));
-
   const canvasClass = $derived(canvasClassOf(machine));
 
   /** 面包屑点击：跳到该前缀路径（量自身容器尺寸做适配兜底——无 LRU 记忆时）。 */
@@ -273,6 +274,7 @@
       selected={selection.selected}
       {controller}
       hoveredGroupId={groupHover.hoveredGroupId} readOnly={readOnlyView.active}
+      {viewport} {viewSize}
     />
     <!-- 连线渲染（票 15 抽 CanvasLinks：曲线/箭头/端口点/中继点/预览；票 19 选中邻接高亮、票 35 箭头+scale 贯入） -->
     <CanvasLinks
@@ -282,6 +284,7 @@
       linkGesture={link.gesture}
       rerouteGesture={reroute.gesture}
       selected={selection.selected}
+      edgeSelection={selection.edges} hoveredEdge={edgeHover.edgeId}
       scale={viewport.scale}
       {edgeShape}
       {edgeJump}
