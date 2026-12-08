@@ -45,23 +45,18 @@ import { ExportActions, createExportEnvSlot, exportHostOf } from './export-actio
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
 import type { CanvasInputPointer, ResolvedInputPointer } from './input-props';
 import { SubgraphNavigation, breadcrumbOf, type FitSize } from './subgraph-navigation';
-import { fitViewOf } from './viewport-actions';
+import { HistoryCommands } from './history-actions';
+import type { NodeEdgeCommands } from './node-edge-actions';
+import type { ViewportCommands } from './viewport-actions';
 import {
   DEFAULT_VIEWPORT_LIMITS,
-  addEdge,
-  addNode,
   containerViewAt,
   createGraph,
   createSnapshotStore,
-  moveNode,
-  nodeChrome,
   pruneSelection,
   pruneSubgraphCascades,
-  removeNode,
   selectedNodes,
   toUiFormat,
-  toggleNodeCollapse,
-  updateNodeData,
   withContainer,
 } from '../kernel/index';
 
@@ -83,6 +78,11 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   private readonly layout: LayoutCommands;
   private readonly subgraph: SubgraphCommands;
   protected readonly external: ExternalGate;
+  /** 票 01 拆件腾行三协作件：历史还原/节点边直连/视口命令——门面只留委托，
+   * 后续历史时间线（票 05）、边数据（票 15）、缩放控制（票 04）在协作件扩面。 */
+  private readonly history: HistoryCommands;
+  private readonly edits: NodeEdgeCommands;
+  private readonly viewports: ViewportCommands;
   /** 票 14 起命令注册制面（命令表+绑定表+内建命令执行体——command-actions.ts）。 */
   readonly commands: CommandActions;
   readonly viewSize = createViewSizeSlot();
@@ -132,8 +132,20 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     this.subgraph = wired.subgraph;
     this.pasteboard = wired.pasteboard;
     this.external = wired.external;
+    this.edits = wired.edits;
+    this.viewports = wired.viewports;
     this.graph = containerViewAt(this.root, []);
     this.snapshots = createSnapshotStore(this.root, options.undoLimit ?? 100);
+    this.history = new HistoryCommands({
+      snapshots: this.snapshots,
+      restoreRoot: (state) => {
+        this.root = state;
+        this.nav.clamp();
+        this.refreshView();
+        this.loop.selectionState = pruneSelection(this.loop.selectionState, this.graph);
+      },
+      notify: () => this.notify(),
+    });
     this.commands = wireCommands(this, wired.keyboard);
     this.exports = new ExportActions(exportHostOf(this));
   }
@@ -168,9 +180,7 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     return () => this.listeners.delete(listener);
   }
 
-  addNode(node: CanvasNode): void {
-    this.mutate(addNode(this.graph, node));
-  }
+  addNode = (node: CanvasNode): void => this.edits.addNode(node);
 
   placeNode(typeId: string, x: number, y: number): CanvasNode {
     return this.placement.place(typeId, x, y);
@@ -185,33 +195,16 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     return this.placement.placeConnected(typeId, x, y, origin);
   }
 
-  removeNode(nodeId: string): void {
-    this.mutate(removeNode(this.graph, nodeId));
-  }
+  removeNode = (nodeId: string): void => this.edits.removeNode(nodeId);
 
-  addEdge(edge: CanvasEdge): void {
-    this.mutate(addEdge(this.graph, edge));
-  }
+  addEdge = (edge: CanvasEdge): void => this.edits.addEdge(edge);
 
-  moveNode(nodeId: string, x: number, y: number): void {
-    this.mutate(moveNode(this.graph, nodeId, x, y));
-  }
+  moveNode = (nodeId: string, x: number, y: number): void => this.edits.moveNode(nodeId, x, y);
 
-  setNodeData(nodeId: string, patch: Readonly<Record<string, unknown>>): void {
-    const next = updateNodeData(this.graph, nodeId, patch);
-    if (next === this.graph) return;
-    this.mutate(next);
-  }
+  setNodeData = (nodeId: string, patch: Readonly<Record<string, unknown>>): void =>
+    this.edits.setNodeData(nodeId, patch);
 
-  toggleNodeCollapsed(nodeId: string): boolean {
-    // content 档无折叠档（票 04）：no-op 零快照——存储 collapsed 也由几何忽略。
-    const node = this.graph.nodes.find((n) => n.id === nodeId);
-    if (node !== undefined && nodeChrome(this.sizeSource(), node) === 'content') return false;
-    const next = toggleNodeCollapse(this.graph, nodeId);
-    if (next === this.graph) return false;
-    this.mutate(next);
-    return true;
-  }
+  toggleNodeCollapsed = (nodeId: string): boolean => this.edits.toggleNodeCollapsed(nodeId);
 
   copySelection = (): string | undefined => this.pasteboard.copy();
   paste = (text?: string): ReadonlySet<string> | undefined => this.pasteboard.paste(text);
@@ -278,14 +271,10 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     return true;
   }
 
-  setViewport(viewport: CanvasViewport): void {
-    this.loop.setViewportSilent(viewport);
-    this.notify();
-  }
+  setViewport = (viewport: CanvasViewport): void => this.viewports.set(viewport);
 
-  fitView(width: number, height: number, margin?: number): boolean {
-    return fitViewOf(this, width, height, margin);
-  }
+  fitView = (width: number, height: number, margin?: number): boolean =>
+    this.viewports.fit(width, height, margin);
 
   dispatchInput(event: KernelInputEvent): void {
     this.loop.dispatch(event);
@@ -317,18 +306,10 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     this.loop.closeContextMenu();
   }
 
-  canUndo(): boolean {
-    return this.snapshots.canUndo();
-  }
-  canRedo(): boolean {
-    return this.snapshots.canRedo();
-  }
-  undo(): boolean {
-    return this.restore(this.snapshots.undo());
-  }
-  redo(): boolean {
-    return this.restore(this.snapshots.redo());
-  }
+  canUndo = (): boolean => this.history.canUndo();
+  canRedo = (): boolean => this.history.canRedo();
+  undo = (): boolean => this.history.undo();
+  redo = (): boolean => this.history.redo();
   toUiFormat(): CanvasUiFormat {
     return toUiFormat(this.root, this.loop.viewport);
   }
@@ -370,16 +351,6 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   /** 视图缓存重取（路径已钳制——containerViewAt 不抛）。 */
   private refreshView(): void {
     this.graph = containerViewAt(this.root, this.nav.current);
-  }
-
-  private restore(state: CanvasGraphState | undefined): boolean {
-    if (state === undefined) return false;
-    this.root = state;
-    this.nav.clamp();
-    this.refreshView();
-    this.loop.selectionState = pruneSelection(this.loop.selectionState, this.graph);
-    this.notify();
-    return true;
   }
 
   notify(): void {
