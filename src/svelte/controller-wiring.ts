@@ -24,6 +24,7 @@ import { DuplicateActions, type DuplicatePlan } from './duplicate-actions';
 import { Placement } from './placement';
 import { ExternalGate } from './external-actions';
 import { NodeEdgeCommands } from './node-edge-actions';
+import { GapActions } from './gap-actions';
 import { ViewportCommands } from './viewport-actions';
 import type { CanvasController } from './controller-types';
 import type { GraphIdSource } from './ids';
@@ -63,6 +64,8 @@ export interface ControllerWiring {
   edits: NodeEdgeCommands;
   /** 视口 set/fit 命令面（票 01 拆件——票 04 缩放控制在同类扩面）。 */
   viewports: ViewportCommands;
+  /** 批量位置预览/收口面（票 07 间距手柄手势——一次手势一张快照）。 */
+  gap: GapActions;
   /** 选区复制协作者（票 03——命令/程序化/Alt 拖拽三路共用 kernel 复制核）。 */
   duplicate: DuplicateActions;
 }
@@ -195,6 +198,12 @@ function wireCommandModules(
       sizeSource: host.sizeSource,
       rebase: host.rebase,
       absorb: host.absorb,
+    }),
+    gap: new GapActions({
+      view: host.view,
+      writeView: host.writeView,
+      commit: host.commit,
+      notify: host.notify,
     }),
     ...wireNodeEdgeViewport(host, loop),
   };

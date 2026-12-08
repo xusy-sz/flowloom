@@ -50,6 +50,7 @@ import { SubgraphNavigation, breadcrumbOf, type FitSize } from './subgraph-navig
 import { HistoryCommands } from './history-actions';
 import type { NodeEdgeCommands } from './node-edge-actions';
 import type { ViewportCommands } from './viewport-actions';
+import type { GapActions } from './gap-actions';
 import {
   DEFAULT_VIEWPORT_LIMITS,
   containerViewAt,
@@ -85,6 +86,8 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   private readonly history: HistoryCommands;
   private readonly edits: NodeEdgeCommands;
   private readonly viewports: ViewportCommands;
+  /** 批量位置预览/收口面（票 07 间距手柄手势路——拖动帧不落快照）。 */
+  private readonly gap: GapActions;
   /** 票 14 起命令注册制面（命令表+绑定表+内建命令执行体——command-actions.ts）。 */
   readonly commands: CommandActions;
   readonly viewSize = createViewSizeSlot();
@@ -139,6 +142,7 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     this.external = wired.external;
     this.edits = wired.edits;
     this.viewports = wired.viewports;
+    this.gap = wired.gap;
     this.graph = containerViewAt(this.root, []);
     this.snapshots = createSnapshotStore(this.root, options.undoLimit ?? 100);
     this.history = new HistoryCommands({
@@ -224,6 +228,16 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
 
   distributeSelection(axis: DistributeAxis): boolean {
     return this.layout.distribute(axis);
+  }
+
+  /** 批量位置预览帧（票 07 间距手柄）：写视图不落快照——语义见 controller-types。 */
+  previewNodePositions(positions: ReadonlyMap<string, Point>): void {
+    this.gap.preview(positions);
+  }
+
+  /** 批量位置松手收口（票 07）：有未落账位移恰一张快照——语义见 controller-types。 */
+  commitNodePositions(): boolean {
+    return this.gap.commit();
   }
 
   autoLayout(options?: AutoLayoutOptions): boolean {
