@@ -12,6 +12,8 @@ export * from './snapshot';
 export * from './describe-change';
 export * from './interaction';
 export * from './selection';
+export * from './selection-utils';
+export * from './edge-selection';
 export * from './snap';
 export * from './link';
 export * from './link-rules';

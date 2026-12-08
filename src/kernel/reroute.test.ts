@@ -227,21 +227,26 @@ describe('reroute 几何（edgeWaypoints 分段 waypoints + 贝塞尔采样命�
 });
 
 describe('reroute 交互机（拖出插点/抓点拖动/点击删点——手势级快照粒度）', () => {
-  it('边路径按压=原位插点并抓起：图已变但 commit=false（帧不入快照）；移动逐帧改点', () => {
+  it('边路径按压=pending：图零变化零 commit；未越阈移动 no-op；越阈才插点并抓起', () => {
     const g = edgeGraph();
     let r = reduceRerouteEvent(initialRerouteMachineState(), world(g), pdown(235, 89));
-    expect(r.graph.edges[0]?.reroutes).toEqual([{ x: 235, y: 89 }]);
+    expect(r.graph).toBe(g); // 点击=选中语义：按下不写图
     expect(r.state.gesture).toEqual({
-      kind: 'drag',
+      kind: 'pending',
       edgeId: 'e1',
       index: 0,
-      fresh: true,
-      moved: false,
+      start: { x: 235, y: 89 },
+      at: { x: 235, y: 89 },
     });
     expect(r.commit).toBe(false);
+    // ≤3px 死区内移动：同引用 no-op（点击判定仍成立）
+    const small = reduceRerouteEvent(r.state, world(r.graph), pmove(237, 90));
+    expect(small.graph).toBe(g);
+    expect(small.state).toBe(r.state);
+    // 越阈：原按压点插点并跟到当前指针（帧 commit=false）
     r = reduceRerouteEvent(r.state, world(r.graph), pmove(240, 90));
     expect(r.graph.edges[0]?.reroutes).toEqual([{ x: 240, y: 90 }]);
-    expect(r.state.gesture).toMatchObject({ moved: true });
+    expect(r.state.gesture).toMatchObject({ kind: 'drag', fresh: true, moved: true });
     expect(r.commit).toBe(false);
     // 同值移动=no-op 同引用（订阅去抖依据）
     const again = reduceRerouteEvent(r.state, world(r.graph), pmove(240, 90));
@@ -259,21 +264,31 @@ describe('reroute 交互机（拖出插点/抓点拖动/点击删点——手势
     expect(r.commit).toBe(true);
   });
 
-  it('按压即松开（无位移）=点击留点（边路径）/点击删点（既有中继点上）', () => {
+  it('点击（未越阈松开）=零图变零 commit/零快照；既有中继点上单击仍删点', () => {
     const g = edgeGraph();
-    // 边路径上单击：down 插点、up 留驻——恰一张快照
     let r = reduceRerouteEvent(initialRerouteMachineState(), world(g), pdown(235, 89));
     r = reduceRerouteEvent(r.state, world(r.graph), pup(235, 89));
-    expect(r.graph.edges[0]?.reroutes).toEqual([{ x: 235, y: 89 }]);
-    expect(r.commit).toBe(true);
+    expect(r.graph).toBe(g); // 点击=选中，不插点（票 13 行为变更）
+    expect(r.graph.edges[0]?.reroutes).toBeUndefined();
+    expect(r.state.gesture).toEqual({ kind: 'idle' });
+    expect(r.commit).toBe(false);
     // 既有中继点上单击：抓起（fresh=false、按压不改图）无位移松开=删点
-    const withPoint = r.graph; // 上一子例留驻的带点图
+    const withPoint = insertReroute(g, 'e1', 0, { x: 235, y: 89 });
     r = reduceRerouteEvent(initialRerouteMachineState(), world(withPoint), pdown(235, 89));
     expect(r.graph).toBe(withPoint); // 按压不改图
     expect(r.state.gesture).toMatchObject({ fresh: false, moved: false });
     r = reduceRerouteEvent(r.state, world(r.graph), pup(235, 89));
     expect(r.graph.edges[0]?.reroutes).toBeUndefined();
     expect(r.commit).toBe(true);
+  });
+
+  it('pending Escape=清手势零图变零 commit（不落快照）', () => {
+    const g = edgeGraph();
+    let r = reduceRerouteEvent(initialRerouteMachineState(), world(g), pdown(235, 89));
+    r = reduceRerouteEvent(r.state, world(r.graph), escapeDown());
+    expect(r.graph).toBe(g);
+    expect(r.state.gesture).toEqual({ kind: 'idle' });
+    expect(r.commit).toBe(false);
   });
 
   it('抓点拖动：逐帧位移、松开 commit；Escape 有变才 commit（零变化零快照）', () => {
@@ -327,15 +342,18 @@ describe('reroute 交互机（拖出插点/抓点拖动/点击删点——手势
     ).toBe(g);
   });
 
-  it('组框带裁定：组框内边路径按压仍归本机插点（组抓取在边带让渡——内边是 reroute 主战场）', () => {
-    // 组框（票 09 全矩形命中）覆盖 e1 中点 (235,89)：边带按压=插点而非组抓取
+  it('组框带裁定：组框内边路径按压仍归本机（pending→越阈插点；组抓取让渡）', () => {
+    // 组框（票 09 全矩形命中）覆盖 e1 中点 (235,89)：边带按压=pending 而非组抓取
     const grouped: CanvasGraphState = {
       ...edgeGraph(),
       groups: [{ id: 'g1', memberIds: ['a', 'b'], x: 0, y: 0, width: 480, height: 160 }],
     };
-    const r = reduceRerouteEvent(initialRerouteMachineState(), world(grouped), pdown(235, 89));
+    let r = reduceRerouteEvent(initialRerouteMachineState(), world(grouped), pdown(235, 89));
+    expect(r.state.gesture).toMatchObject({ kind: 'pending', edgeId: 'e1' });
+    expect(r.graph).toBe(grouped); // 点击=选中，按下不写图
+    r = reduceRerouteEvent(r.state, world(r.graph), pmove(250, 100)); // 越阈=插点
     expect(r.state.gesture).toMatchObject({ kind: 'drag', edgeId: 'e1' });
-    expect(r.graph.edges[0]?.reroutes).toEqual([{ x: 235, y: 89 }]);
+    expect(r.graph.edges[0]?.reroutes).toEqual([{ x: 250, y: 100 }]);
     // 组框内非边带按压仍归选区机组抓取（票 09 语义——由选区机缝钉死，此处不抢证据=空白面不误吞）
     expect(
       reduceRerouteEvent(initialRerouteMachineState(), world(grouped), pdown(60, 120)).graph,

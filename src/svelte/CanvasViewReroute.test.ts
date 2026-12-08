@@ -92,20 +92,23 @@ describe('CanvasView reroute 渲染（分段曲线+中继点 dots——票 11）
 });
 
 describe('CanvasView reroute 交互（真事件路：拖出/拖动/删点——票 11）', () => {
-  it('边路径按压=原位插点并抓起：dot 即现+拖拽高亮，拖动随指，松开 undo 恰一张全回退', () => {
+  it('边路径按压=pending：按下零图变/选中边；越阈才插点并抓起，松开 undo 恰一张全回退', () => {
     const f = mountRerouteCanvas();
     try {
       firePointer(f.canvas, 'pointerdown', { button: 0, clientX: 235, clientY: 44 }); // 直边中点
       flushSync();
-      let dot = f.target.querySelector('[data-fl-reroute="e1:0"]') as SVGCircleElement;
-      expect(dot).not.toBeNull();
-      expect(f.target.querySelector('.fl-reroute-active')).not.toBeNull(); // 抓起高亮
-      expect(edgePath(f).split(' C ')).toHaveLength(3);
-      firePointer(f.canvas, 'pointermove', { clientX: 250, clientY: 100 });
+      expect(f.target.querySelector('[data-fl-reroute]')).toBeNull(); // 点击未越阈：不插点
+      expect(f.controller.getRerouteState().gesture.kind).toBe('pending');
+      expect([...(f.controller.getSelectionState().edges ?? [])]).toEqual(['e1']); // 同一下选中边
+      expect(f.controller.canUndo()).toBe(false); // 按下不落快照
+      firePointer(f.canvas, 'pointermove', { clientX: 250, clientY: 100 }); // 越 3px 阈值
       flushSync();
-      dot = f.target.querySelector('[data-fl-reroute="e1:0"]') as SVGCircleElement;
+      const dot = f.target.querySelector('[data-fl-reroute="e1:0"]') as SVGCircleElement;
+      expect(dot).not.toBeNull();
       expect(dot.getAttribute('cx')).toBe('250');
       expect(dot.getAttribute('cy')).toBe('100');
+      expect(f.target.querySelector('.fl-reroute-active')).not.toBeNull(); // 抓起高亮
+      expect(edgePath(f).split(' C ')).toHaveLength(3);
       firePointer(f.canvas, 'pointerup', { clientX: 250, clientY: 100 });
       flushSync();
       expect(f.target.querySelector('.fl-reroute-active')).toBeNull(); // 手势终局
@@ -138,15 +141,16 @@ describe('CanvasView reroute 交互（真事件路：拖出/拖动/删点——�
     }
   });
 
-  it('点击边路径（无位移松开）=留点（点击加点）；不落框选', () => {
+  it('点击边路径（无位移松开）=零图变/零快照，只选中边；不落框选', () => {
     const f = mountRerouteCanvas();
     try {
       firePointer(f.canvas, 'pointerdown', { button: 0, clientX: 235, clientY: 44 });
       firePointer(f.canvas, 'pointerup', { clientX: 235, clientY: 44 });
       flushSync();
-      const dot = f.target.querySelector('[data-fl-reroute="e1:0"]') as SVGCircleElement;
-      expect(dot).not.toBeNull();
-      expect(dot.getAttribute('cx')).toBe('235');
+      expect(f.target.querySelector('[data-fl-reroute]')).toBeNull(); // 点击不插点（票 13 行为变更）
+      expect(f.controller.getState().edges[0]?.reroutes).toBeUndefined();
+      expect(f.controller.canUndo()).toBe(false); // 零快照
+      expect([...(f.controller.getSelectionState().edges ?? [])]).toEqual(['e1']);
       expect(f.target.querySelector('[data-fl-selection-box]')).toBeNull(); // 不落框选
       expect(f.controller.getSelectionState().gesture.kind).toBe('idle');
     } finally {

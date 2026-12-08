@@ -9,6 +9,7 @@ import {
   type CanvasGraphState,
   type CanvasViewport,
   type DuplicateResult,
+  type EdgeShape,
   type KernelInputEvent,
   type NodeLocks,
   type NodeRegistry,
@@ -36,6 +37,8 @@ export interface SelectionDispatchContext {
   viewport: CanvasViewport;
   locks: NodeLocks | undefined;
   readOnly: boolean;
+  /** 边形状全局缺省（票 13：边路径命中跟形状连带——与 reroute 机同一几何源）。 */
+  edgeShape?: EdgeShape;
 }
 
 /** 单次派发参数（状态+事件+前后视口机态——一包传递守 4 参数红线）。 */
@@ -70,6 +73,7 @@ export function applySelectionEvent(
       subgraphs: view.subgraphs,
       locks: context.locks,
       readOnly: context.readOnly,
+      edgeShape: context.edgeShape,
       duplicate: host.duplicate,
       snap,
     },
