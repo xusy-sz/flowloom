@@ -10,6 +10,7 @@ import type {
 import type { NodeRegistry } from './registry';
 import type { Point } from './viewport';
 import { effectiveNodeDef } from './subgraph-ports';
+import { shiftExpandedBounds } from './group-collapse';
 
 export function createGraph(): CanvasGraphState {
   return { nodes: [], edges: [], groups: [], subgraphs: [] };
@@ -141,7 +142,8 @@ export function moveNodesTo(
   return moved ? { ...graph, nodes } : graph;
 }
 
-/** 整组随动：memberIds ⊆ 拖动集（且非空）的组框平移；无命中返回原数组引用。 */
+/** 整组随动：memberIds ⊆ 拖动集（且非空）的组框平移；折叠组的展开框同步平移
+ * （票 10——展开不歪）；无命中返回原数组引用。 */
 function translateGroups(
   groups: CanvasGroup[],
   ids: ReadonlySet<string>,
@@ -152,7 +154,7 @@ function translateGroups(
   const next = groups.map((group) => {
     if (group.memberIds.length === 0 || !group.memberIds.every((id) => ids.has(id))) return group;
     changed = true;
-    return { ...group, x: group.x + dx, y: group.y + dy };
+    return shiftExpandedBounds({ ...group, x: group.x + dx, y: group.y + dy }, dx, dy);
   });
   return changed ? next : groups;
 }

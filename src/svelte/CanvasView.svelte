@@ -38,6 +38,7 @@
   import LiftOverlay from './LiftOverlay.svelte';
   import { createCanvasPointer } from './canvas-pointer';
   import { createCanvasViewState } from './canvas-state.svelte';
+  import { createGroupHoverView } from './group-hover.svelte';
   import { canvasClassOf, worldTransformOf } from './canvas-surface';
   import {
     attachCommandRunners,
@@ -138,6 +139,11 @@
     editing: () => titleEdit.open !== undefined,
   });
   const tooltip = $derived(hoverTip.tip);
+  // 分组悬浮面（票 10）：组框悬浮/成员选中时显现折叠钮——命中派生走内核 hitTestGroup
+  // 单源（折叠组吃压缩卡片盒）；纯呈现零图面影响。
+  const groupHover = createGroupHoverView({
+    graph: () => graph, viewport: () => viewport, root: () => root,
+  });
   const place = createNodePlacement({
     controller,
     viewport: () => viewport,
@@ -252,7 +258,12 @@
   {/if}
   <div class="fl-world" data-fl-world style:transform={worldTransform}>
     <CanvasBackground />
-    <CanvasGroups groups={culler.groups ?? graph.groups} selected={selection.selected} />
+    <CanvasGroups
+      groups={culler.groups ?? graph.groups}
+      selected={selection.selected}
+      {controller}
+      hoveredGroupId={groupHover.hoveredGroupId} readOnly={readOnlyView.active}
+    />
     <!-- 连线渲染（票 15 抽 CanvasLinks：曲线/箭头/端口点/中继点/预览；票 19 选中邻接高亮、票 35 箭头+scale 贯入） -->
     <CanvasLinks
       registry={controller.registry}
