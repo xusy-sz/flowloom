@@ -17,6 +17,7 @@ import type {
   KernelInputEvent,
 } from './types';
 import type { NodeRegistry } from './registry';
+import type { DuplicateResult } from './duplicate';
 import { deletableIds, type NodeLocks } from './locks';
 import { hitTestGroup, hitTestNode, hitTestPort, nodesIntersectingRect } from './hittest';
 import { moveNodes, removeNodes } from './graph';
@@ -28,11 +29,15 @@ const LEFT_BUTTON = 0;
 const ESCAPE_KEY = 'Escape';
 const DELETE_KEY = 'Delete';
 
-/** 活动手势：框选（两点图坐标+增选并集基底）或选区拖动（最近图坐标+拖动 id 集）。 */
+/** 活动手势：框选（两点图坐标+增选并集基底）或选区拖动（最近图坐标+拖动 id 集）。
+ * drag.duplicate=true=Alt 按下时已克隆起手（票 03）：拖动的是副本、原节点留在原地；
+ * 拖动中松开 Alt 不取消克隆。与票 08 吸附的优先级：pointer-down 的 Alt 归复制，
+ * pointer-move 的 Alt 仍归「临时关吸附」——复制手势在 Alt 按住期不吸附，松开后
+ * 副本恢复可吸附；两义按事件相位分层，不抢同一判定位。 */
 export type SelectionGesture =
   | { kind: 'idle' }
   | { kind: 'box'; anchor: Point; current: Point; base: ReadonlySet<string> }
-  | { kind: 'drag'; last: Point; ids: ReadonlySet<string> };
+  | { kind: 'drag'; last: Point; ids: ReadonlySet<string>; duplicate?: true };
 
 /** 选区机状态：选中节点 id 集（M1 平面集；三层 scope 形留 M2 子图位）+在途手势。 */
 export interface SelectionMachineState {
@@ -65,6 +70,9 @@ export interface SelectionWorld {
   subgraphs?: readonly CanvasSubgraph[];
   locks?: NodeLocks;
   readOnly?: boolean;
+  /** Alt 拖拽复制计划（票 03：门面注入零偏移克隆闭包——kernel 仍纯，分配器在门面）。
+   * 缺省=不识别 Alt 复制（既有拖动语义零变化）。 */
+  duplicate?: (graph: CanvasGraphState, selected: ReadonlySet<string>) => DuplicateResult;
 }
 
 /** 派发一个抽象输入事件：迁移手势/选区状态，产出图效果与 commit 信号；纯函数。 */
@@ -153,10 +161,12 @@ function noOp(state: SelectionMachineState, graph: CanvasGraphState): SelectionM
   return { state, graph, commit: false };
 }
 
-/** pointer-down 的图面落点：命中节点 id（无则空白）+图坐标+是否增选手势。 */
+/** pointer-down 的图面落点：命中节点 id（无则空白）+图坐标+增选/Alt 手势位。 */
 interface DownSpot {
   point: Point;
   additive: boolean;
+  /** Alt 按下（票 03）：选中节点/组上=复制起手；与票 08 的 move 相位 Alt 分义。 */
+  alt: boolean;
   hitId?: string;
 }
 
@@ -170,6 +180,7 @@ function pointerDown(
   const spot: DownSpot = {
     point: screenToGraph(viewport, event),
     additive: event.modifiers.includes('ctrl') || event.modifiers.includes('shift'),
+    alt: event.modifiers.includes('alt'),
     hitId: hitTestNode(viewport, world, graph.nodes, event)?.id,
   };
   if (spot.hitId !== undefined) return downOnNode(state, world, spot, spot.hitId);
@@ -190,7 +201,8 @@ function pointerDown(
 
 /** 点组框（票 09）：普通=成员全选+起整组拖动（复用选区拖动路——moveNodes 的组面
  * 不变量使组框随成员刚性平移）；增选键=成员并入现选不起拖（与点节点增选同构）。
- * 只读（票 14）：成员照常选中，手势落 idle——按压选中、不起拖动。 */
+ * 只读（票 14）：成员照常选中，手势落 idle——按压选中、不起拖动。
+ * Alt（票 03）：组全体成员已在选区=复制起手（副本组随成员走），否则照旧拖原组。 */
 function downOnGroup(
   state: SelectionMachineState,
   world: SelectionWorld,
@@ -204,12 +216,18 @@ function downOnGroup(
     return { state: { selected: next, gesture: { kind: 'idle' } }, graph, commit: false };
   }
   const selected = new Set(group.memberIds);
-  const gesture = world.readOnly ? { kind: 'idle' as const } : dragAt(spot, selected);
-  return { state: { selected, gesture }, graph, commit: false };
+  if (world.readOnly)
+    return { state: { selected, gesture: { kind: 'idle' } }, graph, commit: false };
+  if (group.memberIds.every((id) => state.selected.has(id))) {
+    const duplicated = duplicateAtDown(world, state.selected, spot);
+    if (duplicated !== undefined) return duplicated;
+  }
+  return { state: { selected, gesture: dragAt(spot, selected) }, graph, commit: false };
 }
 
 /** 点节点：增选键=切换成员（不起拖）；普通=未选中先独选、已选中保留整集——均起拖动。
- * 只读（票 14）：选中语义照旧，手势落 idle（不写图）。 */
+ * 只读（票 14）：选中语义照旧，手势落 idle（不写图）。
+ * Alt（票 03）：已选中节点=复制起手（克隆整选区并拖副本，原节点不动）。 */
 function downOnNode(
   state: SelectionMachineState,
   world: SelectionWorld,
@@ -224,13 +242,37 @@ function downOnNode(
     return { state: { selected: next, gesture: { kind: 'idle' } }, graph, commit: false };
   }
   const selected = state.selected.has(nodeId) ? state.selected : new Set([nodeId]);
-  const gesture = world.readOnly ? { kind: 'idle' as const } : dragAt(spot, selected);
-  return { state: { selected, gesture }, graph, commit: false };
+  if (world.readOnly)
+    return { state: { selected, gesture: { kind: 'idle' } }, graph, commit: false };
+  if (state.selected.has(nodeId)) {
+    const duplicated = duplicateAtDown(world, state.selected, spot);
+    if (duplicated !== undefined) return duplicated;
+  }
+  return { state: { selected, gesture: dragAt(spot, selected) }, graph, commit: false };
 }
 
-/** 选区拖动起手（节点/组两路同形收口）。 */
-function dragAt(spot: DownSpot, ids: ReadonlySet<string>): SelectionGesture {
-  return { kind: 'drag', last: spot.point, ids };
+/** Alt 复制起手（票 03）：门面计划零偏移克隆整选区，拖动 id 换成副本 id；
+ * 计划空/未注入=undefined（调用方回退普通拖动）。只读已在调用方短路。 */
+function duplicateAtDown(
+  world: SelectionWorld,
+  selected: ReadonlySet<string>,
+  spot: DownSpot,
+): SelectionMachineResult | undefined {
+  if (!spot.alt || world.duplicate === undefined) return undefined;
+  const result = world.duplicate(world.graph, selected);
+  if (result.newIds.size === 0) return undefined;
+  return {
+    state: { selected: result.newIds, gesture: dragAt(spot, result.newIds, true) },
+    graph: result.graph,
+    commit: false,
+  };
+}
+
+/** 选区拖动起手（节点/组两路同形收口）；duplicate=Alt 克隆手势标记（票 03/08 契约）。 */
+function dragAt(spot: DownSpot, ids: ReadonlySet<string>, duplicate = false): SelectionGesture {
+  return duplicate
+    ? { kind: 'drag', last: spot.point, ids, duplicate: true }
+    : { kind: 'drag', last: spot.point, ids };
 }
 
 /** 点空白：普通=即清现选（单击空白=清场），增选键=现选保留为并集基底；均起框选。 */

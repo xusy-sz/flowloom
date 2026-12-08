@@ -35,7 +35,7 @@ function selectAt(controller: CanvasController, index = 0): void {
 }
 
 describe('controller.commands 内建命令集', () => {
-  it('内建廿五命令齐（id/label/可执行体）；默认键位表在册（票 50 键盘面+票 03 出口）', () => {
+  it('内建廿六命令齐（id/label/可执行体）；默认键位表在册（票 50 键盘面+票 03 出口/复制）', () => {
     const controller = controllerWith();
     const ids = controller.commands
       .all()
@@ -48,6 +48,7 @@ describe('controller.commands 内建命令集', () => {
       'fl:convert-subgraph',
       'fl:copy',
       'fl:delete-selection',
+      'fl:duplicate',
       'fl:exit-canvas',
       'fl:exit-canvas-backward',
       'fl:fit-view',
