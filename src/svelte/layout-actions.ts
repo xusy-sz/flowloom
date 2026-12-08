@@ -19,6 +19,7 @@ import {
   fitSelectedGroupsToContents,
   stackNodes,
   toggleGroup,
+  toggleGroupCollapse,
 } from '../kernel/index';
 
 export interface LayoutHost {
@@ -93,6 +94,13 @@ export class LayoutCommands {
     );
     if (changed > 0) this.host.mutate(graph);
     return changed;
+  }
+
+  /** 分组折叠/展开 toggle（票 10，折叠钮/双击组头两入口共用）：内核纯函数图效果
+   * ——展开框记录/复原，恰一张快照（undo 回相位）；未知组同引用=零快照 false。
+   * 只读姿态由门面拦截（命令式方法不进内核输入契约）。 */
+  toggleGroupCollapsed(groupId: string): boolean {
+    return this.commit(toggleGroupCollapse(this.host.view(), groupId));
   }
 
   /** no-op 同引用契约：零快照零订阅返回 false。 */

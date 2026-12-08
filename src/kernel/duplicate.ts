@@ -12,6 +12,7 @@ import type { CanvasEdge, CanvasGraphState, CanvasGroup, CanvasNode } from './ty
 import type { Point } from './viewport';
 import { addEdge, addNode } from './graph';
 import { isReservedNode } from './subgraph-ports';
+import { shiftExpandedBounds } from './group-collapse';
 
 /** 复制 id 分配器（kernel 信任契约：对传入累积图返回不冲突新 id；组 id 亦走查重，
  * 组记录以追加后图为准——同次复制多组之间也不撞号）。 */
@@ -106,7 +107,9 @@ function copyInternalEdges(
   return next;
 }
 
-/** 组趟：成员全体被复制才复制（部分选中的组不复制）；组框与成员同 offset 平移。 */
+/** 组趟：成员全体被复制才复制（部分选中的组不复制）；组框与成员同 offset 平移，
+ * 折叠组的展开框同步平移（票 10——副本展开不歪），让位移位表属原组重排记录不随
+ * 副本走（键指向原节点，摘除）。 */
 function copyGroups(
   graph: CanvasGraphState,
   groups: readonly CanvasGroup[],
@@ -123,7 +126,9 @@ function copyGroups(
       x: group.x + ctx.offset.x,
       y: group.y + ctx.offset.y,
     };
-    next = { ...next, groups: [...next.groups, copy] };
+    delete copy.collapseShifts;
+    const shifted = shiftExpandedBounds(copy, ctx.offset.x, ctx.offset.y);
+    next = { ...next, groups: [...next.groups, shifted] };
   }
   return next;
 }

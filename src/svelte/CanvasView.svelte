@@ -17,6 +17,7 @@
   import CanvasLinks from './CanvasLinks.svelte';
   import CanvasNodes from './CanvasNodes.svelte';
   import CanvasOverlay from './CanvasOverlay.svelte';
+  import CanvasSelectionBox from './CanvasSelectionBox.svelte';
   import ContextMenu from './ContextMenu.svelte';
   import { createContextMenuDom } from './context-menu';
   import { attachWheelGuard } from './input-normalize';
@@ -40,6 +41,7 @@
   import LiftOverlay from './LiftOverlay.svelte';
   import { createCanvasPointer } from './canvas-pointer';
   import { createCanvasViewState } from './canvas-state.svelte';
+  import { createGroupHoverView } from './group-hover.svelte';
   import { canvasClassOf, worldTransformOf } from './canvas-surface';
   import {
     attachCommandRunners,
@@ -50,7 +52,7 @@
   } from './canvas-wiring';
   import { attachViewSizePublish } from './view-size';
   import { createAnimationView } from './animation-view.svelte';
-  import { boxRect, graphToScreen, nodeSize } from '../kernel/index';
+  import { graphToScreen, nodeSize } from '../kernel/index';
 
   let {
     controller,
@@ -142,6 +144,11 @@
     editing: () => titleEdit.open !== undefined,
   });
   const tooltip = $derived(hoverTip.tip);
+  // 分组悬浮面（票 10）：组框悬浮/成员选中时显现折叠钮——命中派生走内核 hitTestGroup
+  // 单源（折叠组吃压缩卡片盒）；纯呈现零图面影响。
+  const groupHover = createGroupHoverView({
+    graph: () => graph, viewport: () => viewport, root: () => root,
+  });
   const place = createNodePlacement({
     controller,
     viewport: () => viewport,
@@ -261,7 +268,12 @@
   {/if}
   <div class="fl-world" data-fl-world style:transform={worldTransform}>
     <CanvasBackground {background} {viewport} />
-    <CanvasGroups groups={culler.groups ?? graph.groups} selected={selection.selected} />
+    <CanvasGroups
+      groups={culler.groups ?? graph.groups}
+      selected={selection.selected}
+      {controller}
+      hoveredGroupId={groupHover.hoveredGroupId} readOnly={readOnlyView.active}
+    />
     <!-- 连线渲染（票 15 抽 CanvasLinks：曲线/箭头/端口点/中继点/预览；票 19 选中邻接高亮、票 35 箭头+scale 贯入） -->
     <CanvasLinks
       registry={controller.registry}
@@ -299,15 +311,7 @@
     <!-- 吸附参考线（票 08）：世界坐标、节点之上、pointer-events:none（不合成画布事件） -->
     <SnapGuides guides={snapView.guides} {viewport} {viewSize} />
     {#if selection.gesture.kind === 'box'}
-      {@const rect = boxRect(selection.gesture)}
-      <div
-        class="fl-selection-box"
-        data-fl-selection-box
-        style:left="{rect.x}px"
-        style:top="{rect.y}px"
-        style:width="{rect.width}px"
-        style:height="{rect.height}px"
-      ></div>
+      <CanvasSelectionBox gesture={selection.gesture} />
     {/if}
     <CanvasOverlay {overlay} interactive={overlayInteractive} />
   </div>
@@ -378,17 +382,12 @@
   }
   /* 帧族 border-box（票 18）：kernel 矩形是命中/端口锚定/包围盒的单一几何源，
    * 装饰（padding/border）必须含在 kernel width/height 内——DOM 盒=kernel 矩形
-   * （.fl-node 同款规则住 CanvasNodes——节点渲染票 21 起内部件化）。组框规则随
-   * 渲染层迁 CanvasGroups（票 01）；此处 :global 保留帧族声明供盒模型静态审计
-   * （票 18 扫描面不扩），与组件内同值声明并存——非第二数值源。 */
+   * （.fl-node 同款规则住 CanvasNodes——节点渲染票 21 起内部件化）。组框/框选框
+   * 规则随渲染层迁 CanvasGroups/CanvasSelectionBox（票 01/集成期抽件）；此处
+   * :global 保留帧族声明供盒模型静态审计（票 18 扫描面不扩），与组件内同值声明
+   * 并存——非第二数值源。 */
   .fl-world :global(.fl-group),
-  .fl-selection-box {
+  .fl-world :global(.fl-selection-box) {
     box-sizing: border-box;
-  }
-  .fl-selection-box {
-    position: absolute;
-    border: 1px solid var(--fl-selection, #2563eb);
-    background: color-mix(in srgb, var(--fl-selection, #2563eb) 8%, transparent);
-    pointer-events: none;
   }
 </style>

@@ -21,6 +21,7 @@ import type {
 } from './types';
 import { linkDropAllowed, type LinkRuleWorld } from './link-rules';
 import { hitTestNode, hitTestPort, portRefOf, type PortHit, type PortWorld } from './hittest';
+import { hittableNodes } from './group-collapse';
 import { addEdge, edgeById, hasEdgeBetween, nodeById, removeEdge, samePortRef } from './graph';
 import { isEdgeFrozen, isNodeLockedById, type NodeLocks } from './locks';
 import { effectiveNodeDef } from './subgraph-ports';
@@ -175,7 +176,7 @@ function endPoints(origin: PortHit, drop: PortHit): { from: PortHit; to: PortHit
 function portHit(world: LinkWorld, event: { x: number; y: number }): PortHit | undefined {
   return hitTestPort(
     world.viewport,
-    { registry: world.registry, nodes: world.graph.nodes, subgraphs: world.subgraphs },
+    { registry: world.registry, nodes: hittableNodes(world.graph), subgraphs: world.subgraphs },
     event,
   );
 }
@@ -279,7 +280,7 @@ function pointerUp(
   }
   if (
     drop === undefined &&
-    hitTestNode(world.viewport, world, world.graph.nodes, event) === undefined
+    hitTestNode(world.viewport, world, hittableNodes(world.graph), event) === undefined
   ) {
     return {
       state: { ...state, gesture: { kind: 'idle' } },
