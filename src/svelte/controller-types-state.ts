@@ -13,6 +13,7 @@ import type {
   Point,
 } from '../kernel/index';
 import type { CanvasInputPointer, ResolvedInputPointer } from './input-props';
+import type { HistoryEntry } from './history-actions';
 import type { ViewSizeSlot } from './view-size';
 import type { ExportEnvSlot } from './export-actions';
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
@@ -148,6 +149,16 @@ export interface CanvasControllerState {
   canUndo(): boolean;
   /** 重做栈状态查询（票 25，纯转发 kernel SnapshotStore）：无 redo 队列 false。 */
   canRedo(): boolean;
+  /** 历史时间线只读条目（票 05，spec §4.7）：index 自 0（最旧）连续编号、current=
+   * 当前指针——label 在读取时由相邻快照差分算出（提交点不存名字；外部写入 rebase
+   * 后自动重算，描述真实差异），**条目永不携带图快照**。首格无前驱按空图→首态
+   * 描述（预置图=初始内容；空图得 data 0 哨兵）。与 undo/redo 共用同一快照栈，
+   * 索引即撤销深度（index 0=撤销到底）。 */
+  getHistory(): readonly HistoryEntry[];
+  /** 跳转任意历史格（票 05，spec §4.7）：只移动当前指针、不提交不清 redo——终态
+   * 与连续 |Δindex| 次 undo/redo 完全等价；同格 true 零通知；越界 false 零状态。
+   * 成功后落图+恰一次 subscribe 通知（undo/redo 同款收口）。 */
+  jumpToHistory(index: number): boolean;
   undo(): boolean;
   redo(): boolean;
   toUiFormat(): CanvasUiFormat;
