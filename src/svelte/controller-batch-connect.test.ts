@@ -68,6 +68,7 @@ describe('controller.connectSelectionTo（票 16）', () => {
     expect(result.skipped).toBe(0);
     expect(c.getState().edges).toHaveLength(2);
     expect(c.getState().edges.map((e) => e.from.nodeId)).toEqual(['s1', 's2']);
+    expect(result.graph).toBe(c.getState()); // 返回读面=已落账容器视图
     expect(notifications).toBe(1); // 一次手势一次通知
     expect([...c.getSelectionState().selected].sort()).toEqual(selected); // 选区不变
     expect(c.undo()).toBe(true);

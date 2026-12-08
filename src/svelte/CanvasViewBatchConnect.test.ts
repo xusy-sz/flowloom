@@ -218,7 +218,8 @@ describe('CanvasView 多选批量连线·连接柄（票 16）', () => {
       dragHandle(f, 460, 40); // t 节点体中心
       expect(f.calls).toHaveLength(1);
       expect(f.calls[0]).toMatchObject({ created: 1, skipped: 1 });
-      expect(f.calls[0]!.graph.edges).toHaveLength(1); // 回调载荷即内核结果
+      expect(f.calls[0]!.graph).toBe(f.controller.getState()); // 载荷=已落账容器视图
+      expect(f.calls[0]!.graph.edges).toHaveLength(1);
       expect(f.controller.getState().edges).toHaveLength(1);
       expect(f.controller.getState().edges[0]!.from.nodeId).toBe('s1');
       expect(f.controller.undo()).toBe(true);

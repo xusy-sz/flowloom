@@ -48,6 +48,7 @@ export function runBatchConnect(
     rules: host.rules(),
     edgeId: (next) => host.allocEdge(next),
   });
-  if (result.created > 0) host.mutate(result.graph);
-  return result;
+  if (result.created === 0) return result; // 同引用 no-op：零快照零通知
+  host.mutate(result.graph); // 恰一张快照
+  return { ...result, graph: host.view() }; // 回调/返回读面=已落账容器视图
 }
