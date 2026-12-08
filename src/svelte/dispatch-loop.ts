@@ -18,6 +18,7 @@ import type {
   ConnectionRules,
   ContextHit,
   ContextMenuOpen,
+  DuplicateResult,
   EdgeShape,
   KernelInputEvent,
   LinkMachineState,
@@ -63,6 +64,9 @@ export interface DispatchHost {
   commit(): void;
   /** 拖线空白落点钩子（controller 的可变公共字段——取当下值）。 */
   onLinkEmptyDrop(): ((origin: PortHit, at: Point) => void) | undefined;
+  /** Alt 拖拽复制计划（票 03：门面协作者注入零偏移克隆闭包——本环只透传，不改图
+   * 不提交；副本图/新集由选区机结果统一写回，快照仍归松手一张）。 */
+  duplicate?(graph: CanvasGraphState, selected: ReadonlySet<string>): DuplicateResult;
   /** 有变化时的订阅通知（无变化零通知——去抖契约）。 */
   notify(): void;
 }
@@ -307,6 +311,7 @@ export class DispatchLoop {
       subgraphs: view.subgraphs,
       locks: this.locks,
       readOnly: this.readOnly,
+      duplicate: this.host.duplicate,
     };
     const result = reduceSelectionEvent(this.selectionState, world, event);
     this.selectionState = result.state;

@@ -2,6 +2,7 @@
  * 后续能力（富节点/动画/只读/剔除/缩放档/抬升）持续加键——类型块住独立模块，
  * 根组件只留解构与接线。全部为视觉/呈现旁挂面先例（edgeShape / edgeJump /
  * nodeStates 同款）：不进图数据、undo、序列化、semanticHash。 */
+import type { Snippet } from 'svelte';
 import type { CanvasController } from './controller';
 import type { ContextMenuItemsSource } from './context-menu';
 import type { FocusSet } from './focus-props';
@@ -75,6 +76,16 @@ export interface CanvasViewProps {
    * undefined 恢复挂载前的值（不硬复位，不冲掉宿主手调）。不持久化、不进图数据/
    * undo/序列化/semanticHash；多画布各自解析。 */
   input?: CanvasInput;
+  /** 世界坐标 overlay 槽（票 19，spec §4.14）：Svelte 5 无参 Snippet，内容渲染在
+   * `.fl-world` 变换层内——随画布平移缩放，层序固定为节点之上、卫星 UI 之下
+   * （由 DOM 插入点钉死，不提供 z-index 配置）。不传=零 DOM/零行为变化；不进图
+   * 数据/undo/序列化/semanticHash，宿主经闭包拿 controller 读状态。**仅限 Svelte
+   * 上下文宿主**：无 Svelte 上下文的宿主不能用此槽，改用自定义节点/卫星件。 */
+  overlay?: Snippet;
+  /** overlay 指针交互开关（票 19）：缺省 false=层 `pointer-events:none`，永不抢
+   * 画布手势；true=层 `pointer-events:auto`，命中测试与内部手势全由宿主自理
+   * （装饰子件自行设 none；需要画布不接同一事件时自行 stopPropagation）。 */
+  overlayInteractive?: boolean;
 }
 
 /** 视口剔除选项（票 15，09 §1）。 */

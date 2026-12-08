@@ -34,6 +34,7 @@ import { createGraphIdSource } from './ids';
 import type { LayoutCommands } from './layout-actions';
 import type { SubgraphCommands } from './subgraph-actions';
 import type { Pasteboard } from './clipboard';
+import type { DuplicateActions } from './duplicate-actions';
 import type { Placement } from './placement';
 import type { ExternalGate } from './external-actions';
 import { CommandActions } from './command-actions';
@@ -103,6 +104,8 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   readonly loop: DispatchLoop;
   /** 票 05 粘贴状态对（票 21 起 Pasteboard 承载——clipboard.ts）。 */
   private readonly pasteboard: Pasteboard;
+  /** 票 03 选区复制协作者（命令/程序化/Alt 拖拽三路共用——duplicate-actions.ts）。 */
+  private readonly duplicate: DuplicateActions;
   /** 导出面（票 56）：exportSVG/exportPNG 实现体+导出环境旁挂槽（export-actions.ts）。 */
   readonly exportEnv = createExportEnvSlot();
   private readonly exports: ExportActions;
@@ -132,6 +135,7 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     this.layout = wired.layout;
     this.subgraph = wired.subgraph;
     this.pasteboard = wired.pasteboard;
+    this.duplicate = wired.duplicate;
     this.external = wired.external;
     this.edits = wired.edits;
     this.viewports = wired.viewports;
@@ -209,6 +213,8 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
 
   copySelection = (): string | undefined => this.pasteboard.copy();
   paste = (text?: string): ReadonlySet<string> | undefined => this.pasteboard.paste(text);
+  duplicateSelection = (offset?: Point): ReadonlySet<string> | undefined =>
+    this.duplicate.run(offset);
   toggleGroupSelection = (): boolean => this.layout.toggleGroup();
   fitGroupsToContents = (): number => this.layout.fitGroups();
 
