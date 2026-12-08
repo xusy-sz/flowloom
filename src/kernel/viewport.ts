@@ -58,16 +58,17 @@ export function centerViewportOn(
   };
 }
 
-/** 指针锚定缩放：anchor（屏幕坐标）下的图点在缩放前后不动。
- * factor>1 放大、<1 缩小；scale 夹取在 limits 内。已贴限且 factor 仍越界时为 no-op
- * （返回同引用——值语义 no-op 契约，供订阅通知去抖）。 */
-export function zoomAt(
+/** 绝对缩放（票 04）：把目标 scale 夹取到 limits 内并绕 anchor（屏幕坐标）重算偏移
+ * ——缩放夹取+锚点数学的**唯一实现**；滚轮/键盘的 factor 形（zoomAt）、控制器
+ * setZoom 的绝对值形与预设按钮都经此，禁第二份公式。目标与现值相同（含夹取后
+ * 相同）返回同引用——值语义 no-op 契约，供订阅通知去抖。 */
+export function zoomTo(
   viewport: CanvasViewport,
   anchor: Point,
-  factor: number,
+  scale: number,
   limits: ViewportLimits = DEFAULT_VIEWPORT_LIMITS,
 ): CanvasViewport {
-  const nextScale = Math.min(limits.maxScale, Math.max(limits.minScale, viewport.scale * factor));
+  const nextScale = Math.min(limits.maxScale, Math.max(limits.minScale, scale));
   if (nextScale === viewport.scale) return viewport;
   const anchorGraph = screenToGraph(viewport, anchor);
   return {
@@ -75,6 +76,19 @@ export function zoomAt(
     offsetX: anchorGraph.x - anchor.x / nextScale,
     offsetY: anchorGraph.y - anchor.y / nextScale,
   };
+}
+
+/** 指针锚定缩放：anchor（屏幕坐标）下的图点在缩放前后不动。
+ * factor>1 放大、<1 缩小；scale 夹取在 limits 内。已贴限且 factor 仍越界时为 no-op
+ * （返回同引用——值语义 no-op 契约，供订阅通知去抖）。夹取+锚点数学委托 zoomTo
+ * 单源（票 04——绝对/相对两形不分叉）。 */
+export function zoomAt(
+  viewport: CanvasViewport,
+  anchor: Point,
+  factor: number,
+  limits: ViewportLimits = DEFAULT_VIEWPORT_LIMITS,
+): CanvasViewport {
+  return zoomTo(viewport, anchor, viewport.scale * factor, limits);
 }
 
 export interface Bounds {

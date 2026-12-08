@@ -10,6 +10,7 @@ import type {
   ContextMenuOpen,
   EdgeShape,
   NodeLockInput,
+  Point,
 } from '../kernel/index';
 import type { CanvasInputPointer, ResolvedInputPointer } from './input-props';
 import type { HistoryEntry } from './history-actions';
@@ -17,10 +18,37 @@ import type { ViewSizeSlot } from './view-size';
 import type { ExportEnvSlot } from './export-actions';
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
 
+/** setZoom 选项（票 04）：anchor=画布本地屏幕坐标锚点（缩放前后该点下图坐标不动）。
+ * 缺省=（viewSize 槽发布的）视口中心；槽未发布回退屏幕原点（键盘缩放同款无头
+ * 回退——票 47 裁 5 先例）。 */
+export interface SetZoomOptions {
+  anchor?: Point;
+}
+
 export interface CanvasControllerState {
   setViewport(viewport: CanvasViewport): void;
-  /** 全图适配：按容器像素尺寸缩放居中（视口操作，不入 undo）。空图/零尺寸容器 no-op。 */
+  /** 全图适配：按容器像素尺寸缩放居中（视口操作，不入 undo）。空图/零尺寸容器 no-op。
+   * 缩放锁定期间退化为「只居中不缩放」（票 04）：中心仍取全图适配的包围盒中心，
+   * scale 保持当前值——锁定只拦缩放，不拦导航。 */
   fitView(width: number, height: number, margin?: number): boolean;
+  /** 绝对缩放（票 04）：把 scale 夹取到构造期 viewportLimits 后绕锚点落镜头（不透明
+   * 视口操作，不入 undo）。与滚轮/键盘缩放共用 kernel zoomTo 单份夹取+锚点数学——
+   * 预设按钮与宿主重放不会出现第二套公式。返回是否实际变化：锁定中、同值（含夹取
+   * 后同值）、scale≤0/NaN 均 no-op false 且零通知（同引用去抖契约）。 */
+  setZoom(scale: number, options?: SetZoomOptions): boolean;
+  /** 相对缩放（票 04）：factor>1 放大/<1 缩小，锚点缺省与夹取语义同 setZoom。**与
+   * 键盘 F/+/- 同源**：内建 fl:zoom-in/out 命令执行体委托本方法，卫星按钮直接调本
+   * 方法——两入口不会分叉。锁定中/贴限/无效 factor（≤0、NaN、=1）no-op false。 */
+  zoomBy(factor: number): boolean;
+  /** 缩放锁定开关（票 04，旁挂交互态）：锁定只拦**缩放**——滚轮/捏合（ctrl+wheel）、
+   * 键盘 ±、卫星按钮、setZoom/zoomBy 全部 no-op；平移（中键/空格拖拽/方向键）、框选、
+   * 节点定位照旧，fitView 退化为只居中。真源住 controller（CanvasView 卸载不重置——
+   * 只有宿主显式解除；适配宿主「演示态锁镜头」）。值语义：翻转恰一次经 subscribe
+   * 通知（组件订阅重渲），同值零通知。旁挂纪律：不进图/undo/semanticHash/UI 格式/
+   * 导出、恒不落快照、不被 applyExternal 整包替换冲掉、不持久化（存储归宿主）。 */
+  setZoomLocked(locked: boolean): void;
+  /** 当前缩放锁定态（票 04；缺省 false——1.34.0 行为零变化）。 */
+  isZoomLocked(): boolean;
   /** 只读姿态开关（票 14，票 08 定稿）：**旁挂声明，非图数据；真源住 controller**。
    * 只保留看与导航（点选/框选/缩放/平移/右键菜单/键盘导航/订阅通知），拦用户发起
    * 的一切图写入（拖节点与组、拖线/改连、reroute 点边、Delete、双击改名/空白搜索/

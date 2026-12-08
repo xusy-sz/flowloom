@@ -18,6 +18,7 @@ export { default as NodeSearchBox } from './NodeSearchBox.svelte';
 export { default as PropertiesPanel } from './PropertiesPanel.svelte';
 export { default as SelectionToolbox } from './SelectionToolbox.svelte';
 export { default as TitleEditor } from './TitleEditor.svelte';
+export { default as ZoomControl } from './ZoomControl.svelte';
 export { satelliteIsolation, swallow } from './satellite';
 export {
   type ContextMenuItem,
@@ -40,6 +41,8 @@ export type { NodeComponent, NodeContentProps } from './node-components';
 export type { NodeState } from './node-states';
 export type { FocusSet } from './focus-props';
 export type { CanvasLabels } from './labels';
+export type { ZoomControlLabels } from './zoom-control';
+export type { SetZoomOptions } from './controller-types';
 export type { HistoryEntry } from './history-actions';
 export type { HistoryTimelineLabels } from './history-labels';
 export type { LodOptions, LodProp } from './lod-props';

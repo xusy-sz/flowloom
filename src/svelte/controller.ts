@@ -27,6 +27,7 @@ import type {
   AnimationDriver,
   CanvasController,
   CanvasControllerOptions,
+  SetZoomOptions,
 } from './controller-types';
 import type { DispatchLoop } from './dispatch-loop';
 import { createGraphIdSource } from './ids';
@@ -295,6 +296,11 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
 
   fitView = (width: number, height: number, margin?: number): boolean =>
     this.viewports.fit(width, height, margin);
+
+  setZoom = (scale: number, options?: SetZoomOptions) => this.viewports.setZoom(scale, options);
+  zoomBy = (factor: number): boolean => this.viewports.zoomBy(factor);
+  setZoomLocked = (locked: boolean): void => this.viewports.setZoomLocked(locked);
+  isZoomLocked = (): boolean => this.viewports.isZoomLocked();
 
   dispatchInput(event: KernelInputEvent): void {
     this.loop.dispatch(event);
