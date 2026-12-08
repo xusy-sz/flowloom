@@ -26,6 +26,8 @@ export interface CommandHost {
   redo(): boolean;
   copySelection(): string | undefined;
   paste(text?: string): ReadonlySet<string> | undefined;
+  /** 复制选区并偏移（票 03：与 Alt 拖拽同一复制核；命令路默认一档偏移）。 */
+  duplicateSelection(): ReadonlySet<string> | undefined;
   /** 机内键别名重派发（Delete/Escape——语义单源在内核交互机）。 */
   dispatchKey(key: string): void;
   toggleGroupSelection(): boolean;
@@ -56,6 +58,7 @@ export const BUILTIN_COMMANDS = {
   redo: 'fl:redo',
   copy: 'fl:copy',
   paste: 'fl:paste',
+  duplicate: 'fl:duplicate',
   deleteSelection: 'fl:delete-selection',
   cancelGesture: 'fl:cancel-gesture',
   fitView: 'fl:fit-view',
@@ -80,15 +83,16 @@ export const BUILTIN_COMMANDS = {
   exitCanvasBackward: 'fl:exit-canvas-backward',
 } as const;
 
-/** 只读姿态下按 id 拦死的内建编辑命令（票 14 §4，票 08 定稿）：undo/redo/paste/
- * delete/group-toggle/convert-subgraph/auto-layout+nudge×8。**按 id 拦**——即便
- * 宿主 setRunner/register 覆写了执行体也拦（返回 false=未执行）；其余命令（copy/
- * fit-view/cancel-gesture/遍历/激活/缩放）与一切宿主注册命令照跑（宿主可查
- * isReadOnly() 自定处置）。 */
+/** 只读姿态下按 id 拦死的内建编辑命令（票 14 §4，票 08 定稿；票 03 增 duplicate）：
+ * undo/redo/paste/duplicate/delete/group-toggle/convert-subgraph/auto-layout+nudge×8。
+ * **按 id 拦**——即便宿主 setRunner/register 覆写了执行体也拦（返回 false=未执行）；
+ * 其余命令（copy/fit-view/cancel-gesture/遍历/激活/缩放）与一切宿主注册命令照跑
+ * （宿主可查 isReadOnly() 自定处置）。 */
 const READ_ONLY_BLOCKED_IDS: ReadonlySet<string> = new Set([
   BUILTIN_COMMANDS.undo,
   BUILTIN_COMMANDS.redo,
   BUILTIN_COMMANDS.paste,
+  BUILTIN_COMMANDS.duplicate,
   BUILTIN_COMMANDS.deleteSelection,
   BUILTIN_COMMANDS.groupToggle,
   BUILTIN_COMMANDS.convertSubgraph,
@@ -113,6 +117,11 @@ function commandBuiltins(host: CommandHost): CommandRecord[] {
     { id: BUILTIN_COMMANDS.redo, label: '重做', run: () => host.redo() },
     { id: BUILTIN_COMMANDS.copy, label: '复制选区', run: () => host.copySelection() },
     { id: BUILTIN_COMMANDS.paste, label: '粘贴', run: () => host.paste() },
+    {
+      id: BUILTIN_COMMANDS.duplicate,
+      label: '复制选区并偏移',
+      run: () => host.duplicateSelection(),
+    },
     {
       id: BUILTIN_COMMANDS.deleteSelection,
       label: '删除选中',
