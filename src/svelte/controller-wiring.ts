@@ -22,6 +22,8 @@ import { SubgraphCommands, subgraphAllocOf } from './subgraph-actions';
 import { Pasteboard } from './clipboard';
 import { Placement } from './placement';
 import { ExternalGate } from './external-actions';
+import { NodeEdgeCommands } from './node-edge-actions';
+import { ViewportCommands } from './viewport-actions';
 import type { CanvasController } from './controller-types';
 import type { GraphIdSource } from './ids';
 import type { ViewSizeSlot } from './view-size';
@@ -56,6 +58,10 @@ export interface ControllerWiring {
   subgraph: SubgraphCommands;
   pasteboard: Pasteboard;
   external: ExternalGate;
+  /** 直连节点/边命令面（票 01 拆件——门面只留一行委托）。 */
+  edits: NodeEdgeCommands;
+  /** 视口 set/fit 命令面（票 01 拆件——票 04 缩放控制在同类扩面）。 */
+  viewports: ViewportCommands;
 }
 
 /** 门面实现侧的内部缝（票 56 自 controller.ts 抽 wiringHost 构造守 400 行红线——
@@ -143,8 +149,9 @@ function wireLoop(initialViewport: CanvasViewport | undefined, host: WiringHost)
   });
 }
 
-/** 落位/排布/子图/剪贴板/外部门五模块装配（锁单贯入落位与子图两命令面——票 36；
- * 校验单贯入落位命令面——票 51，读派发环旁边位[装配期已持 loop，不扩 host 缝]）。 */
+/** 落位/排布/子图/剪贴板/外部门/直连/视口七模块装配（锁单贯入落位与子图两命令面
+ * ——票 36；校验单贯入落位命令面——票 51，读派发环旁边位[装配期已持 loop，不扩
+ * host 缝]）。直连/视口两协作件票 01 自门面构造迁入——门面构造器留行数余量。 */
 function wireCommandModules(
   host: WiringHost,
   loop: DispatchLoop,
@@ -175,6 +182,29 @@ function wireCommandModules(
       sizeSource: host.sizeSource,
       rebase: host.rebase,
       absorb: host.absorb,
+    }),
+    ...wireNodeEdgeViewport(host, loop),
+  };
+}
+
+/** 直连节点/边与视口两协作件装配（票 01 自门面构造迁入）：host 闭包惰性求值，
+ * 装配期 this.graph 尚未落地也不影响——首次调用在构造完成后。 */
+function wireNodeEdgeViewport(
+  host: WiringHost,
+  loop: DispatchLoop,
+): Pick<ControllerWiring, 'edits' | 'viewports'> {
+  return {
+    edits: new NodeEdgeCommands({
+      view: host.view,
+      source: host.sizeSource,
+      mutate: host.mutate,
+    }),
+    viewports: new ViewportCommands({
+      view: host.view,
+      registry: host.registry,
+      limits: host.limits,
+      write: (viewport) => loop.setViewportSilent(viewport),
+      notify: host.notify,
     }),
   };
 }

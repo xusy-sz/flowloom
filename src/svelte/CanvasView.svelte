@@ -10,8 +10,11 @@
   import type { CanvasViewProps } from './canvas-props';
   import { focusActive } from './focus-props';
   import BreadcrumbBar from './BreadcrumbBar.svelte';
+  import CanvasBackground from './CanvasBackground.svelte';
+  import CanvasGroups from './CanvasGroups.svelte';
   import CanvasLinks from './CanvasLinks.svelte';
   import CanvasNodes from './CanvasNodes.svelte';
+  import CanvasOverlay from './CanvasOverlay.svelte';
   import ContextMenu from './ContextMenu.svelte';
   import { createContextMenuDom } from './context-menu';
   import { attachWheelGuard } from './input-normalize';
@@ -33,7 +36,7 @@
   import LiftOverlay from './LiftOverlay.svelte';
   import { createCanvasPointer } from './canvas-pointer';
   import { createCanvasViewState } from './canvas-state.svelte';
-  import { canvasClassOf, groupSelectedOf, worldTransformOf } from './canvas-surface';
+  import { canvasClassOf, worldTransformOf } from './canvas-surface';
   import {
     attachCommandRunners,
     attachExitRunners,
@@ -244,18 +247,8 @@
     <BreadcrumbBar crumbs={breadcrumb} onNavigate={crumbTarget} />
   {/if}
   <div class="fl-world" data-fl-world style:transform={worldTransform}>
-    {#each (culler.groups ?? graph.groups) as group (group.id)}
-      <!-- 组框（票 09）：层级在边/节点之下；命中判定在内核坐标面，DOM 不吞事件 -->
-      <div
-        class="fl-group"
-        class:fl-group-selected={groupSelectedOf(group.memberIds, selection.selected)}
-        data-fl-group={group.id}
-        style:left="{group.x}px"
-        style:top="{group.y}px"
-        style:width="{group.width}px"
-        style:height="{group.height}px"
-      ></div>
-    {/each}
+    <CanvasBackground />
+    <CanvasGroups groups={culler.groups ?? graph.groups} selected={selection.selected} />
     <!-- 连线渲染（票 15 抽 CanvasLinks：曲线/箭头/端口点/中继点/预览；票 19 选中邻接高亮、票 35 箭头+scale 贯入） -->
     <CanvasLinks
       registry={controller.registry}
@@ -301,6 +294,7 @@
         style:height="{rect.height}px"
       ></div>
     {/if}
+    <CanvasOverlay />
   </div>
   <LiftOverlay {liftView} prefix={liftPrefix} />
   {#if place.search !== undefined}
@@ -369,21 +363,12 @@
   }
   /* 帧族 border-box（票 18）：kernel 矩形是命中/端口锚定/包围盒的单一几何源，
    * 装饰（padding/border）必须含在 kernel width/height 内——DOM 盒=kernel 矩形
-   * （.fl-node 同款规则住 CanvasNodes——节点渲染票 21 起内部件化） */
-  .fl-group,
+   * （.fl-node 同款规则住 CanvasNodes——节点渲染票 21 起内部件化）。组框规则随
+   * 渲染层迁 CanvasGroups（票 01）；此处 :global 保留帧族声明供盒模型静态审计
+   * （票 18 扫描面不扩），与组件内同值声明并存——非第二数值源。 */
+  .fl-world :global(.fl-group),
   .fl-selection-box {
     box-sizing: border-box;
-  }
-  .fl-group {
-    position: absolute;
-    border: 1px solid var(--fl-group-border, #c6d0dd);
-    border-radius: 8px;
-    background: var(--fl-group-bg, rgb(100 116 139 / 6%));
-    /* 命中判定在内核坐标面（点组框=选成员走选区机），DOM 面不吞事件——卫星隔离不破 */
-    pointer-events: none;
-  }
-  .fl-group.fl-group-selected {
-    border-color: var(--fl-selection, #2563eb);
   }
   .fl-selection-box {
     position: absolute;
