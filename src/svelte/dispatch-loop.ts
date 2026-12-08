@@ -190,6 +190,15 @@ export class DispatchLoop {
     return true;
   }
 
+  /** 清空边选中（票 14 edgeHidden 进入路）：只清边集、节点选区与在途手势保留；
+   * 选区是交互态——零图变零快照，确有变化才通知一次。 */
+  clearEdgeSelection(): boolean {
+    if ((this.selectionState.edges?.size ?? 0) === 0) return false;
+    this.selectionState = { ...this.selectionState, edges: EMPTY_EDGES };
+    this.host.notify();
+    return true;
+  }
+
   /** 静默落镜头（导航复原/适配路——通知归导航收口一次发）。 */
   setViewportSilent(viewport: CanvasViewport): void {
     this.viewport = viewport;

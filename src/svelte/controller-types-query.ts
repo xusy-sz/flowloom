@@ -58,6 +58,14 @@ export interface CanvasControllerQuery<TNode extends CanvasNode<unknown, string>
    * 节点选区（共存），否则=替换整选区（节点清空、只留该边）。选区是交互态：
    * 恒零图变零快照，仅在确实变化时通知一次；只读姿态不拦（选=看，Delete 才拦）。 */
   selectEdge(edgeId: string, options?: { readonly additive?: boolean }): boolean;
+  /** 清空边选中（票 14，`CanvasView.edgeHidden` 进入隐藏时渲染层调用）：只清边集，
+   * 节点选区与在途手势保留；选区是交互态——零图变零快照，确有变化才通知一次
+   * （已空 false 零通知）。 */
+  clearEdgeSelection(): boolean;
+  /** 边冻结查询（票 14 **渲染层内部缝**，悬停剪断工具消费）：与 Delete 同一 kernel
+   * `isEdgeFrozen` 判据（任一端节点锁定=冻结）；宿主正常无需调用。只读查询——
+   * 零图变零快照零通知。 */
+  isEdgeLocked(edgeId: string): boolean;
   /** 连线机状态快照（在途手势——渲染层预览线/改连隐藏随动依据）。 */
   getLinkState(): LinkMachineState;
   /** reroute 机状态快照（票 11，在途手势——渲染层中继点拖拽高亮随动依据）。 */

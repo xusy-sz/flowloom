@@ -177,15 +177,16 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   getViewport = (): CanvasViewport => this.loop.viewport;
   getViewportMachineState = () => this.loop.machineState;
   getSelectionState = () => this.loop.selectionState;
-  getSelectedNodes(): CanvasNode[] {
-    return selectedNodes(this.graph, this.loop.selectionState.selected);
-  }
+  getSelectedNodes = (): CanvasNode[] =>
+    selectedNodes(this.graph, this.loop.selectionState.selected);
   /** 选中边对象数组（票 13）：投影与状态单源归派发环（选区态持有者）。 */
   getSelectedEdges = (): CanvasEdge[] => this.loop.getSelectedEdges();
   /** 程序化边选中（票 13）：迁移/通知归派发环；零图变零快照（选区是交互态）。 */
   selectEdge(edgeId: string, options?: { readonly additive?: boolean }): boolean {
     return this.loop.selectEdge(edgeId, options?.additive === true);
   }
+  /** 清空边选中（票 14 edgeHidden 进入路）：零图变零快照——见 controller-types。 */
+  clearEdgeSelection = (): boolean => this.loop.clearEdgeSelection();
   getLinkState = () => this.loop.linkState;
   getRerouteState = () => this.loop.rerouteState;
   getNavPath = (): readonly string[] => this.navigator.path();
@@ -216,6 +217,12 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
 
   /** 多选批量连线（票 16）：恰一张快照；只读拦命令路，纯内核面恒放行——见接口 JSDoc。 */
   connectSelectionTo = (target: BatchConnectTarget) => runBatchConnect(wiringHostOf(this), target);
+
+  /** 单边删除（票 14 剪断）：恰一张快照/未知 false——语义见 controller-types。 */
+  removeEdge = (edgeId: string): boolean => this.edits.removeEdge(edgeId);
+
+  /** 边冻结查询（票 14 剪断工具内部缝）：与 Delete 同一 isEdgeFrozen——见 controller-types。 */
+  isEdgeLocked = (edgeId: string): boolean => this.edits.isEdgeLocked(edgeId);
 
   moveNode = (nodeId: string, x: number, y: number): void => this.edits.moveNode(nodeId, x, y);
 

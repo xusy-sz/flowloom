@@ -21,6 +21,7 @@
   import CanvasSelectionBox from './CanvasSelectionBox.svelte';
   import BatchConnectHandle from './BatchConnectHandle.svelte';
   import { createBatchConnectView } from './batch-connect-view.svelte';
+  import EdgeCutButton from './EdgeCutButton.svelte';
   import { createContextMenuDom } from './context-menu';
   import { attachWheelGuard } from './input-normalize';
   import { createKeyboardBridge } from './keyboard';
@@ -39,7 +40,7 @@
   import { createLiftView } from './lift-view.svelte';
   import { createCanvasPointer } from './canvas-pointer';
   import { createCanvasViewState } from './canvas-state.svelte';
-  import { createEdgeHover } from './edge-hover.svelte';
+  import { createEdgeView } from './edge-view.svelte';
   import { createGroupHoverView } from './group-hover.svelte';
   import { canvasClassOf, worldTransformOf } from './canvas-surface';
   import {
@@ -63,6 +64,8 @@
     connectionRules,
     edgeShape,
     edgeJump,
+    edgeTools,
+    edgeHidden,
     labels,
     focus,
     readOnly,
@@ -92,7 +95,6 @@
   const reroute = $derived(view.reroute);
   const breadcrumb = $derived(view.breadcrumb);
   const viewSize = $derived(view.viewSize);
-  const edgeHover = createEdgeHover(controller, () => root, () => edgeShape); // 票 13 边悬停
   // 落位两路接线（票 02）+票 15 双击面收口（普通节点分派标题编辑）——工具模块持态
   // svelte-ignore state_referenced_locally
   const titleEdit = createTitleEdit(controller, () => graph);
@@ -164,6 +166,18 @@
   // 只读姿态观察面（票 14）：prop 声明式绑定+翻转收场（搜索/改名框）+反应式值。
   // svelte-ignore state_referenced_locally
   const readOnlyView = createReadOnlyView(controller, place, titleEdit);
+  // 边交互接线（票 13/14 组合件 edge-view.svelte.ts）：悬停命中+剪断工具；只读/
+  // 触屏/隐藏态不启用剪断；进入 edgeHidden 清边选中（零图变零快照）。
+  // svelte-ignore state_referenced_locally
+  const edgeView = createEdgeView({
+    controller,
+    root: () => root,
+    edgeShape: () => edgeShape,
+    enabled: () => edgeTools === true && !readOnlyView.active,
+    hidden: () => edgeHidden === true,
+    graph: () => graph,
+    viewport: () => viewport,
+  });
   // 输入配置声明式槽（票 02/04，input-view.svelte.ts）：挂载前条件值捕获+变更写入；
   // 指针档同槽声明式绑定（`data-fl-empty-drag` 数据钩与指针路由同读镜像——复核 C）。
   // svelte-ignore state_referenced_locally
@@ -241,6 +255,7 @@
   data-fl-mounted-node-count={culler.nodes?.length ?? graph.nodes.length}
   data-fl-focus-active={focusActive(focus)}
   data-fl-read-only={readOnlyView.active ? 'true' : undefined}
+  data-fl-edge-hidden={edgeHidden === true ? 'true' : undefined}
   data-fl-empty-drag={inputView.pointer.emptyDrag === 'pan' ? 'pan' : undefined}
   data-fl-lift-active={liftView.active ? 'true' : undefined}
   onpointerdown={pointer.onPointerDown}
@@ -269,7 +284,8 @@
       hoveredGroupId={groupHover.hoveredGroupId} readOnly={readOnlyView.active}
       {viewport} {viewSize}
     />
-    <!-- 连线渲染（票 15 抽 CanvasLinks：曲线/箭头/端口点/中继点/预览；票 19 选中邻接高亮、票 35 箭头+scale 贯入） -->
+    <!-- 连线渲染（票 15 抽 CanvasLinks：曲线/箭头/端口点/中继点/预览；票 19 选中邻接高亮、票 35 箭头、票 14 edgeHidden 卸载整层） -->
+    {#if !edgeHidden}
     <CanvasLinks
       registry={controller.registry}
       subgraphs={graph.subgraphs}
@@ -277,7 +293,7 @@
       linkGesture={link.gesture}
       rerouteGesture={reroute.gesture}
       selected={selection.selected}
-      edgeSelection={selection.edges} hoveredEdge={edgeHover.edgeId}
+      edgeSelection={selection.edges} hoveredEdge={edgeView.hover.edgeId}
       scale={viewport.scale}
       {edgeShape}
       {edgeJump}
@@ -285,6 +301,7 @@
       cull={culler.edgeCull}
       lod={lodView}
     />
+    {/if}
     <!-- 节点渲染（票 21 起抽内部件 CanvasNodes：退化形/三段形两态+widget 供件+
          事件隔离——盒契约 DOM 盒=kernel 派生矩形；平移态（空格按住/平移中）
          隔离让位=pointer 转发画布起平移） -->
@@ -313,6 +330,8 @@
     {/if}
     <CanvasOverlay {overlay} interactive={overlayInteractive} />
   </div>
+  <!-- 边悬停剪断钮（票 14）：画布本地屏幕坐标定位，只吃自身命中面 -->
+  <EdgeCutButton target={edgeView.tools.target} onCut={edgeView.tools.cut} />
   <CanvasOverlays
     {controller}
     {liftView}

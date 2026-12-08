@@ -54,6 +54,11 @@ export interface CanvasControllerEdit<TNode extends CanvasNode<unknown, string>>
    * `connectSelectionTo` 是程序化面，恒不受只读管辖。选区不变；拖到空白不走本
    * 方法（渲染层转既有搜索落位单连路径，v1 不做空白批量落位）。 */
   connectSelectionTo(target: BatchConnectTarget): BatchConnectResult;
+  /** 删除单条边（票 14 悬停剪断的公共命令面）：恰一张快照可撤销；未知边 no-op
+   * 返回 false（零快照零通知）。选区经图改写修剪（被删边的选中项一并剔出）。
+   * 只读姿态只拦用户手势（渲染层隐藏剪断钮），本程序化方法恒放行
+   * （duplicateSelection 同款口径）。 */
+  removeEdge(edgeId: string): boolean;
   moveNode(nodeId: string, x: number, y: number): void;
   /** widget 编辑回写（票 07）：浅合并 patch 进节点 data（kernel updateNodeData），
    * 恰一张快照可撤销。提交粒度=命令式（票 07 票内定）：控件「值已定」的提交

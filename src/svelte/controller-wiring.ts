@@ -247,6 +247,7 @@ function wireNodeEdgeViewport(
     edits: new NodeEdgeCommands({
       view: host.view,
       source: host.sizeSource,
+      locks: host.locks,
       mutate: host.mutate,
     }),
     viewports: new ViewportCommands({

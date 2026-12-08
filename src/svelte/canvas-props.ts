@@ -45,6 +45,18 @@ export interface CanvasViewProps {
   /** 跨线桥开关（票 53）：边-边交叉处半圆弧跳过；缺省 false 零行为变化
    * （纯图面风格约定——不进词表不进 kernel，箭头面同档）。 */
   edgeJump?: boolean;
+  /** 边工具·悬停剪断（票 14，spec §4.5）：不传/false=关（零 DOM/零行为变化）；
+   * true=悬停边约 400ms 在边中点显示剪断钮（`data-fl-edge-cut`=边 id），点击删边
+   * 恰一张快照可撤销；指针离开/Esc 收起；触屏与只读姿态（readOnly）不启用。
+   * 剪断钮只吃自身命中面（不抢画布手势），颜色走 `--fl-edge-cut-bg/-border/-fg`
+   * token（带浅色回退）。纯呈现旁挂：不进图数据/undo/序列化/semanticHash。 */
+  edgeTools?: boolean;
+  /** 隐藏全部连线（票 14，spec §4.5）：不传/false=关（DOM 与今天一致）；true=
+   * 卸载连线视觉层及其几何派生订阅，保留图、连接关系/索引与素材引用——不影响
+   * 剔除、LOD 与导出（导出恒吃图数据）。进入隐藏清空边选中（零图变零快照）；
+   * 画布根落 `data-fl-edge-hidden="true"`。纯呈现旁挂：不进图/undo/序列化/
+   * semanticHash。 */
+  edgeHidden?: boolean;
   /** 库产 aria-label 词表覆写（票 50）：画布根/折叠钮两态——缺省中文零行为变化。 */
   labels?: CanvasLabels;
   /** 聚焦/调暗集（票 13）：纯呈现旁挂；不传/null=关闭，空集=旗标亮零标记。 */
