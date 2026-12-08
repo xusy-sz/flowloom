@@ -15,6 +15,7 @@ export * from './link';
 export * from './link-rules';
 export * from './edge-shape';
 export * from './clipboard';
+export * from './duplicate';
 export * from './group';
 export * from './reroute';
 export * from './subgraph';

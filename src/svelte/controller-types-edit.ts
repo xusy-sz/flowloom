@@ -66,6 +66,15 @@ export interface CanvasControllerEdit<TNode extends CanvasNode<unknown, string>>
    * 选区、恰一张快照可撤销。解析失败/未知版本/空载荷拒绝不炸（no-op 无快照）；
    * 返回新选区（粘贴节点 id 集），未粘贴 undefined。落在当前容器。 */
   paste(text?: string): ReadonlySet<string> | undefined;
+  /** 复制当前选区并偏移（票 03，Alt 拖拽复制与 Mod+D 的共同图效果）：复制选中节点、
+   * 两端都在选区的内部边、全体成员都被选中的组；副本取新 id（节点/边/组同域查重），
+   * 外部边不带入、宿主 nodeStates 旁挂永不复制（副本无状态），节点 data 按剪贴板
+   * 同口径搬运（深拷可序列化由宿主保证）。默认偏移 PASTE_OFFSET_PX 一档（20px；
+   * Alt 拖拽起手走零偏移压原位再跟手——同一内核路径）；新集即当前选区、恰一张
+   * 快照可撤销（undo 只删副本，原节点/组不动）。空选区/全为保留型节点返回
+   * undefined 零快照。只读姿态只拦用户手势与内建命令，本程序化方法恒放行
+   * （stackNodes 同款口径）。offset=图坐标平移量。 */
+  duplicateSelection(offset?: Point): ReadonlySet<string> | undefined;
   /** 分组 toggle（票 09）：选中集 ⊆ 某组=解组该组，否则非空成组（成员籍互斥偷员、
    * 组框=成员包围盒+padding）。恰一张快照可撤销；空选区 no-op 零快照返回 false。
    * 命令式编辑（剪贴板同款口径不进内核输入契约），键位接渲染层 Ctrl+G。 */

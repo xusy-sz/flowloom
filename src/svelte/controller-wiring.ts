@@ -20,6 +20,7 @@ import { KeyboardActions } from './keyboard-actions';
 import { LayoutCommands } from './layout-actions';
 import { SubgraphCommands, subgraphAllocOf } from './subgraph-actions';
 import { Pasteboard } from './clipboard';
+import { DuplicateActions, type DuplicatePlan } from './duplicate-actions';
 import { Placement } from './placement';
 import { ExternalGate } from './external-actions';
 import { NodeEdgeCommands } from './node-edge-actions';
@@ -65,6 +66,8 @@ export interface ControllerWiring {
   viewports: ViewportCommands;
   /** 批量位置预览/收口面（票 07 间距手柄手势——一次手势一张快照）。 */
   gap: GapActions;
+  /** 选区复制协作者（票 03——命令/程序化/Alt 拖拽三路共用 kernel 复制核）。 */
+  duplicate: DuplicateActions;
 }
 
 /** 门面实现侧的内部缝（票 56 自 controller.ts 抽 wiringHost 构造守 400 行红线——
@@ -113,12 +116,22 @@ export function wiringHostOf(impl: ControllerInternals): WiringHost {
   };
 }
 
-/** 六模块装配（初始视口缺省原点单位缩放——票 10 既有语义零迁移）。 */
+/** 七模块装配（初始视口缺省原点单位缩放——票 10 既有语义零迁移；票 03 增复制
+ * 协作者：先建实例以便派发环取 plan 闭包，命令模块再复用同一实例）。 */
 export function wireController(
   initialViewport: CanvasViewport | undefined,
   host: WiringHost,
 ): ControllerWiring {
-  const loop = wireLoop(initialViewport, host);
+  const duplicate = new DuplicateActions({
+    view: host.view,
+    selected: host.selected,
+    setSelection: host.setSelection,
+    allocNode: (graph) => host.ids().node(host.root(), graph),
+    allocEdge: (graph) => host.ids().edge(host.root(), graph),
+    allocGroup: (graph) => host.ids().group(host.root(), graph),
+    mutate: host.mutate,
+  });
+  const loop = wireLoop(initialViewport, host, duplicate.plan);
   return {
     loop,
     keyboard: new KeyboardActions({
@@ -135,12 +148,18 @@ export function wireController(
       limits: host.limits,
       viewSize: host.viewSize,
     }),
+    duplicate,
     ...wireCommandModules(host, loop),
   };
 }
 
-/** 三机派发环装配（票 10 既有语义）：初始视口缺省原点单位缩放。 */
-function wireLoop(initialViewport: CanvasViewport | undefined, host: WiringHost): DispatchLoop {
+/** 三机派发环装配（票 10 既有语义）：初始视口缺省原点单位缩放；duplicate=票 03
+ * Alt 起手计划（不改图不提交——结果并入选区机同一手势）。 */
+function wireLoop(
+  initialViewport: CanvasViewport | undefined,
+  host: WiringHost,
+  duplicate?: DuplicatePlan,
+): DispatchLoop {
   return new DispatchLoop(initialViewport ?? { scale: 1, offsetX: 0, offsetY: 0 }, {
     registry: host.registry,
     limits: host.limits,
@@ -148,6 +167,7 @@ function wireLoop(initialViewport: CanvasViewport | undefined, host: WiringHost)
     writeView: host.writeView,
     commit: host.commit,
     onLinkEmptyDrop: host.onLinkEmptyDrop,
+    duplicate,
     notify: host.notify,
   });
 }
@@ -158,7 +178,7 @@ function wireLoop(initialViewport: CanvasViewport | undefined, host: WiringHost)
 function wireCommandModules(
   host: WiringHost,
   loop: DispatchLoop,
-): Omit<ControllerWiring, 'loop' | 'keyboard'> {
+): Omit<ControllerWiring, 'loop' | 'keyboard' | 'duplicate'> {
   const root = host.root;
   const selected = host.selected;
   return {
@@ -228,6 +248,7 @@ export function wireCommands(
     | 'redo'
     | 'copySelection'
     | 'paste'
+    | 'duplicateSelection'
     | 'dispatchInput'
     | 'toggleGroupSelection'
     | 'convertSelectionToSubgraph'
@@ -241,6 +262,7 @@ export function wireCommands(
     redo: () => facade.redo(),
     copySelection: () => facade.copySelection(),
     paste: (text) => facade.paste(text),
+    duplicateSelection: () => facade.duplicateSelection(),
     dispatchKey: (key) => facade.dispatchInput({ type: 'key-down', key, modifiers: [] }),
     toggleGroupSelection: () => facade.toggleGroupSelection(),
     convertSelectionToSubgraph: () => facade.convertSelectionToSubgraph(),
