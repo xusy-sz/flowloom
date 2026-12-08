@@ -55,7 +55,7 @@ import { NavigationCommands, navigationHostOf } from './navigation-actions';
 import { HistoryCommands, type HistoryEntry } from './history-actions';
 import type { NodeEdgeCommands } from './node-edge-actions';
 import type { ViewportCommands } from './viewport-actions';
-import { EMPTY_SNAP_GUIDES, SnapActions } from './snap-actions';
+import { SnapActions } from './snap-actions';
 import type { GapActions } from './gap-actions';
 import {
   DEFAULT_VIEWPORT_LIMITS,
@@ -324,9 +324,7 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     this.snapActions.setOptions(snap);
   }
   getSnapGuides(): readonly SnapGuide[] {
-    return this.loop.selectionState.gesture.kind === 'drag'
-      ? this.snapActions.guides
-      : EMPTY_SNAP_GUIDES;
+    return this.snapActions.visibleGuides(this.loop.selectionState.gesture.kind === 'drag');
   }
   snapArena(movingIds: ReadonlySet<string>): SnapArena | undefined {
     return this.snapActions.arena(this.graph, this.loop.viewport, this.sizeSource(), movingIds);

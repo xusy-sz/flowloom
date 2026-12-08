@@ -47,6 +47,12 @@ export class SnapActions {
     this.guides = guides;
   }
 
+  /** 渲染层读面（票 08）：只有拖动手势中才暴露当前参考线；空闲/框选/手势结束=
+   * 空集稳定引用（不泄漏上一次拖动的线）。 */
+  visibleGuides(dragging: boolean): readonly SnapGuide[] {
+    return dragging ? this.guides : EMPTY_SNAP_GUIDES;
+  }
+
   /** 拖动候选场：视口剔除→排除移动 id→矩形表；关档 undefined（拖动零变化）。 */
   arena(
     graph: CanvasGraphState,
