@@ -4,15 +4,27 @@
 
 文档面一览：卖点与功能概览见 [README](../README.zh-CN.md)（[English](../README.md)）；本文为中文手册源面，英文镜像 [usage.en.md](usage.en.md)。变更史见 `CHANGELOG.md`。
 
+> **1.35.0 行为变化（升级必读）**
+>
+> - **点边改为选中**：普通点击边路径只选中边（替换选区、图零变化、零快照）；按住拖动越过 3px 才在原按压点插入中继点并拖动。1.34.0 的「点击留点」已移除（见[边交互](#边交互选中剪断与隐藏)）。
+> - **新能力默认关**：`snap` / `edgeTools` / `edgeHidden` / `background` / `overlay` / `edgeLayer` 等新 props 不传即 1.34.0 行为；内建命令新增 `fl:duplicate`（缺省 Mod+D）。
+> - **小地图缺省改 Canvas 位图**：`renderMode` 缺省 `'canvas'`；2D 上下文不可用自动回退旧 SVG，显式 `renderMode:'svg'` 恒走逐节点 SVG。
+
 ## 目录
 
 - [装配基线](#装配基线)
 - [节点词表](#节点词表)
 - [节点落位](#节点落位)
 - [连线与连接校验](#连线与连接校验)
+- [边交互（选中、剪断与隐藏）](#边交互选中剪断与隐藏)
+- [边数据与自定义边内容](#边数据与自定义边内容)
 - [选区、复制与撤销](#选区复制与撤销)
+- [历史时间线](#历史时间线)
 - [分组、子图与连线路径](#分组子图与连线路径)
+- [分组折叠与组框缩放](#分组折叠与组框缩放)
 - [排布与对齐](#排布与对齐)
+- [拖拽吸附与参考线](#拖拽吸附与参考线)
+- [间距手柄、复制与批量连线](#间距手柄复制与批量连线)
 - [增量布局](#增量布局)
 - [命令注册制与快捷键](#命令注册制与快捷键)
 - [输入配置（`input`）](#输入配置input)
@@ -23,7 +35,10 @@
 - [富内容节点](#富内容节点)
 - [动画（入场与镜头）](#动画入场与镜头)
 - [视口剔除](#视口剔除)
+- [规模化渲染（小地图、边层与低配槽）](#规模化渲染小地图边层与低配槽)
 - [缩放档低配](#缩放档低配)
+- [缩放控制与锁定](#缩放控制与锁定)
+- [背景与世界坐标 overlay](#背景与世界坐标-overlay)
 - [抬升查看（细节卡）](#抬升查看细节卡)
 - [卫星组件](#卫星组件)
 - [外部数据源与 AI agent 接入](#外部数据源与-ai-agent-接入)
@@ -76,6 +91,7 @@ createNodeRegistry([
     color: '#b39ddb',                  // 可选：类别色，染标题带
     edgeShape: 'step',                 // 可选：该型作为边源时的形状（见「边形状」）
     chrome: 'content',                 // 可选：'content'=富内容节点（见「富内容节点」）
+    lowTier: 'content',                // 可选：低配档仍挂内容组件（仅 chrome:'content'，见「规模化渲染」）
     defaultSize: { width: 320, height: 220 }, // 可选：未给显式尺寸时的基础尺寸
     inputs: [{ portId: 'in', label: '入' }],
     outputs: [{ portId: 'out', label: '出', typeId: 'model' }], // port typeId=数据类型 id
@@ -162,9 +178,74 @@ controller.setConnectionRules(undefined); // 撤销（opt-out）
 
 作用域=三路刷卡、四门不刷。刷卡：拖线新手势、改连换头、拖线搜索确认的自动连；校验不过=预览线即时红档（`data-fl-link-valid='false'`）、松手静默终止零快照。不刷：`applyExternal` 两门（真源权威）、直连 `addEdge`（宿主自己的手）、undo/redo（回放既成历史）、粘贴（忠实再现不滤边）。锁定落点的拖线预览同样显红、松手静默终止，失败反馈无弹窗无 toast，红档即时可感。
 
+## 边交互（选中、剪断与隐藏）
+
+边成为可选对象：选区机新增边集（`SelectionMachineState.edges`），节点与边选区共存。点击边=替换整选区（节点清空、只留该边）；Ctrl/Shift 点击=在边集里加选/减选并保留节点选区；点空白/Esc 同时清节点与边；框选仍只选节点。边选中是交互态：零图变、零快照、零 `semanticHash` 扰动；只读画布照常可选（选=看，Delete 才拦）。端点端口不可解析（中心回退边）的边不参与选中。
+
+**行为变化（1.35.0）**：点边不再原位插点。按压边路径只进入选中；指针越过 3px 死区才在原按压点插入中继点并开始拖动（恰一张快照）；未越阈松开=零图变零快照。中继点点选删点、拖中继点改路径保持原语义。
+
+```js
+controller.getSelectedEdges(); // 图序边对象数组（空集=[]）
+controller.selectEdge('e2', { additive: true }); // 切换该边并保留节点选区
+controller.clearEdgeSelection(); // 只清边集，保留节点选区与在途手势
+controller.removeEdge('e2'); // 删单边：恰一张快照；未知边 false
+```
+
+Delete 同时删除选中边与选中节点（一张快照）；任一端节点锁定的边冻结、不删；存活者保选。渲染钩子：边轨道与箭头 path 带 `data-fl-edge-selected` / `data-fl-edge-hover`（在场即空串），颜色只走 `--fl-edge-selected`（缺省别名 `--fl-selection`）/ `--fl-edge-hover`，库零内建颜色。
+
+**悬停剪断（`edgeTools`）**：缺省 `false`；开启后悬停边约 400ms 在边中点（形状折线弧长中点）出现剪断钮，点击删边一张快照，指针离开/Esc 收起。触屏、只读姿态、`edgeHidden`、冻结边（任一端锁定）不启用；按钮只吃自身命中面，`data-fl-edge-cut="<edgeId>"`，token `--fl-edge-cut-bg/-border/-fg`。Esc 只在按钮揭示时被消费（只收工具，不清选区/不出口）。
+
+**隐藏连线（`edgeHidden`）**：缺省 `false`；开启时卸载整个连线视觉层及其几何派生订阅（`.fl-edges` 不挂），保留图、连接关系/索引与素材引用；进入隐藏清空边选中（零图变零快照），画布根落 `data-fl-edge-hidden="true"`。不影响剔除、LOD、PNG/SVG 导出（导出恒吃图数据）；`data-fl-edge-count` 仍是图总数。
+
+| prop | 缺省 | 语义 |
+|---|---|---|
+| `edgeTools` | `false` | 悬停 400ms 中点剪断钮；触屏/只读/锁定边不启用 |
+| `edgeHidden` | `false` | 卸载连线视觉与几何订阅；图/连接/导出保留 |
+
+```svelte
+<CanvasView {controller} edgeTools />
+<CanvasView {controller} edgeHidden />
+```
+
+## 边数据与自定义边内容
+
+**边宿主数据** `CanvasEdge.data?: Readonly<Record<string, unknown>>`：住语义半边——`toUiFormat`/`fromUiFormat` 往返、`semanticHash` 稳定序列化纳入、剪贴板随边复制、`duplicateSelection` 随副本携带、`addEdge` 接收；布局半边（`layout.reroutes`）不重复存。旧 UI 格式无此键照读；无 data 的边 hash 与 1.34.0 逐字相同（键序不扰动）。外部写入面 v1 不变：`applyExternal` 仍只吃节点变化。
+
+```js
+controller.addEdge({
+  id: 'e9',
+  from: { nodeId: 'a', portId: 'out' },
+  to: { nodeId: 'b', portId: 'in' },
+  data: { kind: 'flow', label: '采样' },
+});
+controller.setEdgeData('e9', { status: 'running' }); // 浅合并；恰一张快照
+```
+
+`setEdgeData(edgeId, patch)` 键覆写、余键保留；未知边/空 patch no-op 返回 `false` 零快照；只读姿态只拦用户手势，本程序化方法恒放行。
+
+**自定义边内容** `CanvasView.edgeComponent` 单槽（不是按 typeId 的边词表）：宿主返回 SVG 内容，渲染在每条边路径与箭头之后（`data-fl-edge-content="<edgeId>"` 包裹），路径、箭头、命中区与 `data-fl-edge-selected/-hover` 钩子仍由库负责。props=`{ edge, selected, hovered, scale }`（scale=当前镜头缩放）；宿主按 `edge.data.kind` 自行分支，v1 不引入边类型注册表。槽内容不进图数据/undo/序列化/`semanticHash`，也**不进 PNG/SVG 导出**（导出从图模型拼装，不含宿主 SVG 槽）。
+
+```svelte
+<script lang="ts">
+  import type { EdgeComponentProps } from 'flowloom/svelte';
+  let { edge, scale }: EdgeComponentProps = $props();
+</script>
+
+{#if edge.data?.kind === 'flow'}
+  <text class="flow-label" text-anchor="middle" style:font-size={`${11 / scale}px`}>
+    {String(edge.data.label ?? '')}
+  </text>
+{/if}
+```
+
+```js
+import FlowEdgeLabel from './FlowEdgeLabel.svelte';
+mount(CanvasView, { target: el, props: { controller, edgeComponent: FlowEdgeLabel } });
+```
+
 ## 选区、复制与撤销
 
-**选区**：框选（缺省 Ctrl+拖空白；`emptyDrag:'box'` 时为 plain 拖空白）、Ctrl 点选增减、整体拖动、Delete 删除（均为手势级快照粒度：拖动帧不入队，松开恰一张）。
+**选区**：框选（缺省 Ctrl+拖空白；`emptyDrag:'box'` 时为 plain 拖空白）、Ctrl 点选增减、整体拖动、Delete 删除（节点与边；均为手势级快照粒度：拖动帧不入队，松开恰一张）。
 
 **复制粘贴**：画布聚焦时 Ctrl/Cmd+C 复制选中集、Ctrl/Cmd+V 粘贴。id 全量重映射、集内边保留、集外边不带入、连续粘贴逐次偏移、恰一张快照。剪贴板为版本化 JSON 契约（未知版本拒绝不炸），跨标签页/跨应用粘贴开箱成立：
 
@@ -197,6 +278,40 @@ function close(tabId) { tabs.delete(tabId); } // 关标签=丢弃引用；持久
 
 常驻形（同页多 `CanvasView` 同时挂载）同样成立：实例互不感知，键位只在各自画布聚焦域触发；卫星组件按标签各挂各的，共享该标签的 controller。
 
+## 历史时间线
+
+撤销栈从 `canUndo`/`canRedo` 扩成可读时间线。内核 `describeChange(before, after)` 按前后快照差异返回判别联合；`SnapshotStore` 增只读 `entries()` 与 `goTo(index)`。控制器两个方法：
+
+| 方法 | 语义 |
+|---|---|
+| `getHistory()` | `readonly HistoryEntry[]`：`{ index, label, current }`，index 自 0（最旧）连续编号、current=当前指针；**条目不含图快照** |
+| `jumpToHistory(index)` | 指针跳到任意格；终态与连续 \|Δindex\| 次 undo/redo 完全等价；同格 `true` 零通知，越界 `false` 零状态 |
+
+标签在**读取时**由相邻快照差分算出（提交点不存名字）；首格按空图→首态描述（空图得 `data` 0 哨兵「初始版本」）。外部写入仍零快照但 rebase 每格补拍：时间线条目不增、标签按真实差异重算。既有 `canUndo`/`canRedo`/`undo`/`redo` 不变。
+
+`describeChange` 类别（时间线缺省中文文案同源）：
+
+| kind | 参数 | 缺省文案 |
+|---|---|---|
+| `add-nodes` | `count` / `typeIds` | 新增 N 个节点 |
+| `remove-nodes` | `count` / `typeIds` | 删除 N 个节点 |
+| `move` | `count`（节点/组坐标+边中继点合计） | 移动 N 项 |
+| `resize` | `count`（节点/组宽高合计） | 调整 N 项尺寸 |
+| `connect` / `disconnect` | `count`（边件数） | 连接/断开 N 条边 |
+| `rename` | `count` | 重命名 N 项 |
+| `group` | `count` / `groupIds` | 调整 N 个分组 |
+| `collapse` | `count` / `expanded` | 折叠/展开 N 个节点 |
+| `data` | `count`（0=初始版本） | 修改 N 项数据 |
+| `mixed` | — | 多项修改 |
+
+`HistoryTimeline` 卫星：倒序列出（最新在上）、当前行 `aria-current` 高亮、点击行调 `jumpToHistory`；可选撤销/重做按钮（`undoRedo`，缺省 `false`）；`labels` 覆写整组文案（缺省中文）。列表 `role="list"`、行是按钮、`data-fl-history-row` 携带快照栈原索引。纯呈现面：只吃 controller 公共 API，不合成画布事件。
+
+```svelte
+<HistoryTimeline {controller} undoRedo />
+<HistoryTimeline {controller}
+  labels={{ list: 'History', undo: 'Undo', redo: 'Redo', change: (d) => `变更: ${d.kind}` }} />
+```
+
 ## 分组、子图与连线路径
 
 **分组**：Ctrl/Cmd+G 对选中集 toggle（选中集 ⊆ 某组即解组整组，否则成组；成员籍互斥，组框=成员包围盒+padding）。点组框=成员全选、拖组框=整组平移；Delete 删成员级联修剪、组随末成员消亡。组数据入 UI 格式布局半边，恒不入 semanticHash（分组是组织关注点，revision 不被扰动）：
@@ -218,12 +333,39 @@ controller.getNavPath(); // 自根子图 id 链；getBreadcrumb() 取路径段
 
 删占位=子图连同内容整体消亡；删边界代理=配对口与父侧挂口连线同删。节点/边 id 跨容器全局唯一。
 
-**reroute 中继点**：点连线任意处原位加中继点（分段贝塞尔即时随动）、拖中继点改路径、点中继点删点，每个动作恰一张快照（手势级粒度）。中继点入 UI 格式布局半边（`layout.reroutes`，键=边 id）、恒不入 semanticHash；删边时随边级联消亡；剪贴板不携。纯手势交互，渲染层零接线即得；无头环境直喂归一化事件同效：
+**reroute 中继点**：从连线路径任意处按住拖动越过 3px 原位加中继点（分段贝塞尔即时随动；普通点击=选中边、图零变化，见[边交互](#边交互选中剪断与隐藏)）、拖中继点改路径、点中继点删点，每个写入动作恰一张快照（手势级粒度）。中继点入 UI 格式布局半边（`layout.reroutes`，键=边 id）、恒不入 semanticHash；删边时随边级联消亡；剪贴板不携。纯手势交互，渲染层零接线即得；无头环境直喂归一化事件同效：
 
 ```js
 controller.dispatchInput({ type: 'pointer-down', x, y, button: 0, modifiers: [] });
 controller.getRerouteState(); // 在途手势
 import { edgeWaypoints, insertReroute, hitTestEdgePath } from 'flowloom/kernel';
+```
+
+## 分组折叠与组框缩放
+
+**折叠态**：`CanvasGroup` 增三个可选布局字段——`collapsed?: true`、`expandedBounds?: Bounds`（折叠前的展开框）、`collapseShifts?: Record<nodeId, Point>`（让位锚点）。三者住 UI 格式布局半边（`layout.groups`），**不进 `semanticHash`**、不进语义半边；旧档无键读展开，缺 bounds 的折叠态按坏档读展开。
+
+`controller.toggleGroupCollapsed(groupId)`：折叠=组框存 `expandedBounds` 并压成固定 220×64 卡片盒（导出常量 `GROUP_COLLAPSED_WIDTH`/`GROUP_COLLAPSED_HEIGHT`），成员、边、图数据全不动；展开=原框复原并清空折叠字段。折叠/展开各恰一张快照；只读拦截、未知组 `false` 零快照。
+
+折叠态下成员节点不挂载；任一端点落在折叠组内的边不挂载；图、选区、剪贴板与序列化保持原样（已选中的折叠成员仍保持选中但不可见，点原位不再命中）。组框悬浮或成员选中时左上角出折叠钮（`aria-expanded` 同步），双击组头同义；折叠卡片显示成员数与展开箭头。重新展开后按剔除/缩放档正常挂载。
+
+**让位 reflow**：折叠按压缩后组框重算布局——同排/同列后继按 `GROUP_REFLOW_TOLERANCE = 28`（图坐标）识别，按 signed 位移向压缩盒靠拢（收起空间真正被利用）；压缩盒反而更大时外推避让。目标矩形与任一节点产生**新**重叠即放弃该轴（另一轴仍按剩余投影重试）；锁定节点不被推动并成为同轴屏障；组外普通节点/他组成员只按自身位置移动，组框不随动。`collapseShifts` 存被推动节点的**折叠前位置锚点**：展开仅当节点仍在「锚点+折叠位移」位置时还原，用户折叠后手动移动过的节点保留新位置。折叠+让位、展开+还原各仍恰一张快照，undo/redo 精确回相位。
+
+**组框缩放**：选中组且未折叠、非只读时出现八向缩放手柄；拖动只更新本地预览框，松手一次提交。`controller.resizeGroup(groupId, bounds)`（`bounds={minX,minY,maxX,maxY}`，反向自动规范化）按节点**中心**结算成员：
+
+| 规则 | 行为 |
+|---|---|
+| 中心在框内 | 未归组的普通节点加入（四边闭区间，边界算内） |
+| 中心在框外 | 本组直接成员移出，解除组归属 |
+| 锁定节点 | 不移入也不移出 |
+| 他组成员 | 不被抢占 |
+| 子图容器 | 只结算当前容器视图内的节点 |
+
+成员籍仅以 id 表示，节点恒持绝对图坐标（无相对坐标换算）；连线、`nodeStates`、素材身份与选区集不变。框几何+成员籍合并为恰一张快照（undo 同时还原尺寸与归属）；折叠组禁用缩放（手柄不渲染，内核/门面双拒）；框与成员籍皆无变化 `false` 零快照。缩放拖动复用吸附（`align:'edges'`，只吸边、不吸中心；`SnapOptions.resize:false` 关档），参考线同源。只读只拦手柄手势，程序化 `resizeGroup` 恒放行。
+
+```js
+controller.toggleGroupCollapsed('g1'); // true=已翻转
+controller.resizeGroup('g1', { minX: 0, minY: 0, maxX: 640, maxY: 360 });
 ```
 
 ## 排布与对齐
@@ -239,6 +381,50 @@ controller.autoLayoutSelection(); // 选区排布（分组域=点组框选全体
 ```
 
 排布时所涉边中继点清空重置（边随新分层直接走新路径，恰一张快照位移+清点同回）；已就位且无中继点可清时 no-op 零快照。默认单键 L（`fl:auto-layout` 命令，可换绑）。
+
+## 拖拽吸附与参考线
+
+`CanvasView.snap?: boolean | SnapOptions`，缺省 `false`（1.34.0 行为零变化）；`true`=全套缺省，对象档逐键覆盖：
+
+| 选项 | 缺省 | 语义 |
+|---|---|---|
+| `thresholdPx` | `8` | 吸附阈值，**屏幕 px**（求解时折图单位）；非有限/负数回落，`0`=只认精确对齐 |
+| `align` | `'edges+centers'` | 吸附锚点面：边+中心 / 只认边（`'edges'`） |
+| `equalSpacing` | `true` | 同行/同列等间距吸附（关=只做对齐） |
+| `multiSelect` | `true` | 多矩形（多选/整组）按并集包围盒吸附；`false`=多矩形不吸附 |
+| `resize` | `true` | 组框缩放吸附开关（复用同一求解，只用边锚点） |
+| `guides` | `true` | 是否产参考线；`false` 仍吸附但不出线 |
+
+单节点、多选包围盒与整组拖动都吸附：整组以组框为主吸附盒（框无锚点时回落成员内容并集），成员随框刚性平移；组框缩放只吸边、不吸中心。候选集由渲染层先按视口剔除（可视图矩形+200px 保留圈）并排除移动中的节点，内核 `computeSnap` 不做空间索引/全图扫描。拖动中按住 Alt **临时关闭**吸附（与 Alt 复制分层：pointer-down 的 Alt=复制起手，pointer-move 的 Alt=关吸附）；程序化移动（`moveNode`/`previewNodePositions`/排布）不吸附；只读画布零图写。
+
+参考线挂世界坐标层、节点之后，`pointer-events:none`，不合成画布事件。对齐线 `data-fl-snap-guide="vertical|horizontal"`；等间距标注是两段括号线+端点刻度+两段距离标签（`data-fl-snap-spacing-guide/-segment/-tick/-label`）。视觉走 token：`--fl-guide`（线）、`--fl-guide-label-bg` / `--fl-guide-label-fg`（标签）。参考线不进图/undo/序列化/`semanticHash`。
+
+等间距 v1 只做「移动盒夹在同行/同列两候选之间居中」：交叉轴容差 28 图坐标 px、最小间隙 8；不做相邻节奏延续。`equalSpacing:false` 逐字回到纯对齐。
+
+```svelte
+<CanvasView {controller} snap />
+<CanvasView {controller} snap={{ thresholdPx: 12, equalSpacing: false, guides: false }} />
+```
+
+## 间距手柄、复制与批量连线
+
+**间距手柄 `GapHandles`**：与 `SelectionToolbox` 并列的宿主挂载卫星。选中 ≥2 个普通节点时，在轴序相邻节点的水平/垂直间隙上显示手柄（交叉轴投影交叠 ≥ 较小尺寸 50% 才认行/列；负间隙不出）。拖动手柄调整该段间距、后续节点按序整体推移；双击手柄把该轴间距均分（与 `distributeSelection` 同一份数学）；松手恰一张快照。拖动帧经 `controller.previewNodePositions(map)` 只写视图不落快照，松手/取消经 `commitNodePositions()` 收一张。手柄不改变选区、不触发吸附、不抢画布手势；组、子图保留型与组内成员不参与；只读隐藏。
+
+```svelte
+<GapHandles {controller} />
+```
+
+**复制**：`controller.duplicateSelection(offset?)` 复制选中节点、两端都在选区的内部边、全体成员都被选中的组；副本取新 id，组框与成员关系重建；外部边不带入，保留型节点（子图占位/边界代理）不复制，`nodeStates` 旁挂永不复制，节点 data 按剪贴板同口径搬运（深拷可序列化由宿主保证）。默认偏移 `PASTE_OFFSET_PX`（20px）；新集即当前选区、恰一张快照（undo 只删副本）。空选区/全为保留型返回 `undefined` 零快照。只读拦用户手势与内建命令，程序化方法恒放行。
+
+命令 `fl:duplicate`（缺省 **Mod+D**，即 Ctrl/Cmd+D）与 Alt+拖拽共用同一内核路径：Alt 在拖动起点克隆，克隆体跟随指针、原节点不动；Alt 单击（未越拖动阈值）不复制；拖动中松开 Alt 不取消克隆；内部边/完整组随副本、外部边不带。一次手势一张快照。
+
+**批量连线**：选中 ≥2 个普通节点时，选区包围盒右边出现连接柄；拖到目标节点体或端口，`controller.connectSelectionTo(target)` 逐源在自身输出口声明序里找首个兼容口（锁单/词表矩阵/宿主谓词三面同源），兼容者建边、不兼容/重复/未知源跳过；`target` 为节点体时目标口=该节点首个输入口，显式 `{ nodeId, portId, side? }` 直用。返回 `{ graph, created, skipped }`；`created === 0` 时 graph 与入参同引用、零快照零通知，成功则恰一张快照（一次 undo 撤掉全部新建边）。目标端口是否接受多条边仍由宿主 `ConnectionRules` 决定，不新增基数规则；拖到空白回落既有搜索落位单连（v1 不做空白批量落位）。`onBatchConnect` 回调报告同一结果（零条也报）；只读不出柄、命令路零结果（内核纯函数是程序化面）。
+
+```js
+controller.duplicateSelection(); // 默认 +20px；返回新节点 id 集
+controller.duplicateSelection({ x: 40, y: 0 });
+controller.connectSelectionTo({ nodeId: 'sink' }); // { graph, created, skipped }
+```
 
 ## 增量布局
 
@@ -257,7 +443,7 @@ controller.stackNodes(['T-101', 'T-104', 'T-110'], { top: 120, left: 400 });
 
 ## 命令注册制与快捷键
 
-命令（id+label+可执行）与键位绑定分离：内建廿五命令已注册+默认键位表在册；宿主注册自家命令、换键、查表、存档全程不碰库码。键位只在画布聚焦域触发（不劫持宿主全局键）；未命中组合键照常落内核交互机：
+命令（id+label+可执行）与键位绑定分离：内建廿六命令已注册+默认键位表在册；宿主注册自家命令、换键、查表、存档全程不碰库码。键位只在画布聚焦域触发（不劫持宿主全局键）；未命中组合键照常落内核交互机：
 
 ```js
 controller.commands.register({ id: 'host:ping', label: '宿主命令', run: () => {...} });
@@ -269,9 +455,9 @@ const revived = parseKeyBindings(serializeKeyBindings(controller.commands.bindin
 // 键位存档=独立键版本化文档，不入 UI 格式，存储介质归宿主；坏档 undefined→回退默认表
 ```
 
-内建命令：`fl:undo` `fl:redo` `fl:copy` `fl:paste` `fl:delete-selection` `fl:cancel-gesture` `fl:fit-view` `fl:auto-layout` `fl:group-toggle` `fl:convert-subgraph` + 键盘面 `fl:select-next` `fl:select-prev` `fl:nudge-up/down/left/right` 与 `*-large` 八件、`fl:activate-selection` `fl:zoom-in` `fl:zoom-out` + 出口 `fl:exit-canvas` `fl:exit-canvas-backward`（无头 no-op，`CanvasView` 挂载后为 DOM 焦点转移）。
+内建命令：`fl:undo` `fl:redo` `fl:copy` `fl:paste` `fl:duplicate` `fl:delete-selection` `fl:cancel-gesture` `fl:fit-view` `fl:auto-layout` `fl:group-toggle` `fl:convert-subgraph` + 键盘面 `fl:select-next` `fl:select-prev` `fl:nudge-up/down/left/right` 与 `*-large` 八件、`fl:activate-selection` `fl:zoom-in` `fl:zoom-out` + 出口 `fl:exit-canvas` `fl:exit-canvas-backward`（无头 no-op，`CanvasView` 挂载后为 DOM 焦点转移）。
 
-默认键位：Delete 删除 / Escape 取消手势（无手势无选区时向前出口） / Shift+Esc 向后出口 / Ctrl+C·V / Ctrl+Z·Ctrl+Shift+Z·Ctrl+Y / F 适配全图 / L 自动排布 / Ctrl+G / Ctrl+Shift+E + 键盘面（Tab·Shift+Tab 遍历 / 方向键 nudge / Shift+方向 大步 / Enter 激活 / +·=·- 缩放）。Delete/Escape 语义住内核交互机，命令是其绑定面别名，解绑后回落机内原语义。
+默认键位：Delete 删除 / Escape 取消手势（无手势无选区时向前出口） / Shift+Esc 向后出口 / Ctrl+C·V / Ctrl+D 复制选区并偏移 / Ctrl+Z·Ctrl+Shift+Z·Ctrl+Y / F 适配全图 / L 自动排布 / Ctrl+G / Ctrl+Shift+E + 键盘面（Tab·Shift+Tab 遍历 / 方向键 nudge / Shift+方向 大步 / Enter 激活 / +·=·- 缩放）。Delete/Escape 语义住内核交互机，命令是其绑定面别名，解绑后回落机内原语义。
 
 ## 输入配置（`input`）
 
@@ -562,7 +748,7 @@ mount(CanvasView, { target: el, props: { controller, edgeJump: true } });
 
 ## 观察窗能力一览
 
-本版新增八项面向外部数据源与直播观察窗的能力，全部默认关闭、互不耦合、不传即零变化，按需开启。每项小节都带声明样例与边界清单：
+观察窗能力清单：八项面向外部数据源与直播观察窗的能力，全部默认关闭、互不耦合、不传即零变化，按需开启。每项小节都带声明样例与边界清单：
 
 | # | 能力 | 入口 | 一句话 |
 |---|---|---|---|
@@ -804,9 +990,45 @@ camEnd    = camStart + camera.duration                  1320
 - **fail-open**：`viewSize` 未发布或 0×0（jsdom / 首帧 / 晚布局的嵌入环境）→ 全量挂载，尺寸发布后收窄。超大图首帧全量成本由宿主控制（先给尺寸或先小图）。
 - **边界**：零内建 CSS/token 面（既有选择器与变量不受影响；唯一可观察差异=节点/组/边的卸载与重挂）；节点/组/边随剔除真正卸载重挂——内容组件局部 DOM 状态（图片加载、滚动位置、textarea 光标）随之重置，需要离屏继续的动画请用 `pinnedIds`（tldraw `canCull=false` 同义）；低缩放档（如 scale=0.1）几乎全图可见、剔除收益自然下降，此时用 [`lod` 缩放档低配](#缩放档低配) 压保真度；导出从图模型拼 SVG，不受剔除影响；与只读/focus/locks/`edgeJump` 正交（`edgeJump` 的跨线桥只对可见边两两检测）。
 
+## 规模化渲染（小地图、边层与低配槽）
+
+**小地图 Canvas 位图**：`Minimap` 的 `renderMode?: 'canvas' | 'svg'` 缺省 `'canvas'`——节点/组/边塌成单张 `<canvas>` 底图，视口矩形保留为 SVG overlay；平移/缩放只更新 overlay，图几何变化才重画底图。DPR 放大、位图上限（8M 像素）降采样；2D 上下文不可用（jsdom/老环境）自动回退逐节点 SVG；显式 `renderMode:'svg'` 恒走旧路。`stats?: boolean` 缺省 `false`：悬浮时显示「共 N 个节点」+ 按 typeId 计数（类型名取 `controller.registry` 的 label，词表外回退 typeId），不悬浮不计算；`data-fl-minimap-stats` 为非交互层。
+
+```svelte
+<Minimap {controller} />                            <!-- 缺省 canvas -->
+<Minimap {controller} renderMode="svg" stats />
+```
+
+**2D 基础边层**：`CanvasView.edgeLayer?: 'svg' | 'canvas' | 'auto'`，缺省 `'svg'`（1.34.0 行为逐字不变）。`'canvas'` 只把**简单边**的基础描边（3px 屏幕恒定，无箭头/标签/中继点/跨线桥/入场动画/选中光晕）画进一张位图；复杂边仍走 SVG：
+
+| 判复杂（恒走 SVG） | 说明 |
+|---|---|
+| 有中继点 | 路径由中继点决定 |
+| 存在 `edgeComponent` | 单槽全边有宿主内容 |
+| 选中/悬停/动画中/手势隐藏边 | SVG 钩子与高亮光晕 |
+| `edgeJump` 开启 / `focus` 活跃 | 桥与 focus/dim 是 SVG 面 |
+| 邻接选中节点 | 邻接高亮在 SVG |
+
+命中、选中/悬停钩子、剪断钮、箭头与装饰始终由 SVG 层负责。`'auto'` 在简单边数 ≥ `EDGE_LAYER_AUTO_THRESHOLD`（1000）且 2D 上下文可用时切 canvas；位图按 DPR 放大，超 8M 像素或上下文缺席自动回退 SVG。canvas 恒按视口裁剪，路径按几何修订缓存（平移只重描不重建）。纯渲染旁挂：不改图/序列化/`semanticHash`/交互语义；`edgeHidden` 仍整层卸载。位图元素 `[data-fl-edge-canvas]` 带 `data-fl-canvas-edge-count`（本帧可画简单边数）与 `data-fl-canvas-drawn`（实际描边数）。
+
+**低配档内容槽（`lowTier`）**：`NodeTypeDef.lowTier?: 'block' | 'content'`，缺省 `'block'`（1.34.0 行为）。仅 `chrome:'content'` 型可声明 `'content'`：低配档仍挂宿主内容组件并传 `NodeContentProps.lod:'low'`，宿主可渲染廉价缩略图（`<img>`/单色块）；default 型声明按 `'block'`，低配档仍只渲染零子树占位块。纯词表数据，不进图/序列化/`semanticHash`；`lowTier:'content'` 但未注册内容组件时保持块形（不挂空包裹）。低配档内容组件收节点全盒宽高（无标题条），中/全量档语义不变。
+
+```js
+createNodeRegistry([
+  {
+    typeId: 'thumb',
+    label: '缩略图',
+    chrome: 'content',
+    lowTier: 'content', // 低配档仍挂内容组件，收 lod:'low'
+    inputs: [{ portId: 'in', label: '入' }],
+    outputs: [{ portId: 'out', label: '出' }],
+  },
+]);
+```
+
 ## 缩放档低配
 
-剔除之后的口子：全貌档（缩到全图）视口内节点就有数千，剔除一个也筛不掉，全量节点（标题条+端口行+widget 行+内容组件/图片）照样挂载。`lod` prop 让节点渲染保真度跟随 `viewport.scale`：低配档只留节点占位矩形，选中/编辑目标/宿主点名的少数节点回全量。**opt-in**——不传 `lod` 时 DOM 与今天逐字相同、无 `data-fl-lod`。
+剔除之后的口子：全貌档（缩到全图）视口内节点就有数千，剔除一个也筛不掉，全量节点（标题条+端口行+widget 行+内容组件/图片）照样挂载。`lod` prop 让节点渲染保真度跟随 `viewport.scale`：低配档默认只留节点占位矩形，选中/编辑目标/宿主点名的少数节点回全量。**opt-in**——不传 `lod` 时 DOM 与今天逐字相同、无 `data-fl-lod`。
 
 ```svelte
 <CanvasView {controller} lod />                                <!-- 三档缺省 -->
@@ -832,12 +1054,12 @@ camEnd    = camStart + camera.duration                  1320
 | 端口标签行 | ✓ | ✗ | ✗ |
 | widget 行 | ✓ | ✗ | ✗ |
 | 折叠 chevron | ✓（有 widgets） | ✗ | ✗ |
-| 内容组件 | ✓ | ✓ | ✗ |
+| 内容组件 | ✓ | ✓ | ✗（`lowTier:'content'` 时仍挂载并传 `lod:'low'`） |
 | 进度条 overlay | ✓ | ✓ | ✗ |
 | 状态 / focus / dim / 只读根属性 | ✓ | ✓ | ✓（落根） |
 
 - **覆盖规则**（逐节点，渲染层一次算成集合）：选中（`selectionFull !== false`）、标题编辑目标、宿主 `fullIds` 回全量；**focus/dim、剔除钉住、连线/reroute 手势、动画 run、只读、`nodeLocks` 都不回**。没有 hover 回全量。`Ctrl+A` 全选 → 全部回全量（低配收益归零，照实记录、不加选中数上限魔法）。
-- **低配形态**：节点根仍带 `.fl-node`、`data-fl-node`/`data-fl-type`、DOM id、`role="group"`、`aria-label`、`--fl-node-cat`、选中类与状态/focus/dim 属性，但**零子元素**（`childElementCount === 0`）。库侧唯一的视觉动作是去 `box-shadow`（3000 个模糊阴影是绘制成本）；块的样子全归宿主 CSS：
+- **低配形态（默认 `block` 档）**：节点根仍带 `.fl-node`、`data-fl-node`/`data-fl-type`、DOM id、`role="group"`、`aria-label`、`--fl-node-cat`、选中类与状态/focus/dim 属性，但**零子元素**（`childElementCount === 0`）。库侧唯一的视觉动作是去 `box-shadow`（3000 个模糊阴影是绘制成本）；块的样子全归宿主 CSS：
 
 ```css
 /* 宿主样式表：低配块=类别色淡底+描边（库不写 LOD 颜色规则） */
@@ -849,9 +1071,57 @@ camEnd    = camStart + camera.duration                  1320
 
 - **数据属性**：开 `lod` 后每个节点根带 `data-fl-lod="full|mid|low"`=**实际档位**（含逐节点覆盖）；`.fl-edges` svg 根的 `data-fl-lod`=**基准档**（不受逐节点覆盖影响，宿主可据此调线宽/透明度）。`data-fl-mounted-node-count` / `data-fl-mounted-edge-count` 永远等于剔除结果，不随档位变。
 - **边与配件**：只有低配档退化——每条边仍保留一根 `<path>`（形状/`data-fl-edge`/高亮类不变，无桥时 `d` 与全量档相同）；**不挂箭头、中继点、跨线桥，`detectEdgeJumps` 不执行**；端口点只给回全量的节点（从低配块拉线需先点选——一次点击回全量）。中间档与全量档逐字相同。线宽不改（仍是屏幕恒定 3px）。
-- **内容组件**：`NodeContentProps` 增 `lod?: 'full' | 'mid'`——中间档挂组件传 `'mid'`（可切低清图/占位），低配档回全量时传 `'full'`；低配档不挂组件（图片解码内存释放，重挂/缓存归宿主）。
+- **内容组件**：`NodeContentProps` 增 `lod?: 'full' | 'mid' | 'low'`——中间档挂组件传 `'mid'`（可切低清图/占位），低配档回全量时传 `'full'`；低配档默认不挂组件（图片解码内存释放，重挂/缓存归宿主），词表 `lowTier:'content'` 的内容档除外（传 `'low'`，见[规模化渲染](#规模化渲染小地图边层与低配槽)）。
 - **动画接缝**：换档**不算**入场/退场——节点根按 id 键控不重挂，只增减子树；run 跑到一半跨阈值=档位当场切、不新开 run（桥弧有无使 `d` 跳一帧，记为边界）；低配档入场批按块淡入、边走骨架端点生长，箭头不挂故无箭头淡入。
 - **边界**：低配只压 DOM——图模型/`nodeStates` 袋/命中/选区/undo/序列化不降；导出从图模型拼 SVG，恒全量；低配块仍可点选/框选/拖动/平移/缩放（拖动先点选→回全量，几何不变）；原位改名需先点选回全量；不做逐档层配方配置、hover 回全量、边配件配置开关、按节点数触发（只按 scale）；与剔除正交（剔除定成员、LOD 定保真度）。真浏览器压力见 [`playground/lod.html`](../playground/lod.html)。
+
+## 缩放控制与锁定
+
+controller 四个视口方法（全部不入 undo）：
+
+| 方法 | 语义 |
+|---|---|
+| `setZoom(scale, { anchor? })` | 绝对缩放；夹取到构造期 `viewportLimits` 后绕锚点落镜头；同值/锁定/非法值返回 `false` 零通知 |
+| `zoomBy(factor)` | 相对缩放（`factor>1` 放大 / `<1` 缩小）；与键位 `+`/`-` 同源 |
+| `setZoomLocked(bool)` | 缩放锁定开关（旁挂交互态） |
+| `isZoomLocked()` | 当前锁定态，缺省 `false` |
+
+`SetZoomOptions.anchor` 是画布本地屏幕坐标（缩放前后该点下图坐标不动）；缺省=视口中心（`viewSize` 槽未发布时回退屏幕原点，与键盘缩放同源）。`setZoom`/`zoomBy`/滚轮/键盘共用 kernel `zoomTo` 的同一夹取与锚点数学，预设按钮与宿主重放不会出现第二套公式；`fitView` 的目标缩放同样夹到同一 `viewportLimits` 上下限。
+
+**锁定只拦缩放**：滚轮/捏合（ctrl+wheel）、键盘 `+`/`-`、卫星按钮、`setZoom`/`zoomBy` 全部 no-op；平移（中键/空格拖拽/空格+方向键）、框选、节点定位照旧；`fitView` 退化为「只居中不缩放」（中心仍取适配包围盒中心，`scale` 保持当前值）。锁定态不进图/undo/`semanticHash`/UI 格式/导出，恒不落快照、不被 `applyExternal` 冲掉、不持久化；`CanvasView` 卸载不重置——只有宿主显式 `setZoomLocked(false)` 解除。
+
+**`ZoomControl` 卫星**：适配、预设（缺省 35%/50%/100%）、加减、锁定；宿主负责摆放与外壳样式。按钮与 `F`/`+`/`-` 同源；锁定时缩放按钮禁用，适配保留（只居中）。`labels` 覆写 aria 文案（`group`/`fit`/`zoomIn`/`zoomOut`/`lock`/`unlock`/`preset` 七键）；`onViewportChange` 只在视口值变化时触发（图变化/锁定翻转不发），供宿主持久化；**库不写 localStorage**。
+
+```svelte
+<ZoomControl {controller} />
+<ZoomControl {controller} presets={[0.5, 1, 2]} labels={{ group: 'Zoom' }}
+  onViewportChange={(vp) => localStorage.setItem('vp', JSON.stringify(vp))} />
+```
+
+```js
+controller.setZoom(1.5, { anchor: { x: 320, y: 200 } });
+controller.zoomBy(1.2);
+controller.setZoomLocked(true);
+controller.isZoomLocked(); // true
+```
+
+## 背景与世界坐标 overlay
+
+**点阵/网格/十字背景**：`CanvasView.background?: BackgroundOptions`，缺省不渲染（DOM 与 1.34.0 一致）。`variant` 必填 `'dots' | 'grid' | 'cross'`；`gap` 是屏幕 px 缺省 24；`size` 为点径/线宽/十字臂粗（dots 2、grid 1、cross 2）。背景挂 `.fl-world` 首子、随平移缩放，世界格距按 2 的幂自适应，屏幕间距恒落在 `[gap, 2×gap)`；`pointer-events:none` 不抢手势，配色只走 `--fl-bg-dot` / `--fl-bg-line` / `--fl-bg-cross`。纯呈现旁挂：不进图/undo/序列化/`semanticHash`，PNG/SVG 导出保持中性底；图片背景不在 v1（用 overlay 或宿主 CSS）。
+
+**世界坐标 overlay**：`CanvasView.overlay?: Snippet`（Svelte 5）渲染在 `.fl-world` 变换层内——随画布平移缩放，坐标原点=世界原点；层序固定为节点之上、卫星 UI 之下（DOM 插入点钉死，无 z-index 配置）。缺省 `pointer-events:none`，永不抢画布手势；`overlayInteractive` 缺省 `false`，置 `true` 时层切 `pointer-events:auto`，命中与内部手势全归宿主（装饰子件自行设 `none`，需要画布不接同一事件时自行 `stopPropagation`）。不进图/undo/序列化/`semanticHash`；宿主经闭包拿 `controller` 读状态。**无 Svelte 上下文的宿主不能用此槽**，改用自定义节点/卫星件。
+
+```svelte
+{#snippet annotationLayer()}
+  <div class="annotation" style="left: 480px; top: 120px">发布窗口</div>
+{/snippet}
+
+<CanvasView {controller}
+  background={{ variant: 'dots', gap: 24 }}
+  overlay={annotationLayer} />
+```
+
+overlay wrapper 带 `data-fl-overlay`；`overlay` 不传=零 DOM。需要更高层 HUD 用卫星件，需要更底层内容用 `background`。
 
 ## 抬升查看（细节卡）
 
@@ -975,7 +1245,7 @@ FLIP 起点 = 节点整块屏幕矩形（含低配块）；节点完全出视口
 
 **属性面板 `PropertiesPanel`**：无壳卫星组件（不带容器壳，宿主嵌自有面板槽）。选中恰一节点即按词表 widget 描述渲染参数控件，编辑回写 data 恰一张快照；未注册 typeId / 无 widgets 的节点回退只读 data JSON 展示不炸。
 
-**minimap `Minimap`**：缩略导航（节点矩形+中心连线+视口矩形随动；投影域=内容∪可视域恒同框）。点击=跳转、拖动=跟随（镜头不入 undo）。无壳无定位（宿主 overlay 自定）；颜色 token `--fl-minimap*` 可定制；开关=挂载/卸载。零接线即用：不传 `viewportSize` 时读 `controller.viewSize` 旁挂缓存（CanvasView 挂载即量自身容器发布、resize 经 ResizeObserver 随动）：
+**minimap `Minimap`**：缩略导航（节点矩形+中心连线+视口矩形随动；投影域=内容∪可视域恒同框）。点击=跳转、拖动=跟随（镜头不入 undo）。无壳无定位（宿主 overlay 自定）；颜色 token `--fl-minimap*` 可定制；开关=挂载/卸载。缺省渲染=单张 Canvas 位图（`renderMode:'canvas'`；2D 上下文不可用自动回退逐节点 SVG，显式 `renderMode:'svg'` 恒旧路），`stats` 悬浮类型统计（见[规模化渲染](#规模化渲染小地图边层与低配槽)）。零接线即用：不传 `viewportSize` 时读 `controller.viewSize` 旁挂缓存（CanvasView 挂载即量自身容器发布、resize 经 ResizeObserver 随动）：
 
 ```svelte
 <Minimap {controller} /> <!-- 缺省自量：零接线 -->
@@ -985,6 +1255,12 @@ FLIP 起点 = 节点整块屏幕矩形（含低配块）；节点完全出视口
 ```
 
 **选区浮动工具条 `SelectionToolbox`**：选中集非空浮现、手势在途隐藏；锚定选区包围盒上方随镜头实时重算。按钮=对齐六轴+分布两轴（缺席操作隐藏：对齐 ≥2 节点、分布 ≥3）+成组/解组+删除（与键位同源走 executeCommand）。坐标域=画布容器左上原点，挂在与画布同几何的 overlay 容器内即得。
+
+**间距手柄 `GapHandles`**：与 SelectionToolbox 并列的宿主挂载卫星——多选相邻节点的间隙拖拽/双击均分，一次手势一张快照（见[间距手柄、复制与批量连线](#间距手柄复制与批量连线)）。
+
+**历史时间线 `HistoryTimeline`**：倒序只读时间线 + 当前行高亮 + 点击跳档；`undoRedo` 可选撤销/重做按钮、`labels` 覆写文案（见[历史时间线](#历史时间线)）。
+
+**缩放控制 `ZoomControl`**：适配/预设（缺省 35%/50%/100%）/加减/锁定，全部按钮与 `F`/`+`/`-` 同源；`presets`/`labels`/`onViewportChange`（见[缩放控制与锁定](#缩放控制与锁定)）。
 
 **右键菜单 `ContextMenu`**：items 全宿主注入、库零预置项。`CanvasView` 可选 props `contextMenuItems`（getItems 回调为主+静态数组退化糖），未注入=右键特性整体 opt-out（原生菜单保留）。行为：右键改选=Windows 规则（点中选区内保选/点中选区外 replace/空白等不动选区；ctrl 右键=并入）；手势在途不弹；菜单期 SelectionToolbox 让位；Esc=只关菜单。菜单项形状 `{ label, shortcut?, disabled?, items?(子菜单递归), run? }`、null=分隔线：
 
@@ -1070,9 +1346,9 @@ mount(CanvasView, { target, props: { controller, readOnly: true } }); // 声明�
 controller.setReadOnly(true); // 运行时切换（同值不通知；翻转恰一次 subscribe 通知）
 ```
 
-- **保留**：点选/Ctrl·Shift 增选/框选、滚轮与命令缩放、空格/中键平移、右键菜单（宿主 items 照开；库零预置项不筛）、hover tooltip/边邻接高亮/aria/Tab 遍历/Enter 激活/订阅通知、双击或 Enter 进子图、复制、导出、导航。
-- **锁死**：拖节点与组框、拖线建边/改连、点边插点/拖中继点（吞掉无动作、不清选区）、Delete、双击/Enter 改名（宿主 `onNodeDoubleClick` 照触发）、双击空白搜索、拖放落位、折叠 chevron（不渲染）、内建编辑命令（undo/redo/paste/delete-selection/group-toggle/convert-subgraph/auto-layout/nudge×8 按 id 拦，返回 false——`setRunner` 覆写亦拦）、SelectionToolbox（整条隐藏）、内建 widget 五型（disabled，值可见、节点高不变）、自定义 widget/内容组件收加性 `readOnly` prop 自决只读脸。
-- **程序化写面恒放行**：`applyExternal`/`applyExternalGraph`/`applyGraph`/`addNode`/`removeNode`/`addEdge`/`moveNode`/`setNodeData`/`toggleNodeCollapsed`/`placeNode(Connected)`/`paste`/`undo`/`redo`/排布/子图转换/`setNodeLocks`/视口/导航照常——只读只保证库自己的 UI 不写图，宿主代码调写 API 是宿主的手（锁单同款纪律）。
+- **保留**：点选/Ctrl·Shift 增选/框选、点边选中（选=看）、滚轮与命令缩放、空格/中键平移、右键菜单（宿主 items 照开；库零预置项不筛）、hover tooltip/边邻接高亮/aria/Tab 遍历/Enter 激活/订阅通知、双击或 Enter 进子图、复制、导出、导航。
+- **锁死**：拖节点与组框、拖线建边/改连、边路径拖动插点/拖中继点（按边只选中不插点）、Delete、双击/Enter 改名（宿主 `onNodeDoubleClick` 照触发）、双击空白搜索、拖放落位、折叠 chevron（不渲染）、分组折叠钮/组框缩放手柄/间距手柄/批量连接柄（不渲染）、内建编辑命令（undo/redo/paste/duplicate/delete-selection/group-toggle/convert-subgraph/auto-layout/nudge×8 按 id 拦，返回 false——`setRunner` 覆写亦拦）、SelectionToolbox（整条隐藏）、内建 widget 五型（disabled，值可见、节点高不变）、自定义 widget/内容组件收加性 `readOnly` prop 自决只读脸。
+- **程序化写面恒放行**：`applyExternal`/`applyExternalGraph`/`applyGraph`/`addNode`/`removeNode`/`addEdge`/`moveNode`/`setNodeData`/`toggleNodeCollapsed`/`toggleGroupCollapsed`/`resizeGroup`/`setEdgeData`/`duplicateSelection`/`placeNode(Connected)`/`paste`/`undo`/`redo`/排布/子图转换/`setNodeLocks`/视口/导航照常——只读只保证库自己的 UI 不写图，宿主代码调写 API 是宿主的手（锁单同款纪律）。
 - **翻转立即生效并收场**：拖动/reroute 按松手收尾（已产生位移落恰一张快照、reroute 新插点保留）、连线中止（零写入零快照）、框选取消（选区不变）、右键菜单关闭；搜索面板/改名框（不提交）由渲染层随通知关闭。选区跨翻转存活；切回 false 只恢复入口。
 - **视觉**：画布根只给 `data-fl-read-only="true"`（仅 true 时出现），零内建 CSS/`--fl-*` 变量——变灰/光标归宿主；aria 不加 `aria-readonly`。与 `nodeLocks` 是两套独立旁挂（无优先级、无耦合）：只读拦用户的手，锁单拦节点存在性+连接。
 
@@ -1095,7 +1371,7 @@ const canvas = createCanvasController({
 // 坏存档不炸：fromUiFormat 对未知版本 fail-loud 抛错，宿主 catch 后换新图启动
 ```
 
-`semanticHash(ui)` 恒不随布局/视口调整变，revision 判定不被拖图/缩放污染（机械锁死于测试）。
+`semanticHash(ui)` 恒不随布局/视口调整变，revision 判定不被拖图/缩放污染（机械锁死于测试）。1.35.0 新字段按既有三分落位：边 `data` 住语义半边（进 `semanticHash` 与外部 diff），组折叠三字段（`collapsed`/`expandedBounds`/`collapseShifts`）住布局半边（不进 hash）；UI 格式仍为 version 1，缺省字段不写盘，旧档照读。
 
 ## PNG·SVG 导出
 
@@ -1192,9 +1468,11 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 
 | 主题 | 方法 |
 |---|---|
-| 读态 | `getState()` / `getViewport()` / `getViewportMachineState()` / `getSelectionState()` / `getSelectedNodes()` / `getLinkState()` / `getRerouteState()` / `getContextMenuState()` / `getNavPath()` / `getBreadcrumb()` / `canUndo()` `canRedo()` / `toUiFormat()` |
+| 读态 | `getState()` / `getViewport()` / `getViewportMachineState()` / `getSelectionState()` / `getSelectedNodes()` / `getSelectedEdges()` / `getLinkState()` / `getRerouteState()` / `getContextMenuState()` / `getNavPath()` / `getBreadcrumb()` / `canUndo()` `canRedo()` / `toUiFormat()` |
 | 订阅 | `subscribe(listener) → 退订函数` |
-| 图写（恰一张快照） | `addNode(node)` / `removeNode(id)` / `addEdge(edge)` / `moveNode(id,x,y)` / `setNodeData(id,patch)` / `toggleNodeCollapsed(id)` |
+| 图写（恰一张快照） | `addNode(node)` / `removeNode(id)` / `addEdge(edge)` / `moveNode(id,x,y)` / `setNodeData(id,patch)` / `setEdgeData(id,patch)` / `removeEdge(id)` / `toggleNodeCollapsed(id)` / `toggleGroupCollapsed(id)` / `resizeGroup(id,bounds)` / `duplicateSelection(offset?)` / `connectSelectionTo(target)` |
+| 边选中（交互态，零图变） | `selectEdge(id,{additive?})` / `clearEdgeSelection()`（选=看；Delete 才写图） |
+| 批量位置预览（零快照） | `previewNodePositions(map)`（拖动帧只写视图）/ `commitNodePositions()`（有未落账位移恰一张快照） |
 | 落位 | `placeNode(typeId,x,y)` / `placeNodeConnected(typeId,x,y,origin)`（词表 `initialData` 在场则播种） |
 | 外部摄入（恒零快照） | `applyExternal(changes)` 变更单主名 / `applyExternalGraph(graph)` 整图主名 / `applyGraph(graph)` 整图别名（≡applyExternalGraph）；两门皆可传 `{ animate }` 重载取入场 Promise |
 | 动画 | `animate(plan, opts?) → Promise<AnimationResult>`（镜头飞行）；`viewportLimits`（只读视口限）；`animationDriver`（渲染层驱动缝，宿主一般不必读写） |
@@ -1202,12 +1480,13 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | 剪贴板 | `copySelection()` / `paste(text?)` |
 | 组与排布 | `toggleGroupSelection()` / `fitGroupsToContents()` / `alignSelection(axis)` / `distributeSelection(axis)` / `autoLayout(options?)` / `autoLayoutSelection(options?)` / `stackNodes(ids, options?)` |
 | 子图 | `convertSelectionToSubgraph()` / `enterSubgraph(id,fitSize?)` / `exitSubgraph(fitSize?)` / `navigateTo(path,fitSize?)` / `navigateBack()` |
-| 视口（不入 undo） | `setViewport(viewport)` / `fitView(width,height,margin?)` |
+| 视口（不入 undo） | `setViewport(viewport)` / `fitView(width,height,margin?)`（缩放锁定时只居中不缩放） |
+| 缩放（不入 undo） | `setZoom(scale,{anchor?})` / `zoomBy(factor)` / `setZoomLocked(bool)` / `isZoomLocked()`（夹取与锚点走 kernel `zoomTo`；锁定只拦缩放） |
 | 输入 | `dispatchInput(event)`（归一化事件，无头直喂） |
-| 内部缝（非宿主配置面） | `setInputPointer` / `getInputPointer` / `getContextHitAt`——渲染层内部面（animationDriver 先例）；宿主指针配置只走 `CanvasView.input` |
+| 内部缝（非宿主配置面） | `setInputPointer` / `getInputPointer` / `getContextHitAt` / `getSnapGuides` / `snapArena` / `setSnapGuides` / `setSnapOptions` / `isEdgeLocked`——渲染层内部面（animationDriver 先例）；宿主指针/吸附配置只走 `CanvasView.input`/`CanvasView.snap` |
 | 旁边声明（零快照零通知） | `setNodeLocks(locks?)` / `setConnectionRules(rules?)` / `setEdgeShape(shape?)` |
 | 只读姿态 | `setReadOnly(bool)` / `isReadOnly()`（翻转恰一次通知；同值不通知） |
-| 历史 | `undo()` / `redo()` |
+| 历史 | `undo()` / `redo()` / `getHistory()` / `jumpToHistory(index)` |
 | 右键菜单 | `closeContextMenu()` |
 | 导出 | `exportSVG(options?) → string` / `exportPNG(options?) → Promise<Blob>` |
 
@@ -1224,6 +1503,15 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | `connectionRules` | 连接校验单 |
 | `edgeShape` | 边形状全局缺省 |
 | `edgeJump` | 跨线桥开关 |
+| `edgeTools` | 悬停剪断（缺省 false；400ms 中点剪断钮，触屏/只读/锁定边不启用） |
+| `edgeHidden` | 隐藏全部连线（缺省 false；卸载视觉层，保留图/连接/导出） |
+| `edgeLayer` | 2D 基础边层（缺省 `'svg'`；`'canvas'` 简单边走位图、复杂边仍 SVG；`'auto'` 按 1000 条阈值） |
+| `edgeComponent` | 自定义边内容单槽（`{edge,selected,hovered,scale}`；库仍负责路径/箭头/命中与选中钩子） |
+| `snap` | 拖拽吸附（不传/`false`=关；`true`=缺省；对象档 `thresholdPx`/`align`/`equalSpacing`/`multiSelect`/`resize`/`guides`） |
+| `background` | 点阵/网格/十字背景（不传=关；`variant` 必填，`gap` 屏幕 px 缺省 24，`size` 点径/线宽/臂粗） |
+| `overlay` | 世界坐标 overlay（Svelte `Snippet`；不传=零 DOM；随平移缩放，默认不吃指针） |
+| `overlayInteractive` | overlay 指针开关（缺省 false；true=宿主自管命中与手势） |
+| `onBatchConnect` | 多选批量连线结果回调（`{graph, created, skipped}`；零条也报） |
 | `labels` | 库产 aria-label 词表覆写 |
 | `focus` | 聚焦/调暗集（`FocusSet`，属性钩纯呈现；不传=关闭） |
 | `readOnly` | 只读姿态（undefined=不碰槽；true/false=声明式绑定槽，卸载复位 false） |
@@ -1232,6 +1520,40 @@ controller 公开面与 CanvasView props 全清单（对码全量盘点，勿凭
 | `cull` | 视口剔除（不传=关；`true`=缺省；对象档 `overscanPx` 屏幕 px 保留圈 + `pinnedIds` 宿主常驻项） |
 | `lod` | 缩放档低配（不传/`false`=关；`true`=三档缺省；对象档 `lowBelowScale`/`midBelowScale`（`false`=两档）/`fullIds`/`selectionFull`） |
 | `lift` | 抬升查看（不传/`false`=关；`true`=缺省上限框；对象档 `maxSize`/`margin`——只读画布双击/Enter 开 content 档细节卡） |
+
+**Svelte barrel 新增导出**（`flowloom/svelte`）：
+
+| 导出 | 类型 | 语义 |
+|---|---|---|
+| `GapHandles` | 组件 | 多选间距手柄卫星（`{controller}`） |
+| `HistoryTimeline` | 组件 | 历史时间线（`{controller, labels?, undoRedo?}`） |
+| `ZoomControl` | 组件 | 缩放控制（`{controller, presets?, labels?, onViewportChange?}`） |
+| `EdgeComponent` / `EdgeComponentProps` | 类型 | 自定义边内容槽契约（`{edge, selected, hovered, scale}`） |
+| `SetZoomOptions` | 类型 | `setZoom` 的 `{ anchor? }`（画布本地屏幕坐标） |
+| `HistoryEntry` / `HistoryTimelineLabels` | 类型 | 历史条目 `{index,label,current}` 与时间线文案覆写 |
+| `ZoomControlLabels` | 类型 | 缩放控件 aria 文案覆写 |
+| `BackgroundOptions` | 类型 | 背景配置（`variant`/`gap`/`size`） |
+| `SnapOptions` / `SnapGuide` | 类型 | 吸附选项（`thresholdPx`/`align`/`equalSpacing`/`multiSelect`/`resize`/`guides`）与参考线判别联合 |
+| `BatchConnectResult` / `BatchConnectTarget` | 类型 | 批量连线结果 `{graph, created, skipped}` 与目标 `{nodeId, portId?, side?}` |
+
+**kernel 新增纯函数族**（`flowloom/kernel`）：
+
+| 函数 | 语义 |
+|---|---|
+| `computeSnap(input)` → `{dx,dy,guides}` | 吸附求解：阈值折图单位、边/中心锚点、等间距、组框主盒；无候选=零结果 |
+| `resolveSnapOptions(snap)` | 吸附选项归一：`undefined`/`false`=关，`true`=全套缺省 |
+| `collapseGroupLayout(graph, groupId, options)` → `{graph, movedIds}` | 折叠/展开+让位布局（28px 容差、碰撞放弃轴、锁定屏障、手动移动保留） |
+| `collapseGroup` / `expandGroup` / `toggleGroupCollapse` | 折叠相位几何（220×64 卡片、`expandedBounds` 复原） |
+| `GROUP_COLLAPSED_WIDTH` / `GROUP_COLLAPSED_HEIGHT` / `GROUP_REFLOW_TOLERANCE` | 折叠卡片尺寸与让位容差常量 |
+| `resizeGroupToBounds(source, graph, {groupId,bounds,locks?})` | 组框缩放成员结算（中心/边界/锁定/他组/当前容器） |
+| `duplicateSelection(graph, selected, {offset, alloc})` → `{graph, newIds}` | 复制节点/内部边/完整组；外部边与保留型不带 |
+| `connectSelectionTo(graph, sourceIds, target, env)` → `{graph, created, skipped}` | 批量连线：逐源找兼容输出口，零条同引用 no-op |
+| `describeChange(before, after)` → `ChangeDescriptor` | 历史 diff 描述（11 类判别联合） |
+| `distributeWithGap` / `dragGapSegment` | 间距手柄与等距分布几何（与 `distributeSelection` 同源） |
+| `zoomTo(viewport, anchor, scale, limits)` / `zoomAt(...)` | 缩放夹取+锚点数学（绝对/相对两形同源） |
+| `updateEdgeData(graph, edgeId, patch)` | 边数据浅合并；未知边/空 patch 返回同引用 |
+
+`createSnapshotStore` 的 `SnapshotStore` 同步增只读 `entries()`（`[undo 堆…, 当前, redo 堆反序…]`，索引 0=最旧）与 `goTo(index)`（与连续 undo/redo 同构，rebase 后照常有效）。
 
 ### 消费指引
 
@@ -1304,6 +1626,7 @@ const states = { [nodeId]: { data: { status: 'running' }, vars: { progress: 0.4 
 | `dist.html` | dist 分发面：整页 import 走 dist 入口 |
 | `integration2.html` | 集成 demo II：审批流六面同场（README 配图来源） |
 | `observation.html` | 观察窗验收载体：假 manifest 直播流八项能力同场（富内容/动画/聚焦/只读/剔除/增量布局/缩放档/抬升查看）+ 断言与探针读数 |
+| `ai-canvas.html` | AI canvas 组合验收：15 项新能力一张图同场（富内容/状态/入场动画/聚焦/抬升/只读/吸附/折叠/边标签/历史/小地图/缩放/背景/overlay/2D 边层），每项开/关两态 + `window.flDemo.readout()` 逐项读数；右侧 22 项验收清单；hub 顶部入口卡 |
 
 ## dist 入口与源码消费
 
