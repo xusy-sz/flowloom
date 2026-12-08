@@ -207,6 +207,10 @@ export type EdgeShape = 'bezier' | 'straight' | 'step' | 'smoothstep';
  * 注册位的内容组件填满，无端口行/widget 行/折叠钮）。纯词表数据，内核只搬运。 */
 export type NodeChrome = 'default' | 'content';
 
+/** 低配档形态（票 17）：block=低配档只渲染占位块（根零子树，1.34.0 行为）；
+ * content=低配档仍挂宿主内容组件并传 `lod:'low'`（宿主可渲染廉价缩略图）。 */
+export type NodeLowTier = 'block' | 'content';
+
 /** 注册表项：节点型描述（宿主数据红线的类型面——词表开放集）。 */
 export interface PortDef {
   portId: string;
@@ -231,6 +235,11 @@ export interface NodeTypeDef {
    * widget 行/折叠钮。内核据此切 nodeSize 精确档与端口锚点（内容区垂直均分），
    * 纯数据、零 Svelte 依赖。 */
   chrome?: NodeChrome;
+  /** 低配档形态（票 17 可选声明面，缺省 'block'）：'content'=低配档仍挂宿主内容
+   * 组件并传 `NodeContentProps.lod:'low'`（廉价缩略图由宿主自决）；仅对
+   * `chrome:'content'` 型生效——default 型声明按 'block'（槽只属于内容档）。
+   * 纯词表数据，内核只搬运，不进图/序列化/semanticHash。 */
+  lowTier?: NodeLowTier;
   /** 基础尺寸（票 04 可选声明面）：节点未显式带 width/height 时的尺寸来源。
    * content 档=精确缺省（高度下限=标题条高）；default 档=派生公式的下限基础
    * （控件最小宽/行高公式仍叠加——未声明此项的存量词表零变化）。 */
