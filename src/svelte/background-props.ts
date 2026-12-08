@@ -100,12 +100,14 @@ function wrap(value: number, period: number): number {
   return remainder < 0 ? remainder + period : remainder;
 }
 
-/** 逐形态渐变串：颜色只引用 token（宿主 CSS 覆盖即可），尺寸均为屏幕 px。 */
+/** 逐形态渐变串：颜色只引用 token（宿主 CSS 覆盖即可），尺寸均为屏幕 px。
+ * 点/十字画在瓦片中心——四分之一圆/臂若画在角上，背景瓦片各自裁切后不会跨瓦片
+ * 拼回整图（相邻瓦片的图案锚在各自左上角），会退化成小角块。 */
 function imageOf(variant: BackgroundVariant, size: number): string {
   const color = BG_COLORS[variant];
   if (variant === 'dots') {
     const radius = round(size / 2);
-    return `radial-gradient(circle at 0 0, ${color} 0 ${radius}px, transparent ${radius}px)`;
+    return `radial-gradient(circle at 50% 50%, ${color} 0 ${radius}px, transparent ${radius}px)`;
   }
   if (variant === 'grid') {
     const width = round(size);
@@ -117,8 +119,8 @@ function imageOf(variant: BackgroundVariant, size: number): string {
   const arm = round(size * 3);
   const half = round(size / 2);
   return (
-    `radial-gradient(ellipse ${arm}px ${half}px at 0 0, ${color} 0 100%, transparent 100%), ` +
-    `radial-gradient(ellipse ${half}px ${arm}px at 0 0, ${color} 0 100%, transparent 100%)`
+    `radial-gradient(ellipse ${arm}px ${half}px at 50% 50%, ${color} 0 100%, transparent 100%), ` +
+    `radial-gradient(ellipse ${half}px ${arm}px at 50% 50%, ${color} 0 100%, transparent 100%)`
   );
 }
 
