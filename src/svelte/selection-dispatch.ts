@@ -60,9 +60,17 @@ export function applySelectionEvent(
   if (event.type === 'pointer-down') host.setSnapGuides([]); // 新手势清旧线
   const view = host.view();
   const gesture = dispatch.state.gesture;
+  // Alt 复制待定（票 03 复核）越阈帧同样吃候选场：选区源=当前选中集（副本起手后
+  // 由 dragMove 按副本 id 计算移动矩形）。
+  const movingIds =
+    gesture.kind === 'drag'
+      ? gesture.ids
+      : gesture.kind === 'duplicate-pending'
+        ? dispatch.state.selected
+        : undefined;
   const snap =
-    event.type === 'pointer-move' && gesture.kind === 'drag'
-      ? host.snapArena(gesture.ids)
+    event.type === 'pointer-move' && movingIds !== undefined
+      ? host.snapArena(movingIds)
       : undefined;
   const result = reduceSelectionEvent(
     dispatch.state,

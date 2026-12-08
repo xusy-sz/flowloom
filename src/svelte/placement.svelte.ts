@@ -143,7 +143,9 @@ function dblClickSpot(
   }
   const header = hitTestGroupHeader(deps.viewport(), view.groups, local);
   if (header !== undefined) {
-    deps.controller.toggleGroupCollapsed(header.id); // 只读由门面拦截（false 零快照）
+    // 只读拦用户手势（票 14 姿态）：程序化 toggleGroupCollapsed 恒放行，双击面
+    // 自己判只读——组头折叠是用户手势，只读下不落快照。
+    if (!deps.controller.isReadOnly()) deps.controller.toggleGroupCollapsed(header.id);
     return undefined;
   }
   if (hitTestEdgePath(deps.viewport(), linkWorldOf(deps, view), local) !== undefined) {

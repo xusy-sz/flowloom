@@ -20,7 +20,7 @@
 import type { Bounds } from './viewport';
 import type { CanvasGraphState, CanvasGroup, CanvasNode } from './types';
 import type { DefSource, Rect } from './geometry';
-import { nodeRect } from './geometry';
+import { boundsToRect, nodeRect } from './geometry';
 import { groupById } from './group';
 import { isNodeLocked, type NodeLocks } from './locks';
 
@@ -53,12 +53,12 @@ export function resizeGroupToBounds(
 function normalizedRect(bounds: Bounds): Rect | undefined {
   const values = [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY];
   if (!values.every(Number.isFinite)) return undefined;
-  return {
-    x: Math.min(bounds.minX, bounds.maxX),
-    y: Math.min(bounds.minY, bounds.maxY),
-    width: Math.abs(bounds.maxX - bounds.minX),
-    height: Math.abs(bounds.maxY - bounds.minY),
-  };
+  return boundsToRect({
+    minX: Math.min(bounds.minX, bounds.maxX),
+    minY: Math.min(bounds.minY, bounds.maxY),
+    maxX: Math.max(bounds.minX, bounds.maxX),
+    maxY: Math.max(bounds.minY, bounds.maxY),
+  });
 }
 
 /** 结算输入（票 12）：组记录+目标框+锁单一包传递。 */

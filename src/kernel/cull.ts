@@ -15,9 +15,13 @@
  */
 import type { CanvasEdge, CanvasGroup, CanvasNode, CanvasViewport } from './types';
 import type { Bounds } from './viewport';
-import { nodeRect, nodeSize } from './geometry';
+import { nodeRect, nodeSize, rectsIntersect } from './geometry';
 import type { DefSource, Rect } from './geometry';
 import type { PortWorld } from './hittest';
+
+/** 闭区间相交（含贴边——LiteGraph overlapBounding 同向，避免贴边闪一下）。
+ * 实现体住 geometry（票 13 复核 P1 的规范几何单点）；本模块再导出保持既有引用面。 */
+export { rectsIntersect } from './geometry';
 
 /** 边包围盒的屏幕恒定余量（px）：箭头满长 11 + 跨线桥弧半径 7 + 描边半宽 1.5 +
  * 余量 ≈ 20（09 §3 修正 02 的 7.55——那个只覆盖箭头半高，贴边会漏箭头）。 */
@@ -39,11 +43,6 @@ export function visibleGraphRect(
     maxX: offsetX + size.width / scale + overscan,
     maxY: offsetY + size.height / scale + overscan,
   };
-}
-
-/** 闭区间相交（含贴边——LiteGraph overlapBounding 同向，避免贴边闪一下）。 */
-export function rectsIntersect(a: Bounds, b: Bounds): boolean {
-  return a.minX <= b.maxX && b.minX <= a.maxX && a.minY <= b.maxY && b.minY <= a.maxY;
 }
 
 /** 节点矩形（图坐标域 Bounds 形，供本模块内部相交比较）。 */

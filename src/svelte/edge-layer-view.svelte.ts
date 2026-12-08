@@ -8,6 +8,7 @@
  * 探测只在挂载时做一次（环境已成定型；失败由组件 `unavailable()` 翻回 SVG）。 */
 
 import type { EdgeShape } from '../kernel/index';
+import { EMPTY_EDGES } from '../kernel/index';
 import type { RendererAnimationDriver } from './animation-driver';
 import type { CanvasViewState } from './canvas-state.svelte';
 import type { CanvasController } from './controller';
@@ -52,9 +53,6 @@ export interface EdgeLayerView {
   /** 组件实测 getContext 返回 null（探测通过但真实拿不到）→ 翻回 SVG 兜底。 */
   unavailable(): void;
 }
-
-/** 边选中集缺省（选区机未启用边选中时 undefined——分类面按空集）。 */
-const EMPTY_EDGES: ReadonlySet<string> = new Set();
 
 /** 建边层派生面：上下文探测一次 + `$derived` 计划单点。 */
 export function createEdgeLayerView(

@@ -37,6 +37,7 @@ import type {
   ViewportMachineState,
 } from '../kernel/index';
 import {
+  EMPTY_EDGES,
   initialLinkMachineState,
   initialRerouteMachineState,
   initialSelectionMachineState,
@@ -81,8 +82,6 @@ export interface DispatchHost {
   /** 有变化时的订阅通知（无变化零通知——去抖契约）。 */
   notify(): void;
 }
-
-const EMPTY_EDGES: ReadonlySet<string> = new Set<string>(); // 空边集（票 13 读面缺省）
 
 /** 派发前后对照快照（票 04 自 dispatch 抽出守复杂度红线）：六引用任一变化即通知。 */
 interface DispatchSnapshot {
@@ -214,14 +213,15 @@ export class DispatchLoop {
     if (selection.gesture.kind === 'drag') {
       this.selectionState = { ...selection, gesture: { kind: 'idle' } };
       this.host.commit();
-    } else if (selection.gesture.kind === 'box') {
+    } else if (selection.gesture.kind === 'box' || selection.gesture.kind === 'duplicate-pending') {
+      // Alt 复制待定（票 03 复核）尚未克隆：直接落 idle，零图变零快照。
       this.selectionState = { ...selection, gesture: { kind: 'idle' } };
     }
     if (this.rerouteState.gesture.kind !== 'idle') this.settleReroute();
     if (this.linkState.gesture.kind === 'drag') {
       this.linkState = { ...this.linkState, gesture: { kind: 'idle' } };
     }
-    this.context.state = undefined;
+    this.context.closeSilent();
   }
 
   /** reroute 收场（松手语义单源=既有 pointer-up 分支：新插留点/抓点未动删点/

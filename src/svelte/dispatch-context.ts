@@ -60,6 +60,12 @@ export class ContextMenuObserver {
     this.host.notify();
   }
 
+  /** 静默收场（票 31/13 复核 P1：只读翻转等程序化收场用）：只清开面态、不通知——
+   * 通知归调用方合并一次发（settleReadOnly 契约），调用方不必伸手改 state。 */
+  closeSilent(): void {
+    this.state = undefined;
+  }
+
   /** contextmenu 观察（让位两吞→命中解析→Windows 改选→开面；不改图零快照）。 */
   private open(event: Extract<KernelInputEvent, { type: 'contextmenu' }>): void {
     if (this.yielded()) return;

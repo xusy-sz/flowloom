@@ -8,10 +8,15 @@
  * 位图上限防「大盒 × 高 DPR」把显存/内存打穿（与 2D 边层同口径 8M 像素）。 */
 import type { Size } from '../kernel/index';
 import type { MinimapModel } from './minimap-model';
+import {
+  CANVAS_BITMAP_MAX_PIXELS,
+  canvasBitmapMetrics,
+  canvasDevicePixelRatio,
+} from './canvas-bitmap';
 
-/** 位图像素上限（票 06）：CSS 面积 × DPR² 超限时按面积比降采样——超限宁降清晰度
- * 不炸内存（8M 与 spec §4.15 边层建议同值，风格统一）。 */
-export const MINIMAP_BITMAP_MAX_PIXELS = 8_000_000;
+/** 位图像素上限（票 06）：与 2D 边层同口径 8M 像素——实现体住 canvas-bitmap 单点
+ * （票 06/18 复核 P1）；本名称保留给既有引用面。 */
+export const MINIMAP_BITMAP_MAX_PIXELS = CANVAS_BITMAP_MAX_PIXELS;
 
 /** Canvas 绘制面最小接口（票 06）：只声明本模块用到的成员——测试假 context 结构化
  * 满足，真实 CanvasRenderingContext2D 也结构化满足；不把 DOM 类型拖进 node 测试。 */
@@ -55,9 +60,10 @@ export const MINIMAP_FALLBACK_COLORS: MinimapCanvasColors = {
   group: '#e2e8f0',
 };
 
-/** 当前 DPR（票 06）：无 window（node/SSR）回退 1。绘制时点读取——底图重画才取。 */
+/** 当前 DPR（票 06）：无 window（node/SSR）回退 1。绘制时点读取——底图重画才取。
+ * 实现体住 canvas-bitmap（小地图与 2D 边层共用单点）。 */
 export function minimapDevicePixelRatio(): number {
-  return typeof window === 'undefined' ? 1 : window.devicePixelRatio;
+  return canvasDevicePixelRatio();
 }
 
 /** CSS token 取色（票 06）：Canvas 不认 var()——从根元素 computed style 取字符串，
@@ -76,32 +82,10 @@ function resolveColor(root: Element | undefined, name: string, fallback: string)
   return value === '' ? fallback : value;
 }
 
-/** DPR 位图尺寸（票 06）：非法 DPR 归 1；超像素上限按面积比降采样。 */
+/** DPR 位图尺寸（票 06）：非法 DPR 归 1；超像素上限按面积比降采样。实现体住
+ * canvas-bitmap（与 2D 边层同口径；本包装保留 MinimapBitmapMetrics 形状）。 */
 export function minimapBitmapMetrics(css: Size, dpr: number = 1): MinimapBitmapMetrics {
-  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
-  const cssWidth = Math.max(1, css.width);
-  const cssHeight = Math.max(1, css.height);
-  const desired = cssWidth * cssHeight * safeDpr * safeDpr;
-  const ratio =
-    desired > MINIMAP_BITMAP_MAX_PIXELS
-      ? safeDpr * Math.sqrt(MINIMAP_BITMAP_MAX_PIXELS / desired)
-      : safeDpr;
-  let width = Math.max(1, Math.round(cssWidth * ratio));
-  let height = Math.max(1, Math.round(cssHeight * ratio));
-  // 四舍五入可能让乘积略越上限：再按面积比收一次（floor 保证不反弹）。
-  if (width * height > MINIMAP_BITMAP_MAX_PIXELS) {
-    const shrink = Math.sqrt(MINIMAP_BITMAP_MAX_PIXELS / (width * height));
-    width = Math.max(1, Math.floor(width * shrink));
-    height = Math.max(1, Math.floor(height * shrink));
-  }
-  return {
-    cssWidth: css.width,
-    cssHeight: css.height,
-    width,
-    height,
-    pixelRatio: ratio,
-    capped: ratio < safeDpr,
-  };
+  return canvasBitmapMetrics(css, dpr);
 }
 
 /** 底图重画键（票 06）：几何+盒尺寸+位图尺寸的 32 位 FNV 摘要。图不变（含仅视口

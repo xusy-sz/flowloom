@@ -88,16 +88,17 @@ const up: KernelInputEvent = { type: 'pointer-up', x: 0, y: 0, modifiers: noMod 
 
 describe('框选（空白拖矩形）', () => {
   it('相交即入选（非包含）：矩形跨 b 局部即选中 b；单击空白（零面积）不选', () => {
-    // 锚 (180,24)（a 与 b 之间的空白）拖到 (400,60)：矩形与 b 相交、与 a/c 不相交
-    const r = feed([onEmpty(180, 24), move(400, 60), up]);
+    // 锚 (180,60)（a/b 下方真空白——(180,24) 落在 a→b 的中心回退边路径上，票 13
+    // 复核 P0 后点边=选中）拖到 (400,30)：矩形与 b 相交、与 a/c 不相交。
+    const r = feed([onEmpty(180, 60), move(400, 30), up]);
     expect(r.state.selected).toEqual(new Set(['b']));
     expect(r.state.gesture.kind).toBe('idle');
   });
 
   it('普通框选替换旧选；Ctrl/Shift 框选与旧选并集（基底在按下时保留）', () => {
-    const plain = feed([onA, up, onEmpty(180, 24), move(400, 60), up]);
+    const plain = feed([onA, up, onEmpty(180, 60), move(400, 30), up]);
     expect(plain.state.selected).toEqual(new Set(['b']));
-    const additive = feed([onA, up, onEmpty(180, 24, ctrl), move(400, 60), up]);
+    const additive = feed([onA, up, onEmpty(180, 60, ctrl), move(400, 30), up]);
     expect(additive.state.selected).toEqual(new Set(['a', 'b']));
   });
 

@@ -5,7 +5,7 @@
  * 后悬浮 id 自动重算）；根元素晚绑定/重挂由 bind 的返回值收口。 */
 import { hitTestGroup } from '../kernel/index';
 import type { CanvasGraphState, CanvasViewport, Point } from '../kernel/index';
-import { elementRect } from './input-normalize';
+import { bindRootPointer } from './root-pointer';
 
 export interface GroupHoverDeps {
   graph(): CanvasGraphState;
@@ -26,21 +26,15 @@ export function createGroupHoverView(deps: GroupHoverDeps): GroupHoverView {
   });
 
   function bind(): () => void {
-    const el = deps.root();
-    if (el === undefined) return () => {};
-    const onMove = (e: PointerEvent): void => {
-      const rect = elementRect(el);
-      point = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-    };
-    const onLeave = (): void => {
-      point = undefined;
-    };
-    el.addEventListener('pointermove', onMove);
-    el.addEventListener('pointerleave', onLeave);
-    return () => {
-      el.removeEventListener('pointermove', onMove);
-      el.removeEventListener('pointerleave', onLeave);
-    };
+    return bindRootPointer(
+      deps.root(),
+      (next) => {
+        point = next;
+      },
+      () => {
+        point = undefined;
+      },
+    );
   }
 
   $effect(() => bind());

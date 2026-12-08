@@ -38,6 +38,7 @@ import {
 } from '../kernel/index';
 import type { CanvasController } from './controller';
 import { elementRect } from './input-normalize';
+import { capturePointer, releasePointer } from './pointer-capture';
 import { linkPathD } from './link-path';
 
 /** 点击/拖动判别阈值（屏幕 px）：柄上按下即松手视为点击（不建边不开搜索）。 */
@@ -210,21 +211,13 @@ function firstSourceOrigin(
   return undefined;
 }
 
-/** 指针捕获容错（jsdom/失效指针跳过——GapHandles 同法）。 */
+/** 指针捕获容错=共享 helper（jsdom/失效指针跳过——pointer-capture 单源）。 */
 function capture(el: HTMLElement | null, pointerId: number): void {
-  try {
-    el?.setPointerCapture(pointerId);
-  } catch {
-    /* 环境无捕获/指针失效：事件按冒泡到达按钮即可 */
-  }
+  capturePointer(el ?? undefined, pointerId);
 }
 
 function release(el: HTMLElement | null, pointerId: number): void {
-  try {
-    el?.releasePointerCapture(pointerId);
-  } catch {
-    /* 无捕获环境/指针已失效 */
-  }
+  releasePointer(el ?? undefined, pointerId);
 }
 
 /** 起拖帧：柄锚点+当前落点+点击判别基准（自吞冒泡由调用方先做）。 */

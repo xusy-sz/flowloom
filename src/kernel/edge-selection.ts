@@ -8,7 +8,6 @@
 import type {
   CanvasEdge,
   CanvasGraphState,
-  CanvasNode,
   CanvasSubgraph,
   CanvasViewport,
   EdgeShape,
@@ -20,11 +19,8 @@ import type { SelectionMachineResult, SelectionMachineState } from './selection'
 import type { Point } from './viewport';
 import { deletableIds, isEdgeFrozen } from './locks';
 import { removeNodes } from './graph';
-import { portPositions } from './hittest';
 import { hitTestEdgePath } from './reroute';
-
-/** 空边集常量（缺省读面单点；调用方只读不改写）。 */
-const EMPTY_EDGES: ReadonlySet<string> = new Set<string>();
+import { EMPTY_EDGES } from './selection-utils';
 
 /** 选区 id 集→边对象投影（票 13，`selectedNodes` 的边侧姊妹）：图序保形（与点
  * 选次序无关）、边对象同引用（图不可变值语义——store 面去抖依据）；空集空数组。 */
@@ -129,10 +125,11 @@ export function selectEdgeSelection(
 }
 
 /** 边路径命中（票 13）：复用 reroute 票 11 的边路径命中几何（同形状解析/同容差/
- * 同层叠序）——选区机世界是 LinkWorld 的结构子集，直喂零适配。可选中面=两端端口
- * 在词表/子图合成口里可解析的边：未注册型的中心回退路径（portAnchor 的旧数据
- * 兜底面）不参与边选中——那是退化渲染不是可点对象，也让既有选区机的「节点间
- * 空白带」保持空白（既有 node-selection 测试零改动）。 */
+ * 同层叠序）——选区机世界是 LinkWorld 的结构子集，直喂零适配。
+ * 可选中面=**全部可命中边**（票 13 复核 P0）：端点端口不可解析的边仍按中心锚点
+ * 回退渲染（portAnchor 的旧数据兜底面），spec §4.5「点击边=选中」不因宿主词表
+ * 漂移失效；节点命中在选区机里先于边路径（pointDown 顺序），点节点体仍选节点，
+ * 既有「节点间空白带」只在真正无对象处保持空白。 */
 export interface EdgeSelectWorld {
   graph: CanvasGraphState;
   viewport: CanvasViewport;
@@ -143,33 +140,7 @@ export interface EdgeSelectWorld {
 }
 
 export function hitTestSelectableEdge(world: EdgeSelectWorld, screen: Point): string | undefined {
-  const hit = hitTestEdgePath(world.viewport, world as LinkWorld, screen);
-  if (hit === undefined) return undefined;
-  return edgeSelectable(world, hit.edgeId) ? hit.edgeId : undefined;
-}
-
-/** 边两端端口可解析判定（可选中面单点）：from=output 侧、to=input 侧且在端点
- * 节点的 portPositions 里存在；端点缺位/未注册型端口=false。 */
-function edgeSelectable(world: EdgeSelectWorld, edgeId: string): boolean {
-  const edge = world.graph.edges.find((candidate) => candidate.id === edgeId);
-  if (edge === undefined) return false;
-  const from = world.graph.nodes.find((node) => node.id === edge.from.nodeId);
-  const to = world.graph.nodes.find((node) => node.id === edge.to.nodeId);
-  return (
-    hasPort(world, from, edge.from.portId, 'output') && hasPort(world, to, edge.to.portId, 'input')
-  );
-}
-
-function hasPort(
-  world: EdgeSelectWorld,
-  node: CanvasNode | undefined,
-  portId: string,
-  side: 'input' | 'output',
-): boolean {
-  return (
-    node !== undefined &&
-    portPositions(world, node).some((port) => port.portId === portId && port.side === side)
-  );
+  return hitTestEdgePath(world.viewport, world as LinkWorld, screen)?.edgeId;
 }
 
 /** Escape 清选区（票 13 双集；实现体住本模块兼合 selection.ts 行数）：空闲且双空

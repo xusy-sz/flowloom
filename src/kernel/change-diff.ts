@@ -164,12 +164,7 @@ function tallyEdgeDelta(edge: CanvasEdge, next: CanvasEdge, tally: DiffTally): v
     return;
   }
   if (!dataEquals(edge.reroutes ?? [], next.reroutes ?? [])) tally.moved += 1;
-  if (!dataEquals(edgeData(edge), edgeData(next))) tally.data += 1;
-}
-
-/** 边载荷读取（票 15 加性 data 键——本模块先兼容，当前分支类型面尚无此键）。 */
-function edgeData(edge: CanvasEdge): unknown {
-  return (edge as CanvasEdge & { data?: unknown }).data;
+  if (!dataEquals(edge.data, next.data)) tally.data += 1;
 }
 
 function tallyGroups(
@@ -203,6 +198,14 @@ function tallyGroupDelta(
   afterNodeIds: ReadonlySet<string>,
   tally: DiffTally,
 ): void {
+  // 折叠相位变化（票 10 复核 P0）：组框压成固定卡片盒是折叠动作本身，不升级为
+  // resize/move——否则裸折叠会报 mixed(resize)、展开同样 mixed，历史标签失真。
+  // 折叠态的组被整体拖动（相位不变）仍照常计 move。
+  if ((group.collapsed === true) !== (next.collapsed === true)) {
+    tally.collapsed += 1;
+    if (next.collapsed === true) tally.folded += 1;
+    return;
+  }
   if (group.x !== next.x || group.y !== next.y) tally.moved += 1;
   if (group.width !== next.width || group.height !== next.height) tally.resized += 1;
   if (membershipChanged(group, next, afterNodeIds)) tally.groupIds.add(group.id);

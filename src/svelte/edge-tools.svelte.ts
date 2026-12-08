@@ -7,7 +7,7 @@
 import type { CanvasGraphState, CanvasViewport, EdgeShape, Point } from '../kernel/index';
 import { edgeShapeOf, edgeWaypoints, graphToScreen, shapePolyline } from '../kernel/index';
 import type { CanvasController } from './controller';
-import { elementRect } from './input-normalize';
+import { bindRootPointer } from './root-pointer';
 
 /** 悬停揭示延时（票 14「约 400ms」，spec §4.5 取 400）。 */
 export const EDGE_CUT_HOVER_MS = 400;
@@ -93,27 +93,27 @@ class EdgeToolsRuntime implements EdgeToolsView {
     return this.deps.controller.removeEdge(id);
   };
 
-  /** 根监听（$effect 体；根晚绑定/重挂由返回的清理收口）。 */
+  /** 根监听（$effect 体；根晚绑定/重挂由返回的清理收口）。指针两事件走共享
+   * bindRootPointer，Esc 捕获层随本组合同挂同卸。 */
   bind(): () => void {
     const el = this.deps.root();
     if (el === undefined) return () => {};
-    const onMove = (e: PointerEvent): void => this.onMove(el, e);
-    const onLeave = (): void => this.onLeave();
     const onKey = (e: KeyboardEvent): void => this.onKey(e);
-    el.addEventListener('pointermove', onMove);
-    el.addEventListener('pointerleave', onLeave);
     el.addEventListener('keydown', onKey, true);
+    const unbindPointer = bindRootPointer(
+      el,
+      (point) => this.onMove(point),
+      () => this.onLeave(),
+    );
     return () => {
-      el.removeEventListener('pointermove', onMove);
-      el.removeEventListener('pointerleave', onLeave);
+      unbindPointer();
       el.removeEventListener('keydown', onKey, true);
     };
   }
 
   /** 指针移动：离开边且远离按钮=真离开（hovered 同值不再触发 effect 时靠此路）。 */
-  private onMove(el: HTMLElement, e: PointerEvent): void {
-    const rect = elementRect(el);
-    this.lastPoint = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  private onMove(point: Point): void {
+    this.lastPoint = point;
     if (this.shownEdgeId === undefined || this.deps.hoveredEdge() !== undefined) return;
     if (!this.nearButton()) this.dismiss();
   }

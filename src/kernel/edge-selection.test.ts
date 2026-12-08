@@ -133,7 +133,7 @@ describe('边点选（票 13）', () => {
     expect(edgeIds(escaped.state)).toEqual([]);
   });
 
-  it('未注册型的中心回退边不参与选中：按压落空白起框选（既有空白带零改动）', () => {
+  it('端点端口不可解析的中心回退边同样可选（spec §4.5：点边=选中）', () => {
     const graph = demoGraph();
     const empty = createNodeRegistry();
     const r = reduceSelectionEvent(
@@ -141,8 +141,22 @@ describe('边点选（票 13）', () => {
       { graph, viewport: v0, registry: empty },
       onEdge(180, 24), // 回退锚点 a 中心(80,24)→b 中心(280,24) 的中段
     );
+    // 复核 P0：旧「回退边不可选」使点边落框选；现按 spec §4.5 选中边（替换语义）。
+    expect(r.state.edges).toEqual(new Set(['e1']));
+    expect(r.state.gesture.kind).toBe('idle');
+  });
+
+  it('节点命中先于边路径：回退边穿过节点体时点节点仍选节点（空白带不误吞）', () => {
+    const graph = demoGraph();
+    const empty = createNodeRegistry();
+    const r = reduceSelectionEvent(
+      initialSelectionMachineState(),
+      { graph, viewport: v0, registry: empty },
+      onA, // 回退路径 a 中心→b 中心 从节点体内部起画；节点体命中优先
+    );
+    expect(r.state.selected).toEqual(new Set(['a']));
     expect(r.state.edges?.size ?? 0).toBe(0);
-    expect(r.state.gesture.kind).toBe('box');
+    expect(r.state.gesture.kind).toBe('drag');
   });
   it('框选仍只选节点：普通框选清边；Ctrl 框选保留边并并集节点', () => {
     const plain = feed([onEdge(180, 34), up, onEmpty(180, 24), move(320, 60), up]);

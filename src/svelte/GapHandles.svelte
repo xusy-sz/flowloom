@@ -16,6 +16,7 @@
   import type { CanvasController } from './controller';
   import type { CanvasNode } from '../kernel/index';
   import { dragGapSegment, orderedAxisNodes } from '../kernel/index';
+  import { capturePointer, releasePointer } from './pointer-capture';
   import {
     gapHandleNodes,
     gapHandles,
@@ -77,7 +78,7 @@
       !readOnly,
   );
 
-  /** 手柄按压起拖：捕获指针（jsdom/失效指针容错跳过——Minimap 同法）。 */
+  /** 手柄按压起拖：捕获指针（jsdom/失效指针容错——共享 pointer-capture helper）。 */
   function onPointerDown(view: GapHandleView, event: PointerEvent): void {
     if (event.button !== 0) return;
     event.stopPropagation();
@@ -90,11 +91,7 @@
       scale: controller.getViewport().scale,
       ordered: orderedAxisNodes(ordinary, view.axis),
     };
-    try {
-      (event.currentTarget as HTMLElement | null)?.setPointerCapture(event.pointerId);
-    } catch {
-      /* 环境无指针捕获（jsdom）/指针失效：事件按冒泡到达即可 */
-    }
+    capturePointer((event.currentTarget as HTMLElement | null) ?? undefined, event.pointerId);
   }
 
   /** 拖动帧：目标 gap 截到 ≥0，后缀整段推移走内核同一份间距几何；不落快照。 */
@@ -119,11 +116,7 @@
     event.stopPropagation();
     drag = undefined;
     controller.commitNodePositions();
-    try {
-      (event.currentTarget as HTMLElement | null)?.releasePointerCapture(event.pointerId);
-    } catch {
-      /* 无捕获环境/指针已失效 */
-    }
+    releasePointer((event.currentTarget as HTMLElement | null) ?? undefined, event.pointerId);
   }
 
   /** 双击均分：与分布命令同源（选区不变；不足三节点时 kernel no-op）。 */

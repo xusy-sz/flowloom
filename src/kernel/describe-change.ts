@@ -119,12 +119,27 @@ export function describeChange(
   return toDescriptor(diffGraph(before, after));
 }
 
-/** 类别归并：零差异哨兵；恰一类直达；多类 mixed（固定检查序不影响单类结果）。 */
+/** 类别归并：零差异哨兵；恰一类直达；多类 mixed（固定检查序不影响单类结果）。
+ * 折叠/展开（票 10 复核 P0）是手势级单一操作：其相位几何（组框压缩）与让位位移
+ * 从属于该手势，不升级布局类别——有折叠即报 collapse，只有结构性/载荷变化才 mixed。
+ * 组框缩放等非折叠布局变化仍按 move/resize 照常参与 mixed。 */
 function toDescriptor(tally: DiffTally): ChangeDescriptor {
-  const parts = [...structuralParts(tally), ...layoutParts(tally), ...payloadParts(tally)];
+  const structural = structuralParts(tally);
+  const payload = payloadParts(tally);
+  const collapse = collapsePart(tally);
+  if (collapse !== undefined) {
+    return structural.length === 0 && payload.length === 0 ? collapse : { kind: 'mixed' };
+  }
+  const parts = [...structural, ...layoutParts(tally), ...payload];
   const first = parts[0];
   if (parts.length === 1 && first !== undefined) return first;
   return parts.length === 0 ? NO_CHANGE : { kind: 'mixed' };
+}
+
+/** 折叠类别（无折叠=undefined）：expanded=本笔全是展开（混合方向按折叠呈现）。 */
+function collapsePart(tally: DiffTally): CollapseChange | undefined {
+  if (tally.collapsed === 0) return undefined;
+  return { kind: 'collapse', count: tally.collapsed, expanded: tally.folded === 0 };
 }
 
 function structuralParts(tally: DiffTally): ChangeDescriptor[] {
@@ -155,9 +170,6 @@ function layoutParts(tally: DiffTally): ChangeDescriptor[] {
   if (tally.groupIds.size > 0) {
     const groupIds = [...tally.groupIds].sort();
     parts.push({ kind: 'group', count: groupIds.length, groupIds });
-  }
-  if (tally.collapsed > 0) {
-    parts.push({ kind: 'collapse', count: tally.collapsed, expanded: tally.folded === 0 });
   }
   return parts;
 }
