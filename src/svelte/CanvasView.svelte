@@ -274,6 +274,7 @@
       selected={selection.selected}
       {controller}
       hoveredGroupId={groupHover.hoveredGroupId} readOnly={readOnlyView.active}
+      {viewport} {viewSize}
     />
     <!-- 连线渲染（票 15 抽 CanvasLinks：曲线/箭头/端口点/中继点/预览；票 19 选中邻接高亮、票 35 箭头+scale 贯入） -->
     <CanvasLinks

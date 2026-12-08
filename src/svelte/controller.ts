@@ -3,6 +3,7 @@
 import type {
   AlignAxis,
   AutoLayoutOptions,
+  Bounds,
   CanvasEdge,
   CanvasGraphState,
   CanvasNode,
@@ -51,6 +52,7 @@ import type { ExportImageOptions, ExportPngOptions } from './export-image';
 import type { CanvasInputPointer, ResolvedInputPointer } from './input-props';
 import { SubgraphNavigation, type FitSize } from './subgraph-navigation';
 import { NavigationCommands, navigationHostOf } from './navigation-actions';
+import { convertSelectionToSubgraph } from './subgraph-convert';
 import { HistoryCommands, type HistoryEntry } from './history-actions';
 import type { NodeEdgeCommands } from './node-edge-actions';
 import type { ViewportCommands } from './viewport-actions';
@@ -232,6 +234,9 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   /** 分组折叠/展开 toggle（票 10）：只读拦截（false 零快照）；图效果归排布协作件。 */
   toggleGroupCollapsed = (groupId: string): boolean =>
     !this.readOnlySlot.value && this.layout.toggleGroupCollapsed(groupId);
+  /** 组框缩放+成员结算（票 12）：恰一张快照——语义见 controller-types。 */
+  resizeGroup = (groupId: string, bounds: Bounds): boolean =>
+    this.layout.resizeGroup(groupId, bounds);
 
   alignSelection(axis: AlignAxis): boolean {
     return this.layout.align(axis);
@@ -263,24 +268,16 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     return this.layout.stack(ids, options);
   }
 
-  convertSelectionToSubgraph(): boolean {
-    const plan = this.subgraph.plan();
-    if (plan === undefined) return false; // 空选区 no-op：零快照零订阅
-    const written = withContainer(this.root, this.nav.current, plan.container);
-    this.root = pruneSubgraphCascades({
-      ...written,
-      subgraphs: [...written.subgraphs, plan.subgraph],
+  convertSelectionToSubgraph = (): boolean =>
+    convertSelectionToSubgraph(this.subgraph.plan(), {
+      root: () => this.root,
+      setRoot: (root) => (this.root = root),
+      path: () => this.nav.current,
+      refreshView: () => this.refreshView(),
+      setSelection: (state) => (this.loop.selectionState = state),
+      commit: () => this.snapshots.commit(this.root),
+      notify: () => this.notify(),
     });
-    this.refreshView();
-    this.loop.selectionState = {
-      selected: new Set([plan.subgraph.id]),
-      edges: new Set(),
-      gesture: { kind: 'idle' },
-    };
-    this.snapshots.commit(this.root);
-    this.notify();
-    return true;
-  }
 
   enterSubgraph = (id: string, fitSize?: FitSize): boolean => this.navigator.enter(id, fitSize);
 

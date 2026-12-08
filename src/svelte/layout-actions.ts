@@ -7,6 +7,7 @@
 import type {
   AlignAxis,
   AutoLayoutOptions,
+  Bounds,
   CanvasGraphState,
   DefSource,
   DistributeAxis,
@@ -19,6 +20,7 @@ import {
   collapseGroupLayout,
   distributeNodes,
   fitSelectedGroupsToContents,
+  resizeGroupToBounds,
   stackNodes,
   toggleGroup,
 } from '../kernel/index';
@@ -28,7 +30,8 @@ export interface LayoutHost {
   view(): CanvasGraphState;
   /** 派生尺寸查询源（票 21：命令吃 widget 长高后的节点几何）。 */
   source(): DefSource;
-  /** 结构锁单解析形（票 11：折叠让位不推动锁定外部节点）。 */
+  /** 结构锁单解析形（票 11 折叠让位不推锁定外部节点；票 12 组框缩放成员结算尊重
+   * 锁定——锁定节点不移入/移出）。 */
   locks(): NodeLocks | undefined;
   /** 当前选区（对齐/分布/选区排布/分组的域）。 */
   selected(): ReadonlySet<string>;
@@ -110,6 +113,18 @@ export class LayoutCommands {
         source: this.host.source(),
         locks: this.host.locks(),
       }).graph,
+    );
+  }
+
+  /** 组框缩放与成员归属结算（票 12）：框几何+成员籍一次同值提交（恰一张快照），
+   * 锁定/他组/容器域规则归内核；折叠组/未知组/无变化同引用=零快照 false。 */
+  resizeGroup(groupId: string, bounds: Bounds): boolean {
+    return this.commit(
+      resizeGroupToBounds(this.host.source(), this.host.view(), {
+        groupId,
+        bounds,
+        locks: this.host.locks?.(),
+      }),
     );
   }
 
