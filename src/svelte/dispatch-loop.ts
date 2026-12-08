@@ -42,13 +42,13 @@ import {
   initialViewportMachineState,
   reduceLinkEvent,
   reduceRerouteEvent,
-  reduceSelectionEvent,
   reduceViewportEvent,
   resolveConnectionRules,
   resolveContextHit,
   resolveNodeLocks,
 } from '../kernel/index';
 import { panOccupied } from './dispatch-guard';
+import { applySelectionEvent as dispatchSelection } from './selection-dispatch';
 import {
   resolveInputPointer,
   type CanvasInputPointer,
@@ -80,6 +80,16 @@ export interface DispatchHost {
 
 const ESCAPE_KEY = 'Escape';
 
+/** 派发前后对照快照（票 04 自 dispatch 抽出守复杂度红线）：六引用任一变化即通知。 */
+interface DispatchSnapshot {
+  graph: CanvasGraphState;
+  viewport: CanvasViewport;
+  machine: ViewportMachineState;
+  selection: SelectionMachineState;
+  link: LinkMachineState;
+  reroute: RerouteMachineState;
+}
+
 export class DispatchLoop {
   machineState: ViewportMachineState = initialViewportMachineState();
   selectionState: SelectionMachineState = initialSelectionMachineState();
@@ -101,6 +111,10 @@ export class DispatchLoop {
   /** 只读姿态（票 14 旁边声明）：真源在 controller（setReadOnly 单点写入本镜像）；
    * 喂三机世界作 readOnly 参数——机保持纯函数。翻转收场见 settleReadOnly。 */
   readOnly = false;
+  /** 缩放锁定镜像（票 04 旁边声明）：真源在 ViewportCommands（setZoomLocked 单点
+   * 写入本镜像）；锁定中 wheel 事件（含触控板捏合的 ctrl+wheel）不喂视口机——
+   * 缩放被拦，其余三机本就不认 wheel。平移/框选/节点定位不经 wheel，照旧。 */
+  zoomLocked = false;
   /** 输入指针配置（票 04 旁边声明）：渲染层声明式槽写入、空白拖动路由只读；缺省
    * pan/ctrl。setInputPointer 单点写入零通知零快照（setEdgeShape 同款——输入配置
    * 非图数据）。 */
@@ -183,33 +197,50 @@ export class DispatchLoop {
 
   /** 归一化输入事件派发进内核交互机（票 01 起唯一入口；通知去抖单点）。
    * contextmenu（契约 v2）与菜单开面期的 Escape 经 bypass 旁路——四机不认前者、
-   * 菜单开着时后者归关菜单（不清选区）。 */
+   * 菜单开着时后者归关菜单（不清选区）。缩放锁定（票 04）在旁路后拦 wheel：滚轮/
+   * 捏合不进视口机（零视口变化零通知），平移/框选/节点定位照旧。 */
   dispatch(event: KernelInputEvent): void {
     if (this.routeBypass(event)) return;
-    const prevGraph = this.host.view();
-    const prevViewport = this.viewport;
-    const prevMachine = this.machineState;
-    const prevSelection = this.selectionState;
-    const prevLink = this.linkState;
-    const prevReroute = this.rerouteState;
-    const viewResult = reduceViewportEvent(prevMachine, prevViewport, event, this.host.limits);
+    if (this.zoomBlocked(event)) return;
+    const before = this.snapshot();
+    const viewResult = reduceViewportEvent(
+      before.machine,
+      before.viewport,
+      event,
+      this.host.limits,
+    );
     this.machineState = viewResult.state;
     this.viewport = viewResult.viewport;
-    if (!this.applyRerouteEvent(event, prevMachine, viewResult.state)) {
-      if (!this.applyLinkEvent(event, prevMachine, viewResult.state)) {
-        this.applySelectionEvent(event, prevMachine, viewResult.state);
+    if (!this.applyRerouteEvent(event, before.machine, viewResult.state)) {
+      if (!this.applyLinkEvent(event, before.machine, viewResult.state)) {
+        this.applySelectionEvent(event, before.machine, viewResult.state);
       }
     }
-    if (
-      this.host.view() !== prevGraph ||
-      this.viewport !== prevViewport ||
-      this.machineState !== prevMachine ||
-      this.selectionState !== prevSelection ||
-      this.linkState !== prevLink ||
-      this.rerouteState !== prevReroute
-    ) {
-      this.host.notify();
-    }
+    if (this.changedSince(before)) this.host.notify();
+  }
+
+  /** 派发前六引用快照（graph/viewport/四机态——通知去抖对照面）。 */
+  private snapshot(): DispatchSnapshot {
+    return {
+      graph: this.host.view(),
+      viewport: this.viewport,
+      machine: this.machineState,
+      selection: this.selectionState,
+      link: this.linkState,
+      reroute: this.rerouteState,
+    };
+  }
+
+  /** 任一引用变化才通知（无变化零通知——订阅去抖契约）。 */
+  private changedSince(before: DispatchSnapshot): boolean {
+    return (
+      this.host.view() !== before.graph ||
+      this.viewport !== before.viewport ||
+      this.machineState !== before.machine ||
+      this.selectionState !== before.selection ||
+      this.linkState !== before.link ||
+      this.rerouteState !== before.reroute
+    );
   }
 
   /** reroute 机派发（票 11，链首）：镜头手势占用指针时不喂（panOccupied 单点守卫）。
@@ -271,41 +302,26 @@ export class DispatchLoop {
     return active || this.linkState.gesture.kind === 'drag';
   }
 
-  /** 选区机派发：镜头手势占用指针时不喂（panOccupied 单点守卫——多键交错不串结算，
-   * 其余松开照喂防空格中途按下滞留手势）。图效果按手势级快照粒度落账：容器写回
-   * （含级联 prune）逐帧进行；commit=true 恰 commit 一张快照（否则暂存不入队）。
-   * 票 08：拖动帧先取候选场喂 world.snap，结果参考线写回协作者槽（与图同批通知）。 */
+  /** 选区机派发（票 08 委托 selection-dispatch.ts——世界装配/参考线写入同批落账）：
+   * 镜头手势占用指针时不喂；图效果按手势级快照粒度（容器写回逐帧、commit 一张）。 */
   private applySelectionEvent(
     event: KernelInputEvent,
     prevMachine: ViewportMachineState,
     nextMachine: ViewportMachineState,
   ): void {
-    if (panOccupied(event, prevMachine, nextMachine)) return;
-    if (event.type === 'pointer-down') this.host.setSnapGuides([]); // 新手势清旧线
-    const view = this.host.view();
-    const gesture = this.selectionState.gesture;
-    const snap =
-      event.type === 'pointer-move' && gesture.kind === 'drag'
-        ? this.host.snapArena(gesture.ids)
-        : undefined;
-    const world = {
-      graph: view,
-      viewport: this.viewport,
-      registry: this.host.registry,
-      subgraphs: view.subgraphs,
-      locks: this.locks,
-      readOnly: this.readOnly,
-      duplicate: this.host.duplicate,
-      snap,
-    };
-    const result = reduceSelectionEvent(this.selectionState, world, event);
-    this.selectionState = result.state;
-    if (result.graph !== view) this.host.writeView(result.graph);
-    if (result.guides !== undefined) this.host.setSnapGuides(result.guides);
-    if (result.commit) this.host.commit();
+    this.selectionState = dispatchSelection(
+      { host: this.host, viewport: this.viewport, locks: this.locks, readOnly: this.readOnly },
+      { state: this.selectionState, event, prevMachine, nextMachine },
+    );
   }
 
-  // ---------- 右键菜单旁挂位（票 31——四机之外，环持有的观察消费） ----------
+  // ---------- 缩放锁定 / 右键菜单旁挂位（票 04/31——四机之外，环持有的观察消费） ----------
+
+  /** 缩放锁定拦截（票 04）：wheel（含触控板捏合的 ctrl+wheel）不进视口机；其余
+   * 事件不受锁定影响（平移/框选/节点定位不经 wheel）。 */
+  private zoomBlocked(event: KernelInputEvent): boolean {
+    return this.zoomLocked && event.type === 'wheel';
+  }
 
   /** 旁路路由（票 31）：contextmenu 归菜单观察处置；菜单开面期 Escape 归关菜单
    * （不清选区——Windows 习惯，ComfyUI 缺 Esc 的补位）。返回是否已终局处置。 */

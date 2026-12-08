@@ -4,6 +4,7 @@
  * nodeStates 同款）：不进图数据、undo、序列化、semanticHash。 */
 import type { Snippet } from 'svelte';
 import type { CanvasController } from './controller';
+import type { BackgroundOptions } from './background-props';
 import type { ContextMenuItemsSource } from './context-menu';
 import type { FocusSet } from './focus-props';
 import type { CanvasInput } from './input-props';
@@ -82,6 +83,12 @@ export interface CanvasViewProps {
    * undefined 恢复挂载前的值（不硬复位，不冲掉宿主手调）。不持久化、不进图数据/
    * undo/序列化/semanticHash；多画布各自解析。 */
   input?: CanvasInput;
+  /** 点阵/网格/十字背景（票 02，spec §4.10）：不传=不渲染（DOM 与 1.34.0 一致）；
+   * 对象档 `variant` 必填，`gap` 为屏幕 px（缺省 24）、`size` 为点/线尺寸。背景挂
+   * `.fl-world` 首子、`pointer-events: none`，随平移缩放并按 2 的幂自适应格距以使
+   * 屏幕间距恒在 `[gap, 2×gap)`；颜色只走 `--fl-bg-dot/-line/-cross` token。纯呈现
+   * 旁挂：不进图数据/undo/序列化/`semanticHash`，PNG/SVG 导出保持中性底。 */
+  background?: BackgroundOptions;
   /** 世界坐标 overlay 槽（票 19，spec §4.14）：Svelte 5 无参 Snippet，内容渲染在
    * `.fl-world` 变换层内——随画布平移缩放，层序固定为节点之上、卫星 UI 之下
    * （由 DOM 插入点钉死，不提供 z-index 配置）。不传=零 DOM/零行为变化；不进图

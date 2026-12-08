@@ -1,19 +1,12 @@
 /** 键盘面命令执行体（票 50，票 47 裁 6 命令表路径）：遍历（fl:select-next/prev）/
- * nudge（fl:nudge-*, 1px 与 10px 两档）/缩放（fl:zoom-in/out）三族的门面侧实现——
- * LayoutCommands 同款 deps 注入模块（kernel 纯函数住 selection.ts/viewport.ts，
- * 本层收口选区写/快照粒度/视口通知）。三面快照口径：遍历=零快照零图变化（选区=
- * 交互态）；nudge=恰一张快照可撤销（命令式位移，与拖动面同粒度）；缩放=零快照
- *（视口域不入 undo，fitView 同款）。锁定节点 nudge 让位语义同拖动面（票 36 布局
- * 半边放行——锁拦存在性/连接不拦挪位，moveNodes 全集平移）。 */
-import {
-  moveNodes,
-  traverseSelection,
-  zoomAt,
-  type CanvasGraphState,
-  type CanvasViewport,
-  type ViewportLimits,
-} from '../kernel/index';
-import type { ViewSizeSlot } from './view-size';
+ * nudge（fl:nudge-*, 1px 与 10px 两档）两族的门面侧实现——LayoutCommands 同款 deps
+ * 注入模块（kernel 纯函数住 selection.ts，本层收口选区写/快照粒度）。缩放（fl:zoom-
+ * in/out）票 04 起归视口命令协作件（ViewportCommands.zoomBy），命令面直连门面
+ * zoomBy——键位/按钮/宿主 API 同一实现，本类不再持第二套锚点数学。
+ * 两面快照口径：遍历=零快照零图变化（选区=交互态）；nudge=恰一张快照可撤销（命令
+ * 式位移，与拖动面同粒度）。锁定节点 nudge 让位语义同拖动面（票 36 布局半边放行
+ * ——锁拦存在性/连接不拦挪位，moveNodes 全集平移）。 */
+import { moveNodes, traverseSelection, type CanvasGraphState } from '../kernel/index';
 
 export interface KeyboardActionsDeps {
   view(): CanvasGraphState;
@@ -22,11 +15,6 @@ export interface KeyboardActionsDeps {
   /** 命令式图写（恰一张快照+通知——controller.mutate 收口）。 */
   mutate(next: CanvasGraphState): void;
   notify(): void;
-  viewport(): CanvasViewport;
-  /** 静默落镜头+通知（视口域零快照）。 */
-  writeViewport(next: CanvasViewport): void;
-  readonly limits: ViewportLimits;
-  readonly viewSize: ViewSizeSlot;
 }
 
 export class KeyboardActions {
@@ -53,22 +41,6 @@ export class KeyboardActions {
     const next = moveNodes(view, selected, dx, dy);
     if (next === view) return false; // 零命中同引用（no-op 契约——零快照零通知）
     this.deps.mutate(next);
-    return true;
-  }
-
-  /** 步进缩放（± 命令）：绕**视口中心**（viewSize 槽供锚——票 45；未发布/零尺寸
-   * 回退屏幕原点=offset 投影点，票 47 裁 5「无头回退 offset 中心」）；视口域不入
-   * undo；贴限 no-op 返回 false（zoomAt 同引用契约）。 */
-  zoomBy(factor: number): boolean {
-    if (!(factor > 0) || factor === 1) return false;
-    const size = this.deps.viewSize.get();
-    const anchor =
-      size !== undefined && size.width > 0 && size.height > 0
-        ? { x: size.width / 2, y: size.height / 2 }
-        : { x: 0, y: 0 };
-    const next = zoomAt(this.deps.viewport(), anchor, factor, this.deps.limits);
-    if (next === this.deps.viewport()) return false;
-    this.deps.writeViewport(next);
     return true;
   }
 }
