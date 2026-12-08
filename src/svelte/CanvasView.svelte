@@ -38,6 +38,7 @@
   import LiftOverlay from './LiftOverlay.svelte';
   import { createCanvasPointer } from './canvas-pointer';
   import { createCanvasViewState } from './canvas-state.svelte';
+  import { createEdgeHover } from './edge-hover.svelte';
   import { canvasClassOf, worldTransformOf } from './canvas-surface';
   import {
     attachCommandRunners,
@@ -86,6 +87,8 @@
   const reroute = $derived(view.reroute);
   const breadcrumb = $derived(view.breadcrumb);
   const viewSize = $derived(view.viewSize);
+  // 边悬停呈现旁挂（票 13）：pointer-move 内核命中→data-fl-edge-hover；不进图/undo。
+  const edgeHover = createEdgeHover(controller, () => graph, () => viewport, () => edgeShape);
   // 落位两路接线（票 02）+票 15 双击面收口（普通节点分派标题编辑）——工具模块持态
   // svelte-ignore state_referenced_locally
   const titleEdit = createTitleEdit(controller, () => graph);
@@ -162,8 +165,14 @@
   // 指针档同槽声明式绑定（`data-fl-empty-drag` 数据钩与指针路由同读镜像——复核 C）。
   // svelte-ignore state_referenced_locally
   const inputView = createInputView(controller);
-  // 画布根指针接线：第三参=指针配置 getter（与数据钩同源，路由不另读 controller 槽）。
-  const pointer = createCanvasPointer(controller, () => root, () => inputView.pointer);
+  // 画布根指针接线：第三参=指针配置 getter（与数据钩同源，路由不另读 controller 槽）；
+  // 第四参=pointer-move 呈现旁挂（票 13 边悬停——派发后读机态，不另起 DOM 事件源）。
+  const pointer = createCanvasPointer(
+    controller,
+    () => root,
+    () => inputView.pointer,
+    (event) => edgeHover.move(event.x, event.y),
+  );
   // 键盘桥（票 50）：隔离守卫→空格平移分流→命令键→机内派发的三道次序单点。
   const keys = createKeyboardBridge({ controller, machine: () => machine });
   // aria 面（票 50）：词表解析+activedescendant 跟随（图序末位锚点单源）。
@@ -245,7 +254,10 @@
   ondragover={place.onDragOver}
   ondrop={place.onDrop}
   onpointerover={hoverTip.onPointerOver}
-  onpointerleave={hoverTip.clearHover}
+  onpointerleave={() => {
+    hoverTip.clearHover(); // pointerleave 不冒泡——根直挂；tooltip 与边悬停同收口（票 13）
+    edgeHover.clear();
+  }}
 >
   {#if breadcrumb.length > 1}
     <BreadcrumbBar crumbs={breadcrumb} onNavigate={crumbTarget} />
@@ -261,6 +273,8 @@
       linkGesture={link.gesture}
       rerouteGesture={reroute.gesture}
       selected={selection.selected}
+      edgeSelection={selection.edges}
+      hoveredEdge={edgeHover.edgeId}
       scale={viewport.scale}
       {edgeShape}
       {edgeJump}

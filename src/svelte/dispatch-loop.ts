@@ -13,6 +13,7 @@
  * 票 14 增只读姿态：readOnly 镜像喂三机世界（readOnly 纯函数参数），reroute 机
  * consumed 信号阻断下传选区机；翻转收场 settleReadOnly 零自身通知（归 controller）。 */
 import type {
+  CanvasEdge,
   CanvasGraphState,
   CanvasViewport,
   ConnectionRules,
@@ -45,6 +46,9 @@ import {
   resolveConnectionRules,
   resolveContextHit,
   resolveNodeLocks,
+  hitTestSelectableEdge,
+  selectEdgeSelection,
+  selectedEdges,
 } from '../kernel/index';
 import { panOccupied } from './dispatch-guard';
 import {
@@ -72,6 +76,7 @@ export interface DispatchHost {
 }
 
 const ESCAPE_KEY = 'Escape';
+const EMPTY_EDGES: ReadonlySet<string> = new Set<string>(); // 空边集（票 13 读面缺省）
 
 export class DispatchLoop {
   machineState: ViewportMachineState = initialViewportMachineState();
@@ -134,6 +139,20 @@ export class DispatchLoop {
     return resolveContextHit(this.viewport, this.machineWorld(this.host.view()), { x, y });
   }
 
+  /** 边选中查询（票 13）：图序投影（图序非点选序、边对象同引用；空集空数组）。 */
+  getSelectedEdges(): CanvasEdge[] {
+    return selectedEdges(this.host.view(), this.selectionState.edges ?? EMPTY_EDGES);
+  }
+
+  /** 程序化边选中（票 13）：迁移单源 selectEdgeSelection——未知/无变化 false（零通知）；恒零图变零快照。 */
+  selectEdge(edgeId: string, additive = false): boolean {
+    const next = selectEdgeSelection(this.selectionState, this.host.view(), edgeId, additive);
+    if (next === undefined) return false;
+    this.selectionState = next;
+    this.host.notify();
+    return true;
+  }
+
   /** 静默落镜头（导航复原/适配路——通知归导航收口一次发）。 */
   setViewportSilent(viewport: CanvasViewport): void {
     this.viewport = viewport;
@@ -178,30 +197,39 @@ export class DispatchLoop {
    * 菜单开着时后者归关菜单（不清选区）。 */
   dispatch(event: KernelInputEvent): void {
     if (this.routeBypass(event)) return;
-    const prevGraph = this.host.view();
-    const prevViewport = this.viewport;
     const prevMachine = this.machineState;
-    const prevSelection = this.selectionState;
-    const prevLink = this.linkState;
-    const prevReroute = this.rerouteState;
+    const prevViewport = this.viewport;
+    // 通知去抖比较面（图/镜头/四机态六引用；一数组代六局部量）
+    const before = [
+      this.host.view(),
+      prevViewport,
+      prevMachine,
+      this.selectionState,
+      this.linkState,
+      this.rerouteState,
+    ];
     const viewResult = reduceViewportEvent(prevMachine, prevViewport, event, this.host.limits);
     this.machineState = viewResult.state;
     this.viewport = viewResult.viewport;
+    const edgePress = this.edgePressAt(event);
     if (!this.applyRerouteEvent(event, prevMachine, viewResult.state)) {
       if (!this.applyLinkEvent(event, prevMachine, viewResult.state)) {
         this.applySelectionEvent(event, prevMachine, viewResult.state);
       }
+    } else if (edgePress && !this.readOnly) {
+      // 边按压旁路（票 13）：reroute 机插点消费时，选区机仍需同一下完成边选中。
+      // 只读=边选中手势照旧被吞（既有只读语义零改动；选边改走 controller.selectEdge）。
+      this.applySelectionEvent(event, prevMachine, viewResult.state);
     }
-    if (
-      this.host.view() !== prevGraph ||
-      this.viewport !== prevViewport ||
-      this.machineState !== prevMachine ||
-      this.selectionState !== prevSelection ||
-      this.linkState !== prevLink ||
-      this.rerouteState !== prevReroute
-    ) {
-      this.host.notify();
-    }
+    const after = [
+      this.host.view(),
+      this.viewport,
+      this.machineState,
+      this.selectionState,
+      this.linkState,
+      this.rerouteState,
+    ];
+    if (after.some((value, i) => value !== before[i])) this.host.notify();
   }
 
   /** reroute 机派发（票 11，链首）：镜头手势占用指针时不喂（panOccupied 单点守卫）。
@@ -263,6 +291,18 @@ export class DispatchLoop {
     return active || this.linkState.gesture.kind === 'drag';
   }
 
+  // ---------- 选区机与边按压旁路（票 13） ----------
+
+  /** 边按压旁路判定（票 13）：左键按下且组合命中为可选中边（端口/节点/中继点/
+   * 组框优先；端点端口可解析——与选区机同源）。按下时算一次（reroute 插点前）。 */
+  private edgePressAt(event: KernelInputEvent): boolean {
+    if (event.type !== 'pointer-down' || event.button !== 0) return false;
+    const view = this.host.view();
+    const hit = resolveContextHit(this.viewport, this.machineWorld(view), event);
+    if (hit.kind !== 'edge') return false;
+    return hitTestSelectableEdge(this.machineWorld(view), event) !== undefined;
+  }
+
   /** 选区机派发：镜头手势占用指针时不喂（panOccupied 单点守卫——多键交错不串结算，
    * 其余松开照喂防空格中途按下滞留手势）。图效果按手势级快照粒度落账：容器写回
    * （含级联 prune）逐帧进行；commit=true 恰 commit 一张快照（否则暂存不入队）。 */
@@ -280,6 +320,7 @@ export class DispatchLoop {
       subgraphs: view.subgraphs,
       locks: this.locks,
       readOnly: this.readOnly,
+      edgeShape: this.edgeShape,
       duplicate: this.host.duplicate,
     };
     const result = reduceSelectionEvent(this.selectionState, world, event);

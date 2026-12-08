@@ -97,7 +97,7 @@ export function wiringHostOf(impl: ControllerInternals): WiringHost {
     root: () => impl.root,
     selected: () => impl.loop.selectionState.selected,
     setSelection: (ids) => {
-      impl.loop.selectionState = { selected: ids, gesture: { kind: 'idle' } };
+      impl.loop.selectionState = { selected: ids, edges: new Set(), gesture: { kind: 'idle' } };
     },
     writeView: (next) => impl.writeView(next),
     mutate: (next) => impl.mutate(next),

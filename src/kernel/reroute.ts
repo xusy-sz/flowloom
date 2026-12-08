@@ -256,6 +256,12 @@ function pointerDown(
 ): RerouteMachineResult {
   if (event.button !== LEFT_BUTTON || state.gesture.kind !== 'idle')
     return noOp(state, world.graph);
+  // 增选键（票 13）：Ctrl/Shift 点边路径归选区机（边选中增减/共存）——本机不起拖
+  // 不插点，否则插入点会落在按压处遮蔽后续同点边选中；中继点热区仍归本机（拖点/
+  // 点击删点不受增选键影响），无修饰的点击留点语义照旧（票 11）。
+  const additive = event.modifiers.includes('ctrl') || event.modifiers.includes('shift');
+  if (additive && hitTestReroutePoint(world.viewport, world, event) === undefined)
+    return noOp(state, world.graph);
   // 让位语义：节点体（选区机域）/端口热区（连线机域）优先——本机不抢起拖；
   // 组框带不让位（票内裁定：组框内边路径按压仍插点——内边是 reroute 主战场，
   // 组抓取在框内非边带仍可达，票 09 语义的边带让渡记档 spec/票 Resolution）
