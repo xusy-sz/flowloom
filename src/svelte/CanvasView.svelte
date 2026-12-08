@@ -69,6 +69,7 @@
     cull,
     lod,
     lift,
+    background,
     overlay,
     overlayInteractive,
   }: CanvasViewProps = $props();
@@ -257,7 +258,7 @@
     <BreadcrumbBar crumbs={breadcrumb} onNavigate={crumbTarget} />
   {/if}
   <div class="fl-world" data-fl-world style:transform={worldTransform}>
-    <CanvasBackground />
+    <CanvasBackground {background} {viewport} />
     <CanvasGroups
       groups={culler.groups ?? graph.groups}
       selected={selection.selected}

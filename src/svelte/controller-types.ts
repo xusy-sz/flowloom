@@ -47,3 +47,6 @@ export type {
   FlyPlan,
   FlyTarget,
 } from './animation-types';
+
+/** 缩放选项类型（票 04）：setZoom 的 anchor 面——宿主注解/再导出用。 */
+export type { SetZoomOptions } from './controller-types-state';

@@ -96,6 +96,16 @@ export interface CanvasControllerEdit<TNode extends CanvasNode<unknown, string>>
   /** 选中集等间隙分布（水平/垂直——首末不动、相邻边到边间隙相等）；快照/选区
    * 语义同 alignSelection。 */
   distributeSelection(axis: DistributeAxis): boolean;
+  /** 节点位置批量预览（票 07 间距手柄手势路）：整批绝对坐标（id→图坐标）写当前
+   * 容器视图，**不落快照**——拖动中的预览帧走此路（等价 dispatchInput 拖动帧的
+   * writeView）；无命中/同坐标帧零写零通知。只写位置：选区、边、组框与交互机不
+   * 动；与 `moveNode` 逐节点路互斥（后者每调一次一张快照，批量拖动会碎成 N 张）。
+   * 松手用 `commitNodePositions` 恰收一张快照；程序化写面恒放行（只读姿态只拦
+   * 手柄卫星自身的用户手势）。 */
+  previewNodePositions(positions: ReadonlyMap<string, Point>): void;
+  /** 批量位置收口（票 07）：自上次 `previewNodePositions` 有未落账位移则恰一张
+   * 快照（一次 undo 全回）；无预览/无位移返回 false 零快照零通知。 */
+  commitNodePositions(): boolean;
   /** 整图自动排布（当前容器全部节点）：默认 L→R（层沿 x 推进——票 23 owner 裁定
    * 的语义变更，ComfyUI 流向），{direction:'tb'} 显式回票 13 原纵向语义；恰一张
    * 快照可撤销、选区不丢；结果锚定原域包围盒左上（不甩图到原点）、涉及组框重

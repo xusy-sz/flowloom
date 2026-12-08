@@ -23,6 +23,7 @@ import { moveNodesTo, nodeById } from './graph';
 import { fitSelectedGroupsToContents } from './group';
 import { nodeSize, nodesBounding } from './geometry';
 import { semanticEdge } from './serialize';
+import { axisExtent, gapChain, orderedAxisNodes } from './gap-layout';
 import type { DefSource, Rect, Size } from './geometry';
 import type { Point } from './viewport';
 
@@ -84,7 +85,8 @@ export function alignNodes(
   return applyMoves(source, graph, targets);
 }
 
-/** 分布：按当前边排序，首末不动，中间重排使相邻节点边到边间隙相等。 */
+/** 分布：按当前边排序，首末不动，中间重排使相邻节点边到边间隙相等。几何与
+ * 间距手柄同源（票 07）：gap 反算后走 gapChain（单一份「尺寸+gap」链式落位）。 */
 export function distributeNodes(
   source: DefSource,
   graph: CanvasGraphState,
@@ -94,22 +96,20 @@ export function distributeNodes(
   const members = graph.nodes.filter((n) => ids.has(n.id));
   if (members.length < 3) return graph;
   const vertical = axis === 'vertical';
-  const sorted = [...members].sort((a, b) => (vertical ? a.y - b.y : a.x - b.x));
-  const sizes = sorted.map((n) =>
-    vertical ? nodeSize(source, n).height : nodeSize(source, n).width,
-  );
+  const sorted = orderedAxisNodes(members, axis);
+  const sizes = sorted.map((n) => axisExtent(source, n, axis));
   const lead = vertical ? sorted[0]!.y : sorted[0]!.x;
-  const span = (vertical ? sorted[sorted.length - 1]!.y : sorted[sorted.length - 1]!.x) - lead;
+  const last = sorted[sorted.length - 1]!;
+  const span = (vertical ? last.y : last.x) - lead;
   const inner = sizes.slice(0, -1).reduce((sum, s) => sum + s, 0);
   const gap = (span - inner) / (sorted.length - 1);
+  const chain = gapChain(source, sorted, axis, gap);
   const targets = new Map<string, Point>();
-  let cursor = lead;
-  for (let i = 0; i < sorted.length; i++) {
-    const node = sorted[i]!;
-    const x = vertical ? node.x : cursor;
-    const y = vertical ? cursor : node.y;
-    if (x !== node.x || y !== node.y) targets.set(node.id, { x, y });
-    cursor += sizes[i]! + gap;
+  for (const node of sorted) {
+    const point = chain.get(node.id);
+    if (point !== undefined && (point.x !== node.x || point.y !== node.y)) {
+      targets.set(node.id, point);
+    }
   }
   return applyMoves(source, graph, targets);
 }
