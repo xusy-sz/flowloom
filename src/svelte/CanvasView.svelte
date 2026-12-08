@@ -28,6 +28,8 @@
   import { createReadOnlyView } from './read-only-view.svelte';
   import { createInputView } from './input-view.svelte';
   import NodeSearchBox from './NodeSearchBox.svelte';
+  import SnapGuides from './SnapGuides.svelte';
+  import { createSnapView } from './snap-view.svelte';
   import TitleEditor from './TitleEditor.svelte';
   import Tooltip from './Tooltip.svelte';
   import { createNodePlacement } from './placement.svelte';
@@ -74,6 +76,7 @@
     background,
     overlay,
     overlayInteractive,
+    snap,
   }: CanvasViewProps = $props();
   let root: HTMLDivElement | undefined = $state();
   /** 节点 DOM id 前缀（票 50 aria-activedescendant 引用面）：实例随机前缀保多画布文档级唯一。 */
@@ -90,8 +93,7 @@
   const reroute = $derived(view.reroute);
   const breadcrumb = $derived(view.breadcrumb);
   const viewSize = $derived(view.viewSize);
-  // 边悬停呈现旁挂（票 13）：pointer-move 内核命中→data-fl-edge-hover；不进图/undo。
-  const edgeHover = createEdgeHover(controller, () => graph, () => viewport, () => edgeShape);
+  const edgeHover = createEdgeHover(controller, () => root, () => edgeShape); // 票 13 边悬停
   // 落位两路接线（票 02）+票 15 双击面收口（普通节点分派标题编辑）——工具模块持态
   // svelte-ignore state_referenced_locally
   const titleEdit = createTitleEdit(controller, () => graph);
@@ -173,14 +175,11 @@
   // 指针档同槽声明式绑定（`data-fl-empty-drag` 数据钩与指针路由同读镜像——复核 C）。
   // svelte-ignore state_referenced_locally
   const inputView = createInputView(controller);
-  // 画布根指针接线：第三参=指针配置 getter（与数据钩同源，路由不另读 controller 槽）；
-  // 第四参=pointer-move 呈现旁挂（票 13 边悬停——派发后读机态，不另起 DOM 事件源）。
-  const pointer = createCanvasPointer(
-    controller,
-    () => root,
-    () => inputView.pointer,
-    (event) => edgeHover.move(event.x, event.y),
-  );
+  // 拖拽吸附接线（票 08，snap-view.svelte.ts）：prop 声明式槽+参考线镜像。
+  // svelte-ignore state_referenced_locally
+  const snapView = createSnapView(controller);
+  // 画布根指针接线：第三参=指针配置 getter（与数据钩同源，路由不另读 controller 槽）。
+  const pointer = createCanvasPointer(controller, () => root, () => inputView.pointer);
   // 键盘桥（票 50）：隔离守卫→空格平移分流→命令键→机内派发的三道次序单点。
   const keys = createKeyboardBridge({ controller, machine: () => machine });
   // aria 面（票 50）：词表解析+activedescendant 跟随（图序末位锚点单源）。
@@ -198,6 +197,8 @@
   $effect(() => readOnlyView.bindProp(readOnly));
   // 输入 prop 声明式绑定（票 02）：undefined 不碰槽；变更写条件；卸载恢复挂载前值。
   $effect(() => inputView.bindProp(input));
+  // 吸附 prop 声明式绑定（票 08）：undefined/false=关；变更即写；卸载复位关。
+  $effect(() => snapView.bindProp(snap));
   // 拖线空白落点钩子接线（票 03；票 01 抽件 canvas-wiring.ts）：连线机空白终局同款面板。
   $effect(() => attachLinkEmptyDrop(controller, place));
   // 旁边声明贯入（票 36/51/52——sidecar-props.ts）+导出环境发布（票 56：nodeStates
@@ -262,10 +263,7 @@
   ondragover={place.onDragOver}
   ondrop={place.onDrop}
   onpointerover={hoverTip.onPointerOver}
-  onpointerleave={() => {
-    hoverTip.clearHover(); // pointerleave 不冒泡——根直挂；tooltip 与边悬停同收口（票 13）
-    edgeHover.clear();
-  }}
+  onpointerleave={hoverTip.clearHover}
 >
   {#if breadcrumb.length > 1}
     <BreadcrumbBar crumbs={breadcrumb} onNavigate={crumbTarget} />
@@ -286,8 +284,7 @@
       linkGesture={link.gesture}
       rerouteGesture={reroute.gesture}
       selected={selection.selected}
-      edgeSelection={selection.edges}
-      hoveredEdge={edgeHover.edgeId}
+      edgeSelection={selection.edges} hoveredEdge={edgeHover.edgeId}
       scale={viewport.scale}
       {edgeShape}
       {edgeJump}
@@ -314,6 +311,8 @@
       readOnly={readOnlyView.active}
       lod={lodView}
     />
+    <!-- 吸附参考线（票 08）：世界坐标、节点之上、pointer-events:none（不合成画布事件） -->
+    <SnapGuides guides={snapView.guides} {viewport} {viewSize} />
     {#if selection.gesture.kind === 'box'}
       <CanvasSelectionBox gesture={selection.gesture} />
     {/if}

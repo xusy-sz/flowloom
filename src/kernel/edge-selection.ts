@@ -16,7 +16,7 @@ import type {
 import type { NodeRegistry } from './registry';
 import type { LinkWorld } from './link';
 import type { NodeLocks } from './locks';
-import type { SelectionMachineState } from './selection';
+import type { SelectionMachineResult, SelectionMachineState } from './selection';
 import type { Point } from './viewport';
 import { deletableIds, isEdgeFrozen } from './locks';
 import { removeNodes } from './graph';
@@ -170,6 +170,55 @@ function hasPort(
     node !== undefined &&
     portPositions(world, node).some((port) => port.portId === portId && port.side === side)
   );
+}
+
+/** Escape 清选区（票 13 双集；实现体住本模块兼合 selection.ts 行数）：空闲且双空
+ * =undefined（no-op）；否则清空态+commit 信号（拖动半程仍 commit——快照队列 current
+ * 停在拖前，不 commit 会让下一次 undo 跳档）。 */
+export function escapeSelection(
+  state: SelectionMachineState,
+): { state: SelectionMachineState; commit: boolean } | undefined {
+  if (
+    state.gesture.kind === 'idle' &&
+    state.selected.size === 0 &&
+    (state.edges?.size ?? 0) === 0
+  ) {
+    return undefined;
+  }
+  return {
+    state: { selected: new Set<string>(), edges: EMPTY_EDGES, gesture: { kind: 'idle' } },
+    commit: state.gesture.kind === 'drag',
+  };
+}
+
+/** Escape 事件整单（票 13；selection.ts keyDown 单点委托——复杂度/行数收口）：
+ * 无变化返回原 state/graph 引用 + 不 commit；清空态携拖动半程 commit 信号。 */
+export function escapeResult(
+  state: SelectionMachineState,
+  graph: CanvasGraphState,
+): SelectionMachineResult {
+  const escaped = escapeSelection(state);
+  if (escaped === undefined) return { state, graph, commit: false };
+  return { state: escaped.state, graph, commit: escaped.commit, guides: [] };
+}
+
+/** Delete 事件整单（票 13；selection.ts keyDown 单点委托）：节点+边混合删除一张
+ * 图、恰一张 commit；空选区/全锁/全陈旧=原引用 no-op。 */
+export function deleteSelectionResult(
+  state: SelectionMachineState,
+  graph: CanvasGraphState,
+  locks: NodeLocks | undefined,
+): SelectionMachineResult {
+  if (state.selected.size === 0 && (state.edges?.size ?? 0) === 0) {
+    return { state, graph, commit: false };
+  }
+  const deletion = deleteSelectionObjects(locks, graph, state.selected, state.edges ?? EMPTY_EDGES);
+  if (deletion === undefined) return { state, graph, commit: false };
+  return {
+    state: { selected: deletion.selected, edges: deletion.edges, gesture: { kind: 'idle' } },
+    graph: deletion.graph,
+    commit: true,
+  };
 }
 
 /** 替换语义已成立（唯一选中边正是目标、无节点选中、手势空闲）——零变化。 */

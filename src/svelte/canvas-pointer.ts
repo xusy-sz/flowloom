@@ -29,7 +29,6 @@ export function createCanvasPointer(
   controller: CanvasController,
   root: () => HTMLElement | undefined,
   pointer: () => ResolvedInputPointer,
-  onMove?: (event: PointerMoveEvent) => void,
 ): CanvasPointerHandlers {
   const emptyDrag = createEmptyDragRouter(controller, root, pointer);
 
@@ -53,7 +52,6 @@ export function createCanvasPointer(
   function onPointerMove(e: PointerEvent): void {
     const event = normalizePointer(e, elementRect(root())) as PointerMoveEvent;
     if (!emptyDrag.routeMove(event, e.pointerId)) controller.dispatchInput(event);
-    onMove?.(event); // 悬停等呈现旁挂单点（票 13——派发后读当下机态）
   }
 
   function onPointerUp(e: PointerEvent): void {
