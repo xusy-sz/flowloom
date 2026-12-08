@@ -27,6 +27,7 @@ import type {
   AnimationDriver,
   CanvasController,
   CanvasControllerOptions,
+  SetZoomOptions,
 } from './controller-types';
 import type { DispatchLoop } from './dispatch-loop';
 import { createGraphIdSource } from './ids';
@@ -275,6 +276,14 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
 
   fitView = (width: number, height: number, margin?: number): boolean =>
     this.viewports.fit(width, height, margin);
+
+  /** 缩放面（票 04）——实现与语义见 controller-types-state 同名 JSDoc：夹取/锚点
+   * 数学全在 ViewportCommands（kernel zoomTo 单源），门面只委托。 */
+  setZoom = (scale: number, options?: SetZoomOptions): boolean =>
+    this.viewports.setZoom(scale, options);
+  zoomBy = (factor: number): boolean => this.viewports.zoomBy(factor);
+  setZoomLocked = (locked: boolean): void => this.viewports.setZoomLocked(locked);
+  isZoomLocked = (): boolean => this.viewports.isZoomLocked();
 
   dispatchInput(event: KernelInputEvent): void {
     this.loop.dispatch(event);
