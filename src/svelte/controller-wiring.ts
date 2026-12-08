@@ -185,7 +185,6 @@ function wireCommandModules(
   loop: DispatchLoop,
 ): Omit<ControllerWiring, 'loop' | 'keyboard' | 'duplicate'> {
   const root = host.root;
-  const selected = host.selected;
   return {
     placement: new Placement({
       registry: host.registry,
@@ -199,12 +198,13 @@ function wireCommandModules(
     layout: new LayoutCommands({
       view: host.view,
       source: host.sizeSource,
-      selected,
+      locks: host.locks,
+      selected: host.selected,
       nextGroupId: (g) => host.ids().group(root(), g),
       mutate: host.mutate,
     }),
-    subgraph: wireSubgraph(host, root, selected),
-    pasteboard: wirePasteboard(host, root, selected),
+    subgraph: wireSubgraph(host, root, host.selected),
+    pasteboard: wirePasteboard(host, root, host.selected),
     external: new ExternalGate({
       root,
       sizeSource: host.sizeSource,
