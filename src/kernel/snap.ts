@@ -2,9 +2,13 @@
  * 边/中心锚点最近对齐；输出图位移 dx/dy 与参考线。纯函数零 DOM/零 Svelte。
  *
  * 契约：
- * - `SnapGuide` 是判别联合：`alignment`（vertical/horizontal + 图坐标 position）本票
- *   产出；`spacing`（distance + crossPosition + segments）是**票 09** 的等间距标注
- *   扩展位——形状先定义、本票不生成（equalSpacing 只进选项面）。
+ * - `SnapGuide` 是判别联合：`alignment`（vertical/horizontal + 图坐标 position）；
+ *   `spacing`（distance + crossPosition + segments）**票 09** 起由同行/同列候选对
+ *   居中生成（移动盒与两侧候选的间隙相等才吸附）。
+ * - 等间距候选对=两候选在主轴上有正空档、交叉轴中心距 ≤ 容差（图单位），移动盒
+ *   居中后的间隙 ≥ 最小间距才生效；对齐与等间距同幅并列时对齐优先（08 行为不漂移）。
+ * - `SnapInput.groupFrame`（票 09）是整组拖动的主吸附盒（组框=成员包围盒+padding）；
+ *   组框轴无锚点时回落成员内容并集（08 组拖动行为作为回归兜底）。
  * - `SnapOptions.resize` 是**票 12** 组框缩放的扩展位（那里复用本函数、align 取
  *   'edges'，不对中心）；本票不消费。
  * - 候选集由渲染层先按视口剔除并排除移动节点（内核不做空间索引/全图扫描）；内核
@@ -13,6 +17,8 @@
  *   不依赖对象键序或浮点噪声。
  */
 import type { Rect } from './geometry';
+import { bestSpacing } from './snap-spacing';
+import type { SpacingPick, SpacingSnapGuide } from './snap-spacing';
 
 /** 对齐面：边+中心（缺省）或只认边（票 12 组框缩放复用面）。 */
 export type SnapAlign = 'edges+centers' | 'edges';
@@ -23,7 +29,7 @@ export interface SnapOptions {
   thresholdPx?: number;
   /** 吸附锚点面，缺省 'edges+centers'。 */
   align?: SnapAlign;
-  /** 等间距吸附开关（**票 09** 消费；本票只搬运不生成 spacing 参考线）。 */
+  /** 等间距吸附开关（**票 09** 消费）：缺省 true；false=只做对齐，回到票 08 行为。 */
   equalSpacing?: boolean;
   /** 多矩形（多选/整组）拖动按并集包围盒吸附；false=多矩形不吸附。 */
   multiSelect?: boolean;
@@ -61,37 +67,32 @@ export interface AlignmentSnapGuide {
   position: number;
 }
 
-/** 等间距标注段（图坐标起止——票 09 填充）。 */
-export interface SpacingSegment {
-  from: number;
-  to: number;
-}
-
-/** 等间距参考线（**票 09** 扩展位，本票不生成）：axis=间距方向轴，distance=等距值，
- * crossPosition=标注所在的交叉轴位置，segments=各段起止。 */
-export interface SpacingSnapGuide {
-  kind: 'spacing';
-  axis: 'horizontal' | 'vertical';
-  distance: number;
-  crossPosition: number;
-  segments: readonly SpacingSegment[];
-}
-
-/** 参考线判别联合（渲染层按 kind 分派；spacing 归票 09）。 */
+/** 参考线判别联合（渲染层按 kind 分派；spacing 实体与求解住 snap-spacing.ts）。 */
 export type SnapGuide = AlignmentSnapGuide | SpacingSnapGuide;
 
-/** 吸附场（选区机 world 注入形）：渲染层剔除/排除后的候选矩形 + 归一选项。 */
+/** 组框吸附代理（票 09）：整组拖动按组框（成员包围盒+padding）吸附；memberIds 供
+ * 选区侧判定「移动集是否整组覆盖」（部分成员拖动不用组框）。 */
+export interface SnapGroupFrame extends Rect {
+  id: string;
+  memberIds: readonly string[];
+}
+
+/** 吸附场（选区机 world 注入形）：渲染层剔除/排除后的候选矩形 + 归一选项 + 组框表。
+ * 组框表只供移动侧识别整组拖动（不是候选——候选仍只认节点矩形）。 */
 export interface SnapArena {
   options: ResolvedSnapOptions;
   candidates: readonly SnapRect[];
+  groups?: readonly SnapGroupFrame[];
 }
 
-/** 求解输入：moving=移动矩形集（多选/整组取并集），scale=视口缩放。 */
+/** 求解输入：moving=移动矩形集（多选/整组内容并集），scale=视口缩放；groupFrame=
+ * 整组拖动的主吸附盒（票 09，缺省用 moving 并集——多选/单节点路径零变化）。 */
 export interface SnapInput {
   moving: readonly SnapRect[];
   candidates: readonly SnapRect[];
   scale: number;
   options?: SnapOptions;
+  groupFrame?: Rect;
 }
 
 /** 求解结果：图位移（已含吸附修正）+ 参考线。 */
@@ -123,27 +124,42 @@ function thresholdOf(raw: number | undefined): number {
   return raw !== undefined && Number.isFinite(raw) && raw >= 0 ? raw : SNAP_DEFAULT_THRESHOLD_PX;
 }
 
-/** 吸附求解：两轴独立取最近锚点；无候选/关档/非法缩放=零结果。 */
+/** 吸附求解：两轴独立取胜出候选（对齐/等间距同轴竞争）；无候选/关档/非法缩放=
+ * 零结果。整组拖动以 groupFrame 为主盒，内容并集只作对齐回落（票 09）。 */
 export function computeSnap(input: SnapInput): SnapResult {
   const options = resolveSnapOptions(input.options ?? true);
   if (!solvable(input, options)) return NO_SNAP;
   if (!multiAllowed(input.moving, options)) return NO_SNAP;
   const candidates = withoutMoving(input.moving, input.candidates);
-  const box = unionRect(input.moving);
+  const content = unionRect(input.moving);
+  const primary = input.groupFrame ?? content;
+  const fallback = input.groupFrame === undefined ? undefined : content;
   const threshold = options.thresholdPx / input.scale;
-  const vertical = bestAxis({ box, candidates, axis: 'vertical', align: options.align, threshold });
-  const horizontal = bestAxis({
-    box,
+  const vertical = axisPick({
+    primary,
+    fallback,
+    candidates,
+    axis: 'vertical',
+    align: options.align,
+    threshold,
+  });
+  const horizontal = axisPick({
+    primary,
+    fallback,
     candidates,
     axis: 'horizontal',
     align: options.align,
     threshold,
   });
-  return {
-    dx: deltaOf(vertical),
-    dy: deltaOf(horizontal),
-    guides: guidesFor(options, vertical, horizontal),
-  };
+  const spacingX = options.equalSpacing
+    ? bestSpacing({ box: primary, candidates, axis: 'horizontal', threshold })
+    : undefined;
+  const spacingY = options.equalSpacing
+    ? bestSpacing({ box: primary, candidates, axis: 'vertical', threshold })
+    : undefined;
+  const xPick = preferAlignment(vertical, spacingX);
+  const yPick = preferAlignment(horizontal, spacingY);
+  return { dx: deltaOf(xPick), dy: deltaOf(yPick), guides: guidesFor(options, xPick, yPick) };
 }
 
 /** 可求解判定：关档/空移动集/非法缩放任一即零结果（类型谓词供 options 收窄）。 */
@@ -159,7 +175,7 @@ function multiAllowed(moving: readonly SnapRect[], options: ResolvedSnapOptions)
   return moving.length <= 1 || options.multiSelect;
 }
 
-/** 胜出锚点位移（未胜出轴 0）。 */
+/** 胜出轴位移（未胜出轴 0）。 */
 function deltaOf(pick: AxisPick | undefined): number {
   return pick === undefined ? 0 : pick.delta;
 }
@@ -167,10 +183,31 @@ function deltaOf(pick: AxisPick | undefined): number {
 /** 参考线输出门：guides=false 仍吸附但不产线。 */
 function guidesFor(
   options: ResolvedSnapOptions,
-  vertical: AxisPick | undefined,
-  horizontal: AxisPick | undefined,
+  xPick: AxisPick | undefined,
+  yPick: AxisPick | undefined,
 ): readonly SnapGuide[] {
-  return options.guides ? alignmentGuides(vertical, horizontal) : NO_GUIDES;
+  if (!options.guides) return NO_GUIDES;
+  const guides: SnapGuide[] = [];
+  if (xPick !== undefined) guides.push(guideOf(xPick, 'vertical'));
+  if (yPick !== undefined) guides.push(guideOf(yPick, 'horizontal'));
+  return guides;
+}
+
+/** 胜出轴→参考线：对齐轴位由主/交叉轴给定；等间距自带完整标注（axis 是间距方向）。 */
+function guideOf(pick: AxisPick, axis: SnapAxis): SnapGuide {
+  return pick.kind === 'alignment'
+    ? { kind: 'alignment', axis, position: pick.position }
+    : pick.guide;
+}
+
+/** 同轴对齐 vs 等间距：等间距严格更近才胜（同幅并列对齐优先——08 行为不漂移）。 */
+function preferAlignment(
+  alignment: AlignmentPick | undefined,
+  spacing: SpacingPick | undefined,
+): AxisPick | undefined {
+  if (spacing === undefined) return alignment;
+  if (alignment === undefined) return spacing;
+  return Math.abs(spacing.delta) < Math.abs(alignment.delta) ? spacing : alignment;
 }
 
 /** 候选兜底过滤：跳过与移动矩形同 id 的候选（渲染层已剔除，重复喂入也不吸附自身）。 */
@@ -185,47 +222,48 @@ function withoutMoving(
   );
 }
 
-/** 两轴胜出锚点→参考线（x 前 y 后；未胜出轴不出线）。 */
-function alignmentGuides(
-  vertical: AxisPick | undefined,
-  horizontal: AxisPick | undefined,
-): SnapGuide[] {
-  const guides: SnapGuide[] = [];
-  if (vertical !== undefined) {
-    guides.push({ kind: 'alignment', axis: 'vertical', position: vertical.position });
-  }
-  if (horizontal !== undefined) {
-    guides.push({ kind: 'alignment', axis: 'horizontal', position: horizontal.position });
-  }
-  return guides;
-}
-
-/** 单轴求解参数（一包传递——守 4 参数红线）。 */
-interface AxisQuery {
-  box: Rect;
+/** 单轴对齐求解参数（一包传递——守 4 参数红线）。 */
+interface AxisProbe {
   candidates: readonly SnapRect[];
   axis: SnapAxis;
   align: SnapAlign;
   threshold: number;
 }
 
-/** 单轴胜出锚点：delta=移动锚点到候选锚点的修正量，position=候选锚点图坐标。 */
-interface AxisPick {
+/** 对齐求解的盒对：primary=组框/内容并集；fallback=仅在组框无锚点时的内容并集。 */
+interface AxisQuery extends AxisProbe {
+  primary: Rect;
+  fallback?: Rect;
+}
+
+/** 单轴对齐胜出者：delta=移动锚点到候选锚点的修正量，position=候选锚点图坐标。 */
+interface AlignmentPick {
+  kind: 'alignment';
   delta: number;
   position: number;
 }
 
+/** 单轴胜出者：对齐或等间距（判别联合供 `guideOf` 收窄）。 */
+type AxisPick = AlignmentPick | SpacingPick;
+
+/** 单轴对齐：组框主盒优先，无锚点时回落内容并集（票 09 组拖动 08 兼容兜底）。 */
+function axisPick(query: AxisQuery): AlignmentPick | undefined {
+  const primary = bestAxis(query, query.primary);
+  if (primary !== undefined || query.fallback === undefined) return primary;
+  return bestAxis(query, query.fallback);
+}
+
 /** 单轴最近锚点：闭区间阈值；严格小于才替换=并列保留先遇到者（稳定顺序）。 */
-function bestAxis(query: AxisQuery): AxisPick | undefined {
-  let best: AxisPick | undefined;
+function bestAxis(query: AxisProbe, box: Rect): AlignmentPick | undefined {
+  let best: AlignmentPick | undefined;
   let bestAbs = Infinity;
   for (const candidate of query.candidates) {
     for (const target of anchorsOf(candidate, query.axis, query.align)) {
-      for (const source of anchorsOf(query.box, query.axis, query.align)) {
+      for (const source of anchorsOf(box, query.axis, query.align)) {
         const delta = target - source;
         const abs = Math.abs(delta);
         if (abs <= query.threshold && abs < bestAbs) {
-          best = { delta, position: target };
+          best = { kind: 'alignment', delta, position: target };
           bestAbs = abs;
         }
       }
