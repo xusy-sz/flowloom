@@ -190,6 +190,8 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   selectEdge(edgeId: string, options?: { readonly additive?: boolean }): boolean {
     return this.loop.selectEdge(edgeId, options?.additive === true);
   }
+  /** 清空边选中（票 14 edgeHidden 进入路）：零图变零快照——见 controller-types。 */
+  clearEdgeSelection = (): boolean => this.loop.clearEdgeSelection();
   getLinkState = () => this.loop.linkState;
   getRerouteState = () => this.loop.rerouteState;
   getNavPath = (): readonly string[] => this.navigator.path();
@@ -217,6 +219,9 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   removeNode = (nodeId: string): void => this.edits.removeNode(nodeId);
 
   addEdge = (edge: CanvasEdge): void => this.edits.addEdge(edge);
+
+  /** 单边删除（票 14 剪断）：恰一张快照/未知 false——语义见 controller-types。 */
+  removeEdge = (edgeId: string): boolean => this.edits.removeEdge(edgeId);
 
   moveNode = (nodeId: string, x: number, y: number): void => this.edits.moveNode(nodeId, x, y);
 

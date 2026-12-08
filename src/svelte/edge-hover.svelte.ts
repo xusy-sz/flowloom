@@ -2,7 +2,8 @@
  * hoveredEdge（节点/端口优先让位——节点是上层对象，命中节点即不悬停边；边路径
  * 命中复用 reroute 几何与可选中面），供 CanvasLinks 落 data-fl-edge-hover。不是
  * SVG DOM 事件（连线层 pointer-events:none），也不进图/undo/选区态——纯呈现旁挂。
- * 挂根监听/根重挂由 bind 的返回值收口（group-hover 先例）。 */
+ * 挂根监听/根重挂由 bind 的返回值收口（group-hover 先例）。
+ * 票 14 增 pointerType 读面：悬停剪断工具据 `touch` 关闭（触屏没有 hover 语义）。 */
 import type { CanvasGraphState, EdgeShape, Point } from '../kernel/index';
 import { hitTestNode, hitTestSelectableEdge } from '../kernel/index';
 import type { CanvasController } from './controller';
@@ -11,6 +12,8 @@ import { elementRect } from './input-normalize';
 
 export interface EdgeHoverView {
   readonly edgeId: string | undefined;
+  /** 最近一次画布根指针事件的 pointerType（票 14：'touch' 不启用悬停剪断）。 */
+  readonly pointerType: string | undefined;
 }
 
 export function createEdgeHover(
@@ -19,6 +22,7 @@ export function createEdgeHover(
   edgeShape: () => EdgeShape | undefined,
 ): EdgeHoverView {
   let hovered = $state<string | undefined>();
+  let pointerType = $state<string | undefined>();
 
   function bind(): () => void {
     const el = root();
@@ -26,6 +30,7 @@ export function createEdgeHover(
     const onMove = (e: PointerEvent): void => {
       const rect = elementRect(el);
       const point = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      pointerType = e.pointerType;
       hovered = hitEdge(controller, edgeShape(), point);
     };
     const onLeave = (): void => {
@@ -43,6 +48,9 @@ export function createEdgeHover(
   return {
     get edgeId() {
       return hovered;
+    },
+    get pointerType() {
+      return pointerType;
     },
   };
 }

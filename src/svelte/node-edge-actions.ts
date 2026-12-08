@@ -9,6 +9,7 @@ import {
   addNode,
   moveNode,
   nodeChrome,
+  removeEdge as removeEdgeFromGraph,
   removeNode,
   toggleNodeCollapse,
   updateNodeData,
@@ -32,6 +33,17 @@ export class NodeEdgeCommands {
 
   removeNode(nodeId: string): void {
     this.host.mutate(removeNode(this.host.view(), nodeId));
+  }
+
+  /** 单边删除（票 14 悬停剪断的命令面）：未知边同引用 no-op 返回 false（经
+   * host.mutate 会白落一张快照——先自查）；删成恰一张快照，选区经 mutate 修剪。
+   * 只读姿态只拦用户手势（渲染层隐藏剪断钮），程序化面恒放行（removeNode 同款）。 */
+  removeEdge(edgeId: string): boolean {
+    const view = this.host.view();
+    const next = removeEdgeFromGraph(view, edgeId);
+    if (next === view) return false;
+    this.host.mutate(next);
+    return true;
   }
 
   addEdge(edge: CanvasEdge): void {
