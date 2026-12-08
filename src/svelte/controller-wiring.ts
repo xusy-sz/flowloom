@@ -11,6 +11,8 @@ import type {
   NodeRegistry,
   Point,
   PortHit,
+  SnapArena,
+  SnapGuide,
   SnapshotStore,
   ViewportLimits,
 } from '../kernel/index';
@@ -50,6 +52,10 @@ export interface WiringHost {
   locks(): NodeLocks | undefined;
   /** 视图尺寸旁挂缓存槽（票 45——键盘面 zoomBy 供锚消费）。 */
   readonly viewSize: ViewSizeSlot;
+  /** 吸附候选场（票 08——派发环 pointer-move 拖动帧取；关档 undefined）。 */
+  snapArena(movingIds: ReadonlySet<string>): SnapArena | undefined;
+  /** 参考线写入（票 08——派发环单点写，CanvasView 内部缝读）。 */
+  setSnapGuides(guides: readonly SnapGuide[]): void;
 }
 
 export interface ControllerWiring {
@@ -88,6 +94,8 @@ export interface ControllerInternals {
   absorbExternal(next: CanvasGraphState): void;
   notify(): void;
   sizeSource(): DefSource;
+  snapArena(movingIds: ReadonlySet<string>): SnapArena | undefined;
+  setSnapGuides(guides: readonly SnapGuide[]): void;
 }
 
 /** WiringHost 构造（票 56 自 controller.ts 搬入——行为零迁移）：私有成员的函数式
@@ -113,6 +121,8 @@ export function wiringHostOf(impl: ControllerInternals): WiringHost {
     ids: () => impl.ids,
     locks: () => impl.loop.locks,
     viewSize: impl.viewSize,
+    snapArena: (movingIds) => impl.snapArena(movingIds),
+    setSnapGuides: (guides) => impl.setSnapGuides(guides),
   };
 }
 
@@ -161,6 +171,8 @@ function wireLoop(
     commit: host.commit,
     onLinkEmptyDrop: host.onLinkEmptyDrop,
     duplicate,
+    snapArena: (movingIds) => host.snapArena(movingIds),
+    setSnapGuides: (guides) => host.setSnapGuides(guides),
     notify: host.notify,
   });
 }

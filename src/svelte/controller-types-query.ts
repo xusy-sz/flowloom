@@ -12,6 +12,8 @@ import type {
   NodeRegistry,
   RerouteMachineState,
   SelectionMachineState,
+  SnapGuide,
+  SnapOptions,
   ViewportMachineState,
   ViewportLimits,
 } from '../kernel/index';
@@ -115,4 +117,11 @@ export interface CanvasControllerQuery<TNode extends CanvasNode<unknown, string>
   getLiftedId(): string | undefined;
   /** 归一化输入事件派发进内核交互机（票 01 起「归一化事件→内核」唯一入口）。 */
   dispatchInput(event: KernelInputEvent): void;
+  /** 当前吸附参考线（票 08 **渲染层内部缝**）：仅拖动手势中且 CanvasView.snap
+   * 开启时非空；手势结束/空闲恒空数组（侧车态，不进图/undo/序列化）。宿主正常
+   * 只经 CanvasView.snap prop 配置，无需调用本方法。 */
+  getSnapGuides(): readonly SnapGuide[];
+  /** CanvasView.snap prop 的声明式写入缝（票 08 **渲染层内部面**——非宿主 API；
+   * 与 animationDriver 同档：CanvasView 挂载/变更写槽、卸载复位关闭）。 */
+  setSnapOptions(snap: boolean | SnapOptions | undefined): void;
 }

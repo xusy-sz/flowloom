@@ -19,6 +19,9 @@ import type {
   NodeRegistry,
   Point,
   PortHit,
+  SnapArena,
+  SnapGuide,
+  SnapOptions,
   SnapshotStore,
   StackNodesOptions,
   ViewportLimits,
@@ -51,6 +54,7 @@ import { NavigationCommands, navigationHostOf } from './navigation-actions';
 import { HistoryCommands, type HistoryEntry } from './history-actions';
 import type { NodeEdgeCommands } from './node-edge-actions';
 import type { ViewportCommands } from './viewport-actions';
+import { EMPTY_SNAP_GUIDES, SnapActions } from './snap-actions';
 import type { GapActions } from './gap-actions';
 import {
   DEFAULT_VIEWPORT_LIMITS,
@@ -95,6 +99,8 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   /** 票 14 起命令注册制面（命令表+绑定表+内建命令执行体——command-actions.ts）。 */
   readonly commands: CommandActions;
   readonly viewSize = createViewSizeSlot();
+  /** 吸附协作者（票 08）：CanvasView.snap 配置槽+参考线+候选场（内部缝）。 */
+  private readonly snapActions = new SnapActions(() => this.viewSize.get());
   /** 只读姿态旁挂槽（票 14）：真源住本槽，派发环与命令面只读镜像。 */
   private readonly readOnlySlot = new ReadOnlySlot(
     () => this.loop,
@@ -297,6 +303,21 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   setInputPointer = (pointer: CanvasInputPointer | undefined): void =>
     this.loop.setInputPointer(pointer);
   getInputPointer = (): ResolvedInputPointer => this.loop.inputPointer;
+  /** 吸附配置/参考线/候选场（票 08 渲染层内部缝——宿主只经 CanvasView.snap 配置）。 */
+  setSnapOptions(snap: boolean | SnapOptions | undefined): void {
+    this.snapActions.setOptions(snap);
+  }
+  getSnapGuides(): readonly SnapGuide[] {
+    return this.loop.selectionState.gesture.kind === 'drag'
+      ? this.snapActions.guides
+      : EMPTY_SNAP_GUIDES;
+  }
+  snapArena(movingIds: ReadonlySet<string>): SnapArena | undefined {
+    return this.snapActions.arena(this.graph, this.loop.viewport, this.sizeSource(), movingIds);
+  }
+  setSnapGuides(guides: readonly SnapGuide[]): void {
+    this.snapActions.setGuides(guides);
+  }
   getContextHitAt = (x: number, y: number): ContextHit => this.loop.contextHitAt(x, y);
   getContextMenuState = (): ContextMenuOpen | undefined => this.loop.contextMenu;
 
