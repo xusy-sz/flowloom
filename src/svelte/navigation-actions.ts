@@ -23,6 +23,28 @@ export interface NavigationCommandsHost {
   notify(): void;
 }
 
+/** 门面实现侧装配缝（controller 一行 new——构造行数守 40 红线）。 */
+export interface NavigationInternals {
+  readonly nav: SubgraphNavigation;
+  readonly root: CanvasGraphState;
+  readonly graph: CanvasGraphState;
+  readonly loop: { selectionState: SelectionMachineState };
+  refreshView(): void;
+  notify(): void;
+}
+
+export function navigationHostOf(impl: NavigationInternals): NavigationCommandsHost {
+  return {
+    nav: () => impl.nav,
+    root: () => impl.root,
+    view: () => impl.graph,
+    refreshView: () => impl.refreshView(),
+    selection: () => impl.loop.selectionState,
+    setSelection: (state) => (impl.loop.selectionState = state),
+    notify: () => impl.notify(),
+  };
+}
+
 export class NavigationCommands {
   constructor(private readonly host: NavigationCommandsHost) {}
 

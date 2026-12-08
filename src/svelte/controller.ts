@@ -47,7 +47,7 @@ import { ExportActions, createExportEnvSlot, exportHostOf } from './export-actio
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
 import type { CanvasInputPointer, ResolvedInputPointer } from './input-props';
 import { SubgraphNavigation, type FitSize } from './subgraph-navigation';
-import { NavigationCommands } from './navigation-actions';
+import { NavigationCommands, navigationHostOf } from './navigation-actions';
 import { HistoryCommands, type HistoryEntry } from './history-actions';
 import type { NodeEdgeCommands } from './node-edge-actions';
 import type { ViewportCommands } from './viewport-actions';
@@ -124,9 +124,8 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     super();
     this.registry = options.registry;
     // subgraphs 缺省归一：JS 宿主的 initialGraph 可能缺第四键（TS 面类型必填）
-    const initial = options.initialGraph;
-    this.root =
-      initial === undefined ? createGraph() : { ...initial, subgraphs: initial.subgraphs ?? [] };
+    const initial = options.initialGraph ?? createGraph();
+    this.root = initial.subgraphs ? initial : { ...initial, subgraphs: [] };
     this.limits = options.viewportLimits ?? DEFAULT_VIEWPORT_LIMITS;
     // 子图导航装配（票 10）：返回值装配保 readonly 赋值面
     this.nav = new SubgraphNavigation({
@@ -135,15 +134,7 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
       setViewport: (viewport) => this.loop.setViewportSilent(viewport),
       source: () => this.sizeSource(),
     });
-    this.navigator = new NavigationCommands({
-      nav: () => this.nav,
-      root: () => this.root,
-      view: () => this.graph,
-      refreshView: () => this.refreshView(),
-      selection: () => this.loop.selectionState,
-      setSelection: (state) => (this.loop.selectionState = state),
-      notify: () => this.notify(),
-    });
+    this.navigator = new NavigationCommands(navigationHostOf(this));
     const wired = wireController(options.initialViewport, wiringHostOf(this));
     this.loop = wired.loop;
     this.placement = wired.placement;
@@ -348,7 +339,7 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   }
 
   /** 视图缓存重取（路径已钳制——containerViewAt 不抛）。 */
-  private refreshView(): void {
+  refreshView(): void {
     this.graph = containerViewAt(this.root, this.nav.current);
   }
 
