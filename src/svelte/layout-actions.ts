@@ -7,9 +7,11 @@
 import type {
   AlignAxis,
   AutoLayoutOptions,
+  Bounds,
   CanvasGraphState,
   DefSource,
   DistributeAxis,
+  NodeLocks,
   StackNodesOptions,
 } from '../kernel/index';
 import {
@@ -17,6 +19,7 @@ import {
   autoLayoutNodes,
   distributeNodes,
   fitSelectedGroupsToContents,
+  resizeGroupToBounds,
   stackNodes,
   toggleGroup,
   toggleGroupCollapse,
@@ -31,6 +34,8 @@ export interface LayoutHost {
   selected(): ReadonlySet<string>;
   /** 组 id 取号（对活图查重跳号——门面计数器单点，ids.ts）。 */
   nextGroupId(graph: CanvasGraphState): string;
+  /** 结构面锁单（票 12）：组框缩放的成员结算尊重锁定——锁定节点不移入/移出。 */
+  locks?(): NodeLocks | undefined;
   /** 命令式变更收口（容器写回+恰一张快照+通知+选区修剪）。 */
   mutate(next: CanvasGraphState): void;
 }
@@ -101,6 +106,18 @@ export class LayoutCommands {
    * 只读姿态由门面拦截（命令式方法不进内核输入契约）。 */
   toggleGroupCollapsed(groupId: string): boolean {
     return this.commit(toggleGroupCollapse(this.host.view(), groupId));
+  }
+
+  /** 组框缩放与成员归属结算（票 12）：框几何+成员籍一次同值提交（恰一张快照），
+   * 锁定/他组/容器域规则归内核；折叠组/未知组/无变化同引用=零快照 false。 */
+  resizeGroup(groupId: string, bounds: Bounds): boolean {
+    return this.commit(
+      resizeGroupToBounds(this.host.source(), this.host.view(), {
+        groupId,
+        bounds,
+        locks: this.host.locks?.(),
+      }),
+    );
   }
 
   /** no-op 同引用契约：零快照零订阅返回 false。 */

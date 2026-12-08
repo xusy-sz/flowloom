@@ -3,6 +3,7 @@
 import type {
   AlignAxis,
   AutoLayoutOptions,
+  Bounds,
   CanvasEdge,
   CanvasGraphState,
   CanvasNode,
@@ -232,6 +233,9 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   /** 分组折叠/展开 toggle（票 10）：只读拦截（false 零快照）；图效果归排布协作件。 */
   toggleGroupCollapsed = (groupId: string): boolean =>
     !this.readOnlySlot.value && this.layout.toggleGroupCollapsed(groupId);
+  /** 组框缩放+成员结算（票 12）：恰一张快照——语义见 controller-types。 */
+  resizeGroup = (groupId: string, bounds: Bounds): boolean =>
+    this.layout.resizeGroup(groupId, bounds);
 
   alignSelection(axis: AlignAxis): boolean {
     return this.layout.align(axis);
