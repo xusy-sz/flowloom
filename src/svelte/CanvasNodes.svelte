@@ -46,6 +46,7 @@
     nodeSize,
     nodeWidgets,
     portRowPairs,
+    withoutCollapsedMembers,
   } from '../kernel/index';
   import { hasProgressVar, nodeStateTransport, type NodeState } from './node-states';
   import { flNodeTransition, type NodeTransitionParams } from './animation-props';
@@ -113,6 +114,10 @@
   /** 派生尺寸查询源（registry+记录集——与端口合成同源）。 */
   const source = $derived({ registry: controller.registry, subgraphs: graph.subgraphs });
 
+  /** 实际挂载名单（票 10）：剔除面名单再摘折叠组成员——折叠组只留卡片（成员节点
+   * 不挂载），图/选区/序列化不动；展开即按剔除/缩放档原样恢复。 */
+  const mounted = $derived(withoutCollapsedMembers(nodes, graph.groups));
+
   /** 节点实际档位（票 20，19 §4）：回全量集内的节点恒 full，其余跟随基准档；
    * LOD 关档恒 full（零覆盖计算）。 */
   function nodeTier(node: CanvasNode): LodTier {
@@ -132,7 +137,7 @@
   }
 </script>
 
-{#each nodes as node (node.id)}
+{#each mounted as node (node.id)}
   {@const size = nodeSize(source, node)}
   {@const chrome = nodeChrome(source, node)}
   {@const contentSize = nodeContentSize(source, node)}

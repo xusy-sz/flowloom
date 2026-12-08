@@ -51,6 +51,7 @@ import {
   selectedEdges,
 } from '../kernel/index';
 import { panOccupied } from './dispatch-guard';
+import { ContextMenuObserver } from './dispatch-context';
 import {
   resolveInputPointer,
   type CanvasInputPointer,
@@ -75,8 +76,17 @@ export interface DispatchHost {
   notify(): void;
 }
 
-const ESCAPE_KEY = 'Escape';
 const EMPTY_EDGES: ReadonlySet<string> = new Set<string>(); // 空边集（票 13 读面缺省）
+
+/** 派发前后对照快照（票 04 自 dispatch 抽出守复杂度红线）：六引用任一变化即通知。 */
+interface DispatchSnapshot {
+  graph: CanvasGraphState;
+  viewport: CanvasViewport;
+  machine: ViewportMachineState;
+  selection: SelectionMachineState;
+  link: LinkMachineState;
+  reroute: RerouteMachineState;
+}
 
 export class DispatchLoop {
   machineState: ViewportMachineState = initialViewportMachineState();
@@ -84,8 +94,8 @@ export class DispatchLoop {
   linkState: LinkMachineState = initialLinkMachineState();
   rerouteState: RerouteMachineState = initialRerouteMachineState();
   viewport: CanvasViewport;
-  /** 右键菜单开面态（票 31 旁挂位——渲染层经 getContextMenuState 观察）。 */
-  contextMenu: ContextMenuOpen | undefined;
+  /** 右键菜单旁挂观察（票 31；票 13 抽件守 400 行——开面态/旁路路由归 dispatch-context）。 */
+  readonly context: ContextMenuObserver;
   /** 结构面锁单解析形（票 36 旁边声明）：连线/选区机喂机世界与命令面共读；
    * reroute 机不消费（拐点=布局半边照旧）。setNodeLocks 单点写入，零通知零快照。 */
   locks: NodeLocks | undefined;
@@ -99,6 +109,10 @@ export class DispatchLoop {
   /** 只读姿态（票 14 旁边声明）：真源在 controller（setReadOnly 单点写入本镜像）；
    * 喂三机世界作 readOnly 参数——机保持纯函数。翻转收场见 settleReadOnly。 */
   readOnly = false;
+  /** 缩放锁定镜像（票 04 旁边声明）：真源在 ViewportCommands（setZoomLocked 单点
+   * 写入本镜像）；锁定中 wheel 事件（含触控板捏合的 ctrl+wheel）不喂视口机——
+   * 缩放被拦，其余三机本就不认 wheel。平移/框选/节点定位不经 wheel，照旧。 */
+  zoomLocked = false;
   /** 输入指针配置（票 04 旁边声明）：渲染层声明式槽写入、空白拖动路由只读；缺省
    * pan/ctrl。setInputPointer 单点写入零通知零快照（setEdgeShape 同款——输入配置
    * 非图数据）。 */
@@ -109,6 +123,23 @@ export class DispatchLoop {
     private readonly host: DispatchHost,
   ) {
     this.viewport = initialViewport;
+    this.context = new ContextMenuObserver({
+      view: () => this.host.view(),
+      viewport: () => this.viewport,
+      world: (view) => this.machineWorld(view),
+      machine: () => this.machineState,
+      selection: () => this.selectionState,
+      link: () => this.linkState,
+      reroute: () => this.rerouteState,
+      applySelection: (event) =>
+        this.applySelectionEvent(event, this.machineState, this.machineState),
+      notify: () => this.host.notify(),
+    });
+  }
+
+  /** 右键菜单开面态（getContextMenuState 观察读；undefined=未开）。 */
+  get contextMenu(): ContextMenuOpen | undefined {
+    return this.context.state;
   }
 
   /** 锁单写入（两形归一；undefined/空形状=无锁 opt-out——交互零变化基线）。 */
@@ -174,7 +205,7 @@ export class DispatchLoop {
     if (this.linkState.gesture.kind === 'drag') {
       this.linkState = { ...this.linkState, gesture: { kind: 'idle' } };
     }
-    this.contextMenu = undefined;
+    this.context.state = undefined;
   }
 
   /** reroute 收场（松手语义单源=既有 pointer-up 分支：新插留点/抓点未动删点/
@@ -194,42 +225,55 @@ export class DispatchLoop {
 
   /** 归一化输入事件派发进内核交互机（票 01 起唯一入口；通知去抖单点）。
    * contextmenu（契约 v2）与菜单开面期的 Escape 经 bypass 旁路——四机不认前者、
-   * 菜单开着时后者归关菜单（不清选区）。 */
+   * 菜单开着时后者归关菜单（不清选区）。缩放锁定（票 04）在旁路后拦 wheel：滚轮/
+   * 捏合不进视口机（零视口变化零通知），平移/框选/节点定位照旧。 */
   dispatch(event: KernelInputEvent): void {
-    if (this.routeBypass(event)) return;
-    const prevMachine = this.machineState;
-    const prevViewport = this.viewport;
-    // 通知去抖比较面（图/镜头/四机态六引用；一数组代六局部量）
-    const before = [
-      this.host.view(),
-      prevViewport,
-      prevMachine,
-      this.selectionState,
-      this.linkState,
-      this.rerouteState,
-    ];
-    const viewResult = reduceViewportEvent(prevMachine, prevViewport, event, this.host.limits);
+    if (this.context.route(event)) return;
+    if (this.zoomBlocked(event)) return;
+    const before = this.snapshot();
+    const viewResult = reduceViewportEvent(
+      before.machine,
+      before.viewport,
+      event,
+      this.host.limits,
+    );
     this.machineState = viewResult.state;
     this.viewport = viewResult.viewport;
     const edgePress = this.edgePressAt(event);
-    if (!this.applyRerouteEvent(event, prevMachine, viewResult.state)) {
-      if (!this.applyLinkEvent(event, prevMachine, viewResult.state)) {
-        this.applySelectionEvent(event, prevMachine, viewResult.state);
+    if (!this.applyRerouteEvent(event, before.machine, viewResult.state)) {
+      if (!this.applyLinkEvent(event, before.machine, viewResult.state)) {
+        this.applySelectionEvent(event, before.machine, viewResult.state);
       }
     } else if (edgePress && !this.readOnly) {
       // 边按压旁路（票 13）：reroute 机插点消费时，选区机仍需同一下完成边选中。
       // 只读=边选中手势照旧被吞（既有只读语义零改动；选边改走 controller.selectEdge）。
-      this.applySelectionEvent(event, prevMachine, viewResult.state);
+      this.applySelectionEvent(event, before.machine, viewResult.state);
     }
-    const after = [
-      this.host.view(),
-      this.viewport,
-      this.machineState,
-      this.selectionState,
-      this.linkState,
-      this.rerouteState,
-    ];
-    if (after.some((value, i) => value !== before[i])) this.host.notify();
+    if (this.changedSince(before)) this.host.notify();
+  }
+
+  /** 派发前六引用快照（graph/viewport/四机态——通知去抖对照面）。 */
+  private snapshot(): DispatchSnapshot {
+    return {
+      graph: this.host.view(),
+      viewport: this.viewport,
+      machine: this.machineState,
+      selection: this.selectionState,
+      link: this.linkState,
+      reroute: this.rerouteState,
+    };
+  }
+
+  /** 任一引用变化才通知（无变化零通知——订阅去抖契约）。 */
+  private changedSince(before: DispatchSnapshot): boolean {
+    return (
+      this.host.view() !== before.graph ||
+      this.viewport !== before.viewport ||
+      this.machineState !== before.machine ||
+      this.selectionState !== before.selection ||
+      this.linkState !== before.link ||
+      this.rerouteState !== before.reroute
+    );
   }
 
   /** reroute 机派发（票 11，链首）：镜头手势占用指针时不喂（panOccupied 单点守卫）。
@@ -329,71 +373,16 @@ export class DispatchLoop {
     if (result.commit) this.host.commit();
   }
 
-  // ---------- 右键菜单旁挂位（票 31——四机之外，环持有的观察消费） ----------
+  // ---------- 缩放锁定（票 04——四机之外的观察消费） ----------
 
-  /** 旁路路由（票 31）：contextmenu 归菜单观察处置；菜单开面期 Escape 归关菜单
-   * （不清选区——Windows 习惯，ComfyUI 缺 Esc 的补位）。返回是否已终局处置。 */
-  private routeBypass(event: KernelInputEvent): boolean {
-    if (event.type === 'contextmenu') {
-      this.handleContextMenu(event);
-      return true;
-    }
-    if (event.type === 'key-down' && event.key === ESCAPE_KEY && this.contextMenu !== undefined) {
-      this.closeContextMenu();
-      return true;
-    }
-    return false;
+  /** 缩放锁定拦截（票 04）：wheel（含触控板捏合的 ctrl+wheel）不进视口机；其余
+   * 事件不受锁定影响（平移/框选/节点定位不经 wheel）。 */
+  private zoomBlocked(event: KernelInputEvent): boolean {
+    return this.zoomLocked && event.type === 'wheel';
   }
 
-  /** 菜单开面收场（渲染层关闭交互的外点/Esc/点项终局都汇此单点；未开 no-op）。 */
+  /** 菜单开面收场（票 31 渲染层汇点——实现归 dispatch-context，未开 no-op）。 */
   closeContextMenu(): void {
-    if (this.contextMenu === undefined) return;
-    this.contextMenu = undefined;
-    this.host.notify();
-  }
-
-  /** contextmenu 观察（让位两吞→命中解析→Windows 改选→开面；不改图零快照）。 */
-  private handleContextMenu(event: Extract<KernelInputEvent, { type: 'contextmenu' }>): void {
-    if (this.menuYielded()) return;
-    const hit = resolveContextHit(this.viewport, this.machineWorld(this.host.view()), event);
-    this.reselectForContext(event, hit);
-    this.contextMenu = { hit, screen: { x: event.x, y: event.y } };
-    this.host.notify();
-  }
-
-  /** 让位两吞（票 31 件 4）：四机手势在途（gesture.kind!=='idle'——对齐 ComfyUI
-   * 拖动不弹）+空格平移态（票 21 panYield 同款姿态）。 */
-  private menuYielded(): boolean {
-    return (
-      this.machineState.panning ||
-      this.machineState.spaceDown ||
-      this.selectionState.gesture.kind !== 'idle' ||
-      this.linkState.gesture.kind !== 'idle' ||
-      this.rerouteState.gesture.kind !== 'idle'
-    );
-  }
-
-  /** 右键改选 Windows 规则（票 31 件 5，票 27 追加裁定）：命中节点/端口且在选区
-   * 外→喂既有 select 面一次左键点选（按下+松开一对——松开收拖动手势；同坐标同
-   * 几何源必中同一节点，端口锚点在节点矩形内）；命中空白/边/reroute/组框不动
-   * 选区（背景菜单形——菜单目标走命中载荷与选区解耦）。无位移零快照（commit 同
-   * 引用被忽略）、零 semanticHash 扰动——选区=交互态。增选修饰随事件（ctrl 右键
-   * =并入，与左键同语义）。 */
-  private reselectForContext(
-    event: Extract<KernelInputEvent, { type: 'contextmenu' }>,
-    hit: ContextHit,
-  ): void {
-    if (hit.kind !== 'node' && hit.kind !== 'port') return;
-    if (this.selectionState.selected.has(hit.nodeId)) return; // 命中在选区内=保选不动
-    this.applySelectionEvent(
-      { type: 'pointer-down', x: event.x, y: event.y, button: 0, modifiers: event.modifiers },
-      this.machineState,
-      this.machineState,
-    );
-    this.applySelectionEvent(
-      { type: 'pointer-up', x: event.x, y: event.y, modifiers: event.modifiers },
-      this.machineState,
-      this.machineState,
-    );
+    this.context.close();
   }
 }

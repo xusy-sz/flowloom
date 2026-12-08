@@ -23,6 +23,7 @@ import type { DuplicateResult } from './duplicate';
 import type { NodeLocks } from './locks';
 import { hitTestGroup, hitTestNode, hitTestPort, nodesIntersectingRect } from './hittest';
 import { moveNodes } from './graph';
+import { hittableNodes } from './group-collapse';
 import {
   deleteSelectionObjects,
   hitTestSelectableEdge,
@@ -145,15 +146,14 @@ function pointerDown(
     point: screenToGraph(viewport, event),
     additive: event.modifiers.includes('ctrl') || event.modifiers.includes('shift'),
     alt: event.modifiers.includes('alt'),
-    hitId: hitTestNode(viewport, world, graph.nodes, event)?.id,
+    hitId: hitTestNode(viewport, world, hittableNodes(graph), event)?.id,
   };
   if (spot.hitId !== undefined) return downOnNode(state, world, spot, spot.hitId);
-  // 端口热区（票 13 起恒测，不只只读）：只读=落该节点（既有票 14 语义）；可编辑
-  // 但连线机未消费（锁定/不可起线）=既有空白面——端口外半圈不落边选中（边路径
-  // 从端口锚点起画，否则锁死的端口按压会误选边并丢掉框选起手语义）。
+  // 端口热区（票 13 起恒测，不只只读）：只读=落该节点（票 14 语义）；可编辑但连线
+  // 机未消费（锁定/不可起线）=既有空白面——端口外半圈不落边选中（边从端口锚点起画）。
   const port = hitTestPort(
     viewport,
-    { registry: world.registry, nodes: graph.nodes, subgraphs: world.subgraphs },
+    { registry: world.registry, nodes: hittableNodes(graph), subgraphs: world.subgraphs },
     event,
   );
   if (port !== undefined) {
@@ -341,7 +341,7 @@ function pointerUp(state: SelectionMachineState, world: SelectionWorld): Selecti
   }
   if (gesture.kind === 'box') {
     const selected = new Set(gesture.base);
-    for (const node of nodesIntersectingRect(world, graph.nodes, boxRect(gesture))) {
+    for (const node of nodesIntersectingRect(world, hittableNodes(graph), boxRect(gesture))) {
       selected.add(node.id);
     }
     return { state: { ...state, selected, gesture: { kind: 'idle' } }, graph, commit: false };

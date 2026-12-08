@@ -82,6 +82,12 @@ export interface CanvasControllerEdit<TNode extends CanvasNode<unknown, string>>
   /** 组框适配内容（票 09）：对选中集涉及的组重算组框回包围盒+padding；恰一张
    * 快照可撤销；全贴合或无涉及组=零快照。返回实际适配组数。 */
   fitGroupsToContents(): number;
+  /** 分组折叠/展开 toggle（票 10，折叠钮单击与双击组头两入口共用）：折叠=组框存
+   * expandedBounds 并压成固定卡片盒（memberIds/节点/边全不动），展开=原框复原并
+   * 清空折叠字段。折叠态=纯布局关注点（序列化住 layout.groups、semanticHash 恒
+   * 不含）；恰一张快照可撤销（折叠/展开各一张）。只读姿态拦截（false 零快照）；
+   * 未知组 no-op 零快照零订阅返回 false。 */
+  toggleGroupCollapsed(groupId: string): boolean;
   /** 选中集对齐（票 13）：六轴按选区包围盒对齐（kernel alignNodes——Figma 同构）；
    * 恰一张快照可撤销；排布只动 x/y，选区不丢（票内裁定）。无位移 no-op 零快照
    * 返回 false。命令式动作（剪贴板同款口径不进内核输入契约），入口归宿主工具条/
@@ -90,6 +96,16 @@ export interface CanvasControllerEdit<TNode extends CanvasNode<unknown, string>>
   /** 选中集等间隙分布（水平/垂直——首末不动、相邻边到边间隙相等）；快照/选区
    * 语义同 alignSelection。 */
   distributeSelection(axis: DistributeAxis): boolean;
+  /** 节点位置批量预览（票 07 间距手柄手势路）：整批绝对坐标（id→图坐标）写当前
+   * 容器视图，**不落快照**——拖动中的预览帧走此路（等价 dispatchInput 拖动帧的
+   * writeView）；无命中/同坐标帧零写零通知。只写位置：选区、边、组框与交互机不
+   * 动；与 `moveNode` 逐节点路互斥（后者每调一次一张快照，批量拖动会碎成 N 张）。
+   * 松手用 `commitNodePositions` 恰收一张快照；程序化写面恒放行（只读姿态只拦
+   * 手柄卫星自身的用户手势）。 */
+  previewNodePositions(positions: ReadonlyMap<string, Point>): void;
+  /** 批量位置收口（票 07）：自上次 `previewNodePositions` 有未落账位移则恰一张
+   * 快照（一次 undo 全回）；无预览/无位移返回 false 零快照零通知。 */
+  commitNodePositions(): boolean;
   /** 整图自动排布（当前容器全部节点）：默认 L→R（层沿 x 推进——票 23 owner 裁定
    * 的语义变更，ComfyUI 流向），{direction:'tb'} 显式回票 13 原纵向语义；恰一张
    * 快照可撤销、选区不丢；结果锚定原域包围盒左上（不甩图到原点）、涉及组框重

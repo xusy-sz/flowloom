@@ -15,6 +15,7 @@ import {
   type DefSource,
   type Rect,
 } from './geometry';
+import { GROUP_COLLAPSED_HEIGHT } from './group-collapse';
 
 /** 节点矩形命中：数组后者在上（渲染序=层叠序）。半开区间（含左上、不含右下）。 */
 export function hitTestNode(
@@ -69,6 +70,19 @@ export function hitTestGroup(
     }
   }
   return undefined;
+}
+
+/** 组头命中（票 10）：命中组框且落顶部条带（条带高=min(折叠卡片高, 组高)——折叠
+ * 卡片整盒都是头，展开组只取顶带）。双击组头=折叠钮同义（placement 双击面消费）。 */
+export function hitTestGroupHeader(
+  viewport: CanvasViewport,
+  groups: readonly CanvasGroup[],
+  screen: Point,
+): CanvasGroup | undefined {
+  const group = hitTestGroup(viewport, groups, screen);
+  if (group === undefined) return undefined;
+  const headerBottom = group.y + Math.min(GROUP_COLLAPSED_HEIGHT, group.height);
+  return screenToGraph(viewport, screen).y < headerBottom ? group : undefined;
 }
 
 function rectsIntersect(a: Rect, b: Rect): boolean {

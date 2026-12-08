@@ -14,7 +14,7 @@ import type {
   SemanticSubgraph,
 } from './types';
 import { pruneSubgraphCascades } from './subgraph-prune';
-import type { Point } from './viewport';
+import type { Bounds, Point } from './viewport';
 
 export function toUiFormat(graph: CanvasGraphState, viewport: CanvasViewport): CanvasUiFormat {
   const layout: CanvasUiFormat['layout'] = {
@@ -123,7 +123,9 @@ function toStateNode(ui: CanvasUiFormat) {
 }
 
 /** 组面复原（票 09）：v1 加法可选键——旧档无 groups 读为空组；宿主数据不设信
- * （票 05 口径）：memberIds 过滤到实存节点、组空即丢（守「memberIds ⊆ 节点集」不变量）。 */
+ * （票 05 口径）：memberIds 过滤到实存节点、组空即丢（守「memberIds ⊆ 节点集」不变量）。
+ * 折叠三字段（票 10）经形状守卫投宿：collapsed 恒需合法 expandedBounds（缺 bounds
+ * 的坏档读展开——展开永远可复原），collapseShifts 过滤到实存节点与有限点。 */
 function reviveGroups(
   entries: CanvasUiFormat['layout']['groups'],
   nodes: CanvasGraphState['nodes'],
@@ -134,9 +136,53 @@ function reviveGroups(
     const memberIds = entry.memberIds.filter((id) => alive.has(id));
     if (memberIds.length === 0) continue;
     const { id, x, y, width, height } = entry;
-    revived.push({ id, memberIds, x, y, width, height });
+    revived.push({ id, memberIds, x, y, width, height, ...reviveGroupCollapse(entry, alive) });
   }
   return revived;
+}
+
+/** 折叠三字段回读（票 10 布局半边可选键）：collapsed 仅当 true 且有合法展开框；
+ * 移位表只留实存节点与有限位移点，空表不落键（噪声规避同票 26）。 */
+function reviveGroupCollapse(
+  entry: GroupLayoutEntry,
+  alive: ReadonlySet<string>,
+): Pick<CanvasGroup, 'collapsed' | 'expandedBounds' | 'collapseShifts'> {
+  const bounds = reviveBounds(entry.expandedBounds);
+  if (entry.collapsed !== true || bounds === undefined) return {};
+  const shifts = reviveCollapseShifts(entry.collapseShifts, alive);
+  return shifts === undefined
+    ? { collapsed: true, expandedBounds: bounds }
+    : { collapsed: true, expandedBounds: bounds, collapseShifts: shifts };
+}
+
+/** 展开框守卫：四边有限数且 min≤max。 */
+function reviveBounds(raw: unknown): Bounds | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const b = raw as Record<string, unknown>;
+  const { minX, minY, maxX, maxY } = b;
+  if (!isFiniteNumber(minX) || !isFiniteNumber(minY)) return undefined;
+  if (!isFiniteNumber(maxX) || !isFiniteNumber(maxY)) return undefined;
+  return maxX >= minX && maxY >= minY ? { minX, minY, maxX, maxY } : undefined;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+/** 折叠让位移位表守卫（票 11 写入）：键须实存节点，值须有限 x/y；全坏=不落键。 */
+function reviveCollapseShifts(
+  raw: unknown,
+  alive: ReadonlySet<string>,
+): Record<string, Point> | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const shifts: Record<string, Point> = {};
+  for (const [nodeId, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!alive.has(nodeId) || typeof value !== 'object' || value === null) continue;
+    const p = value as Record<string, unknown>;
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+    shifts[nodeId] = { x: p.x as number, y: p.y as number };
+  }
+  return Object.keys(shifts).length > 0 ? shifts : undefined;
 }
 
 /** 子图面复原（票 10）：v1 加法可选键——旧档无 subgraphs 读为空（不升版本）。

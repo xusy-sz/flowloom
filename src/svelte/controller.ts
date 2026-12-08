@@ -27,6 +27,7 @@ import type {
   AnimationDriver,
   CanvasController,
   CanvasControllerOptions,
+  SetZoomOptions,
 } from './controller-types';
 import type { DispatchLoop } from './dispatch-loop';
 import { createGraphIdSource } from './ids';
@@ -45,10 +46,12 @@ import { AnimationFacade } from './animation-gate';
 import { ExportActions, createExportEnvSlot, exportHostOf } from './export-actions';
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
 import type { CanvasInputPointer, ResolvedInputPointer } from './input-props';
-import { SubgraphNavigation, breadcrumbOf, type FitSize } from './subgraph-navigation';
-import { HistoryCommands } from './history-actions';
+import { SubgraphNavigation, type FitSize } from './subgraph-navigation';
+import { NavigationCommands, navigationHostOf } from './navigation-actions';
+import { HistoryCommands, type HistoryEntry } from './history-actions';
 import type { NodeEdgeCommands } from './node-edge-actions';
 import type { ViewportCommands } from './viewport-actions';
+import type { GapActions } from './gap-actions';
 import {
   DEFAULT_VIEWPORT_LIMITS,
   containerViewAt,
@@ -72,8 +75,11 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   private readonly listeners = new Set<() => void>();
   /** 节点/边/组/子图四类 id 取号单点（计数器住门面——kernel 只持纯函数，见 ids.ts）。 */
   readonly ids = createGraphIdSource();
-  /** 子图导航状态面（路径+回溯栈+视口 LRU——视口域不入 undo）。 */
-  private readonly nav: SubgraphNavigation;
+  /** 子图导航状态面（路径+回溯栈+视口 LRU——视口域不入 undo）。装配面公开
+   * （ControllerInternals 内部缝——类不出模块）。 */
+  readonly nav: SubgraphNavigation;
+  /** 导航命令委托壳（集成期抽件：四导航方法+路径/面包屑查询——零快照域）。 */
+  private readonly navigator: NavigationCommands;
   /** 落位/排布与分组/子图转换/外部摄入命令面——placement/layout-actions/subgraph-actions/external-actions。 */
   private readonly placement: Placement;
   private readonly layout: LayoutCommands;
@@ -84,6 +90,8 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   private readonly history: HistoryCommands;
   private readonly edits: NodeEdgeCommands;
   private readonly viewports: ViewportCommands;
+  /** 批量位置预览/收口面（票 07 间距手柄手势路——拖动帧不落快照）。 */
+  private readonly gap: GapActions;
   /** 票 14 起命令注册制面（命令表+绑定表+内建命令执行体——command-actions.ts）。 */
   readonly commands: CommandActions;
   readonly viewSize = createViewSizeSlot();
@@ -117,9 +125,8 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     super();
     this.registry = options.registry;
     // subgraphs 缺省归一：JS 宿主的 initialGraph 可能缺第四键（TS 面类型必填）
-    const initial = options.initialGraph;
-    this.root =
-      initial === undefined ? createGraph() : { ...initial, subgraphs: initial.subgraphs ?? [] };
+    const initial = options.initialGraph ?? createGraph();
+    this.root = initial.subgraphs ? initial : { ...initial, subgraphs: [] };
     this.limits = options.viewportLimits ?? DEFAULT_VIEWPORT_LIMITS;
     // 子图导航装配（票 10）：返回值装配保 readonly 赋值面
     this.nav = new SubgraphNavigation({
@@ -128,6 +135,7 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
       setViewport: (viewport) => this.loop.setViewportSilent(viewport),
       source: () => this.sizeSource(),
     });
+    this.navigator = new NavigationCommands(navigationHostOf(this));
     const wired = wireController(options.initialViewport, wiringHostOf(this));
     this.loop = wired.loop;
     this.placement = wired.placement;
@@ -138,6 +146,7 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     this.external = wired.external;
     this.edits = wired.edits;
     this.viewports = wired.viewports;
+    this.gap = wired.gap;
     this.graph = containerViewAt(this.root, []);
     this.snapshots = createSnapshotStore(this.root, options.undoLimit ?? 100);
     this.history = new HistoryCommands({
@@ -160,12 +169,8 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   getViewport(): CanvasViewport {
     return this.loop.viewport;
   }
-  getViewportMachineState() {
-    return this.loop.machineState;
-  }
-  getSelectionState() {
-    return this.loop.selectionState;
-  }
+  getViewportMachineState = () => this.loop.machineState;
+  getSelectionState = () => this.loop.selectionState;
   getSelectedNodes(): CanvasNode[] {
     return selectedNodes(this.graph, this.loop.selectionState.selected);
   }
@@ -177,16 +182,10 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   selectEdge(edgeId: string, options?: { readonly additive?: boolean }): boolean {
     return this.loop.selectEdge(edgeId, options?.additive === true);
   }
-  getLinkState() {
-    return this.loop.linkState;
-  }
-  getRerouteState() {
-    return this.loop.rerouteState;
-  }
-  getNavPath = (): readonly string[] => this.nav.current;
-  getBreadcrumb(): { id: string; name: string }[] {
-    return breadcrumbOf(this.root, this.nav.current);
-  }
+  getLinkState = () => this.loop.linkState;
+  getRerouteState = () => this.loop.rerouteState;
+  getNavPath = (): readonly string[] => this.navigator.path();
+  getBreadcrumb = (): { id: string; name: string }[] => this.navigator.breadcrumb();
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -224,6 +223,9 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     this.duplicate.run(offset);
   toggleGroupSelection = (): boolean => this.layout.toggleGroup();
   fitGroupsToContents = (): number => this.layout.fitGroups();
+  /** 分组折叠/展开 toggle（票 10）：只读拦截（false 零快照）；图效果归排布协作件。 */
+  toggleGroupCollapsed = (groupId: string): boolean =>
+    !this.readOnlySlot.value && this.layout.toggleGroupCollapsed(groupId);
 
   alignSelection(axis: AlignAxis): boolean {
     return this.layout.align(axis);
@@ -231,6 +233,16 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
 
   distributeSelection(axis: DistributeAxis): boolean {
     return this.layout.distribute(axis);
+  }
+
+  /** 批量位置预览帧（票 07 间距手柄）：写视图不落快照——语义见 controller-types。 */
+  previewNodePositions(positions: ReadonlyMap<string, Point>): void {
+    this.gap.preview(positions);
+  }
+
+  /** 批量位置松手收口（票 07）：有未落账位移恰一张快照——语义见 controller-types。 */
+  commitNodePositions(): boolean {
+    return this.gap.commit();
   }
 
   autoLayout(options?: AutoLayoutOptions): boolean {
@@ -264,35 +276,24 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     return true;
   }
 
-  enterSubgraph(id: string, fitSize?: FitSize): boolean {
-    return this.navigate(() => this.nav.enter(id, fitSize));
-  }
+  enterSubgraph = (id: string, fitSize?: FitSize): boolean => this.navigator.enter(id, fitSize);
 
-  exitSubgraph(fitSize?: FitSize): boolean {
-    return this.navigate(() => this.nav.exit(fitSize));
-  }
+  exitSubgraph = (fitSize?: FitSize): boolean => this.navigator.exit(fitSize);
 
-  navigateTo(path: readonly string[], fitSize?: FitSize): boolean {
-    return this.navigate(() => this.nav.navigateTo(path, fitSize));
-  }
+  navigateTo = (path: readonly string[], fitSize?: FitSize): boolean =>
+    this.navigator.navigateTo(path, fitSize);
 
-  navigateBack(): boolean {
-    return this.navigate(() => this.nav.back());
-  }
-
-  /** 导航后收口：视图重取+选区跨容器修剪+一次订阅通知（导航本身零快照）。 */
-  private navigate(attempt: () => boolean): boolean {
-    if (!attempt()) return false;
-    this.refreshView();
-    this.loop.selectionState = pruneSelection(this.loop.selectionState, this.graph);
-    this.notify();
-    return true;
-  }
+  navigateBack = (): boolean => this.navigator.back();
 
   setViewport = (viewport: CanvasViewport): void => this.viewports.set(viewport);
 
   fitView = (width: number, height: number, margin?: number): boolean =>
     this.viewports.fit(width, height, margin);
+
+  setZoom = (scale: number, options?: SetZoomOptions) => this.viewports.setZoom(scale, options);
+  zoomBy = (factor: number): boolean => this.viewports.zoomBy(factor);
+  setZoomLocked = (locked: boolean): void => this.viewports.setZoomLocked(locked);
+  isZoomLocked = (): boolean => this.viewports.isZoomLocked();
 
   dispatchInput(event: KernelInputEvent): void {
     this.loop.dispatch(event);
@@ -302,41 +303,28 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     this.readOnlySlot.set(readOnly);
   }
   isReadOnly = (): boolean => this.readOnlySlot.value;
-  setNodeLocks(locks: NodeLockInput | undefined): void {
-    this.loop.setLocks(locks);
-  }
-  setConnectionRules(rules: ConnectionRules | undefined): void {
-    this.loop.setRules(rules);
-  }
-  setEdgeShape(shape: EdgeShape | undefined): void {
-    this.loop.setEdgeShape(shape);
-  }
-  setInputPointer(pointer: CanvasInputPointer | undefined): void {
+  setNodeLocks = (locks: NodeLockInput | undefined): void => this.loop.setLocks(locks);
+  setConnectionRules = (rules: ConnectionRules | undefined): void => this.loop.setRules(rules);
+  setEdgeShape = (shape: EdgeShape | undefined): void => this.loop.setEdgeShape(shape);
+  setInputPointer = (pointer: CanvasInputPointer | undefined): void =>
     this.loop.setInputPointer(pointer);
-  }
   getInputPointer = (): ResolvedInputPointer => this.loop.inputPointer;
   getContextHitAt = (x: number, y: number): ContextHit => this.loop.contextHitAt(x, y);
-  getContextMenuState(): ContextMenuOpen | undefined {
-    return this.loop.contextMenu;
-  }
+  getContextMenuState = (): ContextMenuOpen | undefined => this.loop.contextMenu;
 
-  closeContextMenu(): void {
-    this.loop.closeContextMenu();
-  }
+  closeContextMenu = (): void => this.loop.closeContextMenu();
 
   canUndo = (): boolean => this.history.canUndo();
   canRedo = (): boolean => this.history.canRedo();
   undo = (): boolean => this.history.undo();
   redo = (): boolean => this.history.redo();
-  toUiFormat(): CanvasUiFormat {
-    return toUiFormat(this.root, this.loop.viewport);
-  }
-  exportSVG(options?: ExportImageOptions): string {
-    return this.exports.svg(options);
-  }
-  exportPNG(options?: ExportPngOptions): Promise<Blob> {
-    return this.exports.png(options);
-  }
+  /** 历史时间线条目（票 05）：标签读取时差分，不暴露图快照。 */
+  getHistory = (): readonly HistoryEntry[] => this.history.getHistory();
+  /** 跳转任意历史格（票 05）：与连续 undo/redo 等价；越界 false。 */
+  jumpToHistory = (index: number): boolean => this.history.jumpToHistory(index);
+  toUiFormat = (): CanvasUiFormat => toUiFormat(this.root, this.loop.viewport);
+  exportSVG = (options?: ExportImageOptions): string => this.exports.svg(options);
+  exportPNG = (options?: ExportPngOptions): Promise<Blob> => this.exports.png(options);
 
   /** 命令式变更收口（票 01-10 各命令路）：容器写回+级联 prune+视图重取+选区修剪+恰一张快照+通知。 */
   mutate(next: CanvasGraphState): void {
@@ -367,7 +355,7 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   }
 
   /** 视图缓存重取（路径已钳制——containerViewAt 不抛）。 */
-  private refreshView(): void {
+  refreshView(): void {
     this.graph = containerViewAt(this.root, this.nav.current);
   }
 

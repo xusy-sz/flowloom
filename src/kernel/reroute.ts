@@ -21,6 +21,7 @@ import type { CanvasEdge, CanvasGraphState, KernelInputEvent } from './types';
 import type { LinkWorld } from './link';
 import { edgeShapeOf, shapePolyline, type ShapeWorld } from './edge-shape';
 import { hitTestNode, hitTestPort, portAnchor, topmostFirst, type PortWorld } from './hittest';
+import { hittableEdges, hittableNodes } from './group-collapse';
 import { semanticEdge } from './serialize';
 import { graphToScreen, screenToGraph, type Point } from './viewport';
 
@@ -125,7 +126,7 @@ export function hitTestReroutePoint(
   world: LinkWorld,
   screen: Point,
 ): ReroutePointHit | undefined {
-  for (const edge of topmostFirst(world.graph.edges)) {
+  for (const edge of topmostFirst(hittableEdges(world.graph))) {
     const points = reroutesOf(edge);
     for (let i = 0; i < points.length; i++) {
       const s = graphToScreen(viewport, points[i]!);
@@ -154,7 +155,7 @@ export function hitTestEdgePath(
 ): ReroutePathHit | undefined {
   const ports = portWorldOf(world);
   const shapes: ShapeWorld = { ...ports, edgeShape: world.edgeShape };
-  for (const edge of topmostFirst(world.graph.edges)) {
+  for (const edge of topmostFirst(hittableEdges(world.graph))) {
     const shape = edgeShapeOf(shapes, edge);
     const waypoints = edgeWaypoints(ports, edge);
     for (let k = 0; k + 1 < waypoints.length; k++) {
@@ -246,7 +247,8 @@ function noOp(state: RerouteMachineState, graph: CanvasGraphState): RerouteMachi
 
 /** LinkWorld→PortWorld 投影（端口合成查询面——hitTestPort 消费）。 */
 function portWorldOf(world: LinkWorld): PortWorld {
-  return { registry: world.registry, nodes: world.graph.nodes, subgraphs: world.subgraphs };
+  const nodes = hittableNodes(world.graph);
+  return { registry: world.registry, nodes, subgraphs: world.subgraphs };
 }
 
 function pointerDown(
@@ -265,7 +267,7 @@ function pointerDown(
   // 让位语义：节点体（选区机域）/端口热区（连线机域）优先——本机不抢起拖；
   // 组框带不让位（票内裁定：组框内边路径按压仍插点——内边是 reroute 主战场，
   // 组抓取在框内非边带仍可达，票 09 语义的边带让渡记档 spec/票 Resolution）
-  if (hitTestNode(world.viewport, world, world.graph.nodes, event) !== undefined)
+  if (hitTestNode(world.viewport, world, hittableNodes(world.graph), event) !== undefined)
     return noOp(state, world.graph);
   if (hitTestPort(world.viewport, portWorldOf(world), event) !== undefined) {
     return noOp(state, world.graph);
