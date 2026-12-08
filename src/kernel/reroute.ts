@@ -4,12 +4,14 @@
  * 删边/删端点节点时随边级联免费（无独立存储面即无孤儿残留面）。
  *
  * 交互机（视口机/连线机/选区机的姊妹第四机，纯 reducer over 抽象输入事件）：
- * - 边路径按压（非节点/非端口）=原位插点并抓起（点击留点）；中继点按压=抓起既有
+ * - 边路径按压（非节点/非端口）=pending 待定手势：按压不插点、不消费按下（选区机
+ *   同一下选中边，票 13）；指针越过 3px 点击阈值才在原按压点插点并抓起（拖动插点
+ *   =一张快照）；未越阈松开=零图变零快照（点击=选中）。中继点按压=抓起既有
  *   （点击删点——无位移松开即摘）；移动逐帧改点位（帧 commit=false 暂存渲染）。
  * - 终局恰一张快照（手势级快照粒度，票 04 立策）：松开 commit=true；Escape 有图
- *   变化才 commit（抓起未动=零变化零快照）。
+ *   变化才 commit（抓起未动/pending=零变化零快照）。
  * - 让位语义：按压命中节点/端口=no-op（选区机/连线机域不抢——派发环先喂本机，
- *   本机自查让位后事件落至后机）。
+ *   本机自查让位后事件落至后机）；增选键（Ctrl/Shift）边路径按压归选区机。
  *
  * 命中几何：分段曲线=waypoints（from 锚点+中继点+to 锚点）逐段走**每边生效形状**
  * （票 52 起——edgeShapeOf 词表 per-type/全局缺省解析，跟形状连带）：bezier=采样
@@ -21,8 +23,12 @@ import type { CanvasEdge, CanvasGraphState, KernelInputEvent } from './types';
 import type { LinkWorld } from './link';
 import { edgeShapeOf, shapePolyline, type ShapeWorld } from './edge-shape';
 import { hitTestNode, hitTestPort, portAnchor, topmostFirst, type PortWorld } from './hittest';
-import { semanticEdge } from './serialize';
+import { hittableEdges, hittableNodes } from './group-collapse';
 import { graphToScreen, screenToGraph, type Point } from './viewport';
+import { insertReroute, moveReroute, removeReroute, reroutesOf } from './reroute-data';
+
+/** 中继点数据操作公开面（票 11 既有 API——实现体住 reroute-data，本处再导出）。 */
+export { insertReroute, moveReroute, removeReroute } from './reroute-data';
 
 /** DOM button 语义：0=左键（reroute 手势专用键）。 */
 const LEFT_BUTTON = 0;
@@ -31,76 +37,9 @@ const ESCAPE_KEY = 'Escape';
 /** 中继点/边路径命中容差（屏幕 px——端口热区同档）。 */
 export const REROUTE_HIT_RADIUS = 8;
 
-// ---------- 数据操作（不可变值语义；无命中=同引用 no-op） ----------
-
-/** 边 reroutes 数组的非改写读取（缺省空数组语义单点）。 */
-function reroutesOf(edge: CanvasEdge): Point[] {
-  return edge.reroutes ?? [];
-}
-
-/** map 途经表：单边命中改写、其余原引用（结构共享单点——三个数据操作共用）。
- * 末点摘除（write 返 undefined）=语义边投影形落回（semanticEdge 单源共用）。 */
-function withEdgeReroutes(
-  graph: CanvasGraphState,
-  edgeId: string,
-  write: (points: Point[]) => Point[] | undefined,
-): CanvasGraphState {
-  let changed = false;
-  const edges = graph.edges.map((edge) => {
-    if (edge.id !== edgeId) return edge;
-    const next = write([...reroutesOf(edge)]);
-    changed = true;
-    return next === undefined ? semanticEdge(edge) : { ...edge, reroutes: next };
-  });
-  if (!changed) return graph;
-  return { ...graph, edges };
-}
-
-/** 在 index 处插入中继点（0..length——分段序直入）；边不存在或序越界=同引用。 */
-export function insertReroute(
-  graph: CanvasGraphState,
-  edgeId: string,
-  index: number,
-  point: Point,
-): CanvasGraphState {
-  const current = graph.edges.find((e) => e.id === edgeId)?.reroutes ?? [];
-  if (index < 0 || index > current.length) return graph;
-  return withEdgeReroutes(graph, edgeId, (points) => {
-    points.splice(index, 0, point);
-    return points;
-  });
-}
-
-/** 改写 index 处中继点坐标；同值/边不存在/序越界=同引用。 */
-export function moveReroute(
-  graph: CanvasGraphState,
-  edgeId: string,
-  index: number,
-  point: Point,
-): CanvasGraphState {
-  const current = graph.edges.find((e) => e.id === edgeId)?.reroutes ?? [];
-  const hit = current[index];
-  if (hit === undefined) return graph;
-  if (hit.x === point.x && hit.y === point.y) return graph;
-  return withEdgeReroutes(graph, edgeId, (points) => {
-    points[index] = point;
-    return points;
-  });
-}
-
-/** 摘除 index 处中继点（末点摘除即散——reroutes 键落回 undefined）；无命中=同引用。 */
-export function removeReroute(
-  graph: CanvasGraphState,
-  edgeId: string,
-  index: number,
-): CanvasGraphState {
-  const current = graph.edges.find((e) => e.id === edgeId)?.reroutes ?? [];
-  if (current[index] === undefined) return graph;
-  return withEdgeReroutes(graph, edgeId, (points) => {
-    points.splice(index, 1);
-    return points.length > 0 ? points : undefined;
-  });
-}
+/** 边路径「点击 vs 拖动」死区（屏幕 px；与渲染层 empty-drag 的 3px 点击死区同值
+ * 约定——跨层同值不通 import）：pending 越阈才插点，未越阈松开=纯选中（票 13）。 */
+export const REROUTE_CLICK_THRESHOLD_PX = 3;
 
 // ---------- 分段几何（图坐标域——渲染层拼路径串、命中测试取段） ----------
 
@@ -125,7 +64,7 @@ export function hitTestReroutePoint(
   world: LinkWorld,
   screen: Point,
 ): ReroutePointHit | undefined {
-  for (const edge of topmostFirst(world.graph.edges)) {
+  for (const edge of topmostFirst(hittableEdges(world.graph))) {
     const points = reroutesOf(edge);
     for (let i = 0; i < points.length; i++) {
       const s = graphToScreen(viewport, points[i]!);
@@ -154,7 +93,7 @@ export function hitTestEdgePath(
 ): ReroutePathHit | undefined {
   const ports = portWorldOf(world);
   const shapes: ShapeWorld = { ...ports, edgeShape: world.edgeShape };
-  for (const edge of topmostFirst(world.graph.edges)) {
+  for (const edge of topmostFirst(hittableEdges(world.graph))) {
     const shape = edgeShapeOf(shapes, edge);
     const waypoints = edgeWaypoints(ports, edge);
     for (let k = 0; k + 1 < waypoints.length; k++) {
@@ -194,10 +133,19 @@ function distanceToSegment(p: Point, a: Point, b: Point): number {
 
 // ---------- 交互机 ----------
 
-/** 在途手势：抓起某边某序中继点。fresh=本次手势新插（点击留点）；否则抓既有
- * （无位移松开=点击删点）。moved=手势内点位实际改过（Escape 有变才 commit 依据）。 */
+/** 在途手势：pending=边路径按压待定（未越点击阈值，不插点不消费按下——选区机同一下
+ * 选中边）；drag=抓起某边某序中继点。fresh=本次手势新插；否则抓既有（无位移松开=
+ * 点击删点）。moved=手势内点位实际改过（Escape 有变才 commit 依据）。 */
 export type RerouteGesture =
   | { kind: 'idle' }
+  | {
+      kind: 'pending';
+      edgeId: string;
+      index: number;
+      /** 按压屏幕点（阈值判定域）与按压处图坐标（越阈后的插入点）。 */
+      start: Point;
+      at: Point;
+    }
   | { kind: 'drag'; edgeId: string; index: number; fresh: boolean; moved: boolean };
 
 export interface RerouteMachineState {
@@ -210,8 +158,8 @@ export function initialRerouteMachineState(): RerouteMachineState {
 
 /** reducer 结果：新状态+本事件图效果（无效果时与传入同引用）+手势完成信号——
  * 门面按 commit 分流：true 恰 commit 一张快照（选区机 SelectionMachineResult 同形）。
- * consumed=只读姿态（票 14 加性字段）：边路径/中继点按压被本机吞掉（无动作、不动
- * 图）——派发环据此不把事件下传选区机（否则会当空白起框选清选区）。 */
+ * consumed=只读姿态（票 14 加性字段）：中继点按压被本机吞掉（无动作、不动图）——
+ * 派发环据此不把事件下传选区机；边路径按压不吞（票 13：只读选边=看，落选区机）。 */
 export interface RerouteMachineResult {
   state: RerouteMachineState;
   graph: CanvasGraphState;
@@ -246,7 +194,8 @@ function noOp(state: RerouteMachineState, graph: CanvasGraphState): RerouteMachi
 
 /** LinkWorld→PortWorld 投影（端口合成查询面——hitTestPort 消费）。 */
 function portWorldOf(world: LinkWorld): PortWorld {
-  return { registry: world.registry, nodes: world.graph.nodes, subgraphs: world.subgraphs };
+  const nodes = hittableNodes(world.graph);
+  return { registry: world.registry, nodes, subgraphs: world.subgraphs };
 }
 
 function pointerDown(
@@ -256,37 +205,40 @@ function pointerDown(
 ): RerouteMachineResult {
   if (event.button !== LEFT_BUTTON || state.gesture.kind !== 'idle')
     return noOp(state, world.graph);
+  // 增选键（票 13）：Ctrl/Shift 点边路径归选区机（边选中增减/共存）——本机不起拖
+  // 不插点；中继点热区仍归本机（拖点/点击删点不受增选键影响）；无修饰边路径=
+  // pending（点击=选中、越 3px 阈值拖动=插点，票 13）。
+  const additive = event.modifiers.includes('ctrl') || event.modifiers.includes('shift');
+  if (additive && hitTestReroutePoint(world.viewport, world, event) === undefined)
+    return noOp(state, world.graph);
   // 让位语义：节点体（选区机域）/端口热区（连线机域）优先——本机不抢起拖；
-  // 组框带不让位（票内裁定：组框内边路径按压仍插点——内边是 reroute 主战场，
-  // 组抓取在框内非边带仍可达，票 09 语义的边带让渡记档 spec/票 Resolution）
-  if (hitTestNode(world.viewport, world, world.graph.nodes, event) !== undefined)
+  // 组框带不让位（票内裁定：组框内边路径按压仍归本机 pending/拖动插点——内边是
+  // reroute 主战场；组抓取在框内非边带仍可达，票 09 语义的边带让渡记档 spec/票）。
+  if (hitTestNode(world.viewport, world, hittableNodes(world.graph), event) !== undefined)
     return noOp(state, world.graph);
   if (hitTestPort(world.viewport, portWorldOf(world), event) !== undefined) {
     return noOp(state, world.graph);
   }
-  // 只读姿态（票 14）：边路径/中继点按压=吞掉无动作——不插点、不起拖、不清选区
-  // （不回落选区机当空白处理；命不中边则照旧放手给框选）
-  if (world.readOnly) return consumeIfOnEdge(state, world, event);
-  return grabOrInsert(state, world, event);
+  // 只读姿态（票 14/13）：中继点按压=吞掉无动作（不拖不删不清选区）；边路径按压
+  // 放行给选区机——选边是交互态（看），不插点不起拖；空白照旧落选区机框选。
+  if (world.readOnly) return consumeIfOnDot(state, world, event);
+  return grabOrPending(state, world, event);
 }
 
-/** 只读按压命中判定：边路径或中继点热区→consumed（零动作零图变）；空白=沿用
- * no-op（事件落选区机起框选——框选是保留面）。 */
-function consumeIfOnEdge(
+/** 只读中继点按压=consumed（零动作零图变）；边路径/空白=no-op 放行选区机。 */
+function consumeIfOnDot(
   state: RerouteMachineState,
   world: LinkWorld,
   event: Extract<KernelInputEvent, { type: 'pointer-down' }>,
 ): RerouteMachineResult {
-  const onEdge =
-    hitTestReroutePoint(world.viewport, world, event) !== undefined ||
-    hitTestEdgePath(world.viewport, world, event) !== undefined;
-  if (!onEdge) return noOp(state, world.graph);
+  if (hitTestReroutePoint(world.viewport, world, event) === undefined)
+    return noOp(state, world.graph);
   return { state, graph: world.graph, commit: false, consumed: true };
 }
 
-/** 让位后的起拖分岔：中继点热区=抓起既有（点击删点候态）；边路径=原位插点并抓起
- * （点击留点候态）；空白=放手（选区机落框选）。 */
-function grabOrInsert(
+/** 让位后的按压分岔：中继点热区=抓起既有（点击删点候态）；边路径=pending 待定
+ * （未越阈不插点——点击=选中，票 13）；空白=放手（选区机落框选）。 */
+function grabOrPending(
   state: RerouteMachineState,
   world: LinkWorld,
   event: Extract<KernelInputEvent, { type: 'pointer-down' }>,
@@ -302,8 +254,16 @@ function grabOrInsert(
   const onPath = hitTestEdgePath(world.viewport, world, event);
   if (onPath === undefined) return noOp(state, world.graph);
   return {
-    state: dragGesture(state, onPath.edgeId, onPath.index, true),
-    graph: insertReroute(world.graph, onPath.edgeId, onPath.index, onPath.at),
+    state: {
+      gesture: {
+        kind: 'pending',
+        edgeId: onPath.edgeId,
+        index: onPath.index,
+        start: { x: event.x, y: event.y },
+        at: onPath.at,
+      },
+    },
+    graph: world.graph,
     commit: false,
   };
 }
@@ -324,6 +284,7 @@ function pointerMove(
   event: Extract<KernelInputEvent, { type: 'pointer-move' }>,
 ): RerouteMachineResult {
   const gesture = state.gesture;
+  if (gesture.kind === 'pending') return movePending(state, world, gesture, event);
   if (gesture.kind !== 'drag') return noOp(state, world.graph);
   const graph = moveReroute(
     world.graph,
@@ -339,11 +300,49 @@ function pointerMove(
   };
 }
 
-/** 松开（不读坐标，取消路 pointercancel 视同）：新插（fresh）=点击留点；抓既有
- * 无位移=点击删点；拖动过=手势完成——均恰一次 commit（门面快照 store 同引用去重
- * 兜底零变化退化）。 */
+/** pending 越阈提升：在原按压点插点并跟到当前指针（与旧「按下即插点再拖」同形，
+ * 只是推迟到超过点击死区）；未越阈/边已失=同引用 no-op（点击=选中，不落图变）。 */
+function movePending(
+  state: RerouteMachineState,
+  world: LinkWorld,
+  gesture: Extract<RerouteGesture, { kind: 'pending' }>,
+  event: Extract<KernelInputEvent, { type: 'pointer-move' }>,
+): RerouteMachineResult {
+  const dx = event.x - gesture.start.x;
+  const dy = event.y - gesture.start.y;
+  if (dx * dx + dy * dy <= REROUTE_CLICK_THRESHOLD_PX * REROUTE_CLICK_THRESHOLD_PX) {
+    return noOp(state, world.graph);
+  }
+  const inserted = insertReroute(world.graph, gesture.edgeId, gesture.index, gesture.at);
+  if (inserted === world.graph) return noOp(state, world.graph); // 边已失：保持 pending 待松开收场
+  return {
+    state: {
+      gesture: {
+        kind: 'drag',
+        edgeId: gesture.edgeId,
+        index: gesture.index,
+        fresh: true,
+        moved: true,
+      },
+    },
+    graph: moveReroute(
+      inserted,
+      gesture.edgeId,
+      gesture.index,
+      screenToGraph(world.viewport, event),
+    ),
+    commit: false,
+  };
+}
+
+/** 松开（不读坐标，取消路 pointercancel 视同）：pending 未越阈=零图变零 commit
+ * （点击=选中，票 13）；新插（fresh）=拖动插点留驻；抓既有 无位移=点击删点；
+ * 拖动过=手势完成——均恰一次 commit（门面快照 store 同引用去重兜底零变化退化）。 */
 function pointerUp(state: RerouteMachineState, graph: CanvasGraphState): RerouteMachineResult {
   const gesture = state.gesture;
+  if (gesture.kind === 'pending') {
+    return { state: { ...state, gesture: { kind: 'idle' } }, graph, commit: false };
+  }
   if (gesture.kind !== 'drag') return noOp(state, graph);
   if (!gesture.fresh && !gesture.moved) {
     return {
@@ -355,15 +354,19 @@ function pointerUp(state: RerouteMachineState, graph: CanvasGraphState): Reroute
   return { state: { ...state, gesture: { kind: 'idle' } }, graph, commit: true };
 }
 
-/** Escape：手势归 idle；有图变化（新插或拖动过）commit 留在当前位——快照队列
- * current 停在手势前，不 commit 会跳档（选区机同由）；抓起未动=零变化不 commit。 */
+/** Escape：pending 归 idle（零图变零 commit）；drag 归 idle 且有图变化（新插或拖动
+ * 过）commit 留在当前位——快照队列 current 停在手势前，不 commit 会跳档（选区机同由）；
+ * 抓起未动=零变化不 commit。 */
 function keyDown(
   state: RerouteMachineState,
   graph: CanvasGraphState,
   key: string,
 ): RerouteMachineResult {
   const gesture = state.gesture;
-  if (key !== ESCAPE_KEY || gesture.kind !== 'drag') return noOp(state, graph);
+  if (key !== ESCAPE_KEY || gesture.kind === 'idle') return noOp(state, graph);
+  if (gesture.kind === 'pending') {
+    return { state: { ...state, gesture: { kind: 'idle' } }, graph, commit: false };
+  }
   return {
     state: { ...state, gesture: { kind: 'idle' } },
     graph,

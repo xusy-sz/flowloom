@@ -2,6 +2,57 @@
 
 semver；每里程碑发版。
 
+## 1.35.0 — 画布手感与规模化补强（canvas-polish）（2026-12-09）
+
+动机：1.34.0 的结构编辑能力已完整（子图、reroute、四类边型、跨线桥、对齐/分布/自动布局、外部写入零快照、只读、聚焦/调暗、抬升、剔除、缩放档），但日常手感与规模化渲染仍有明显缺口：拖动没有吸附与参考线；分组不能折叠让位、不能拖框改成员；边不能选中删除/悬停剪断/隐藏，也没有宿主数据与自定义内容槽；历史不可读；小地图与边层全量走 SVG DOM；缩放控制、背景、世界坐标 overlay、间距手柄、拖拽复制、批量连线都要宿主重写。本版按 **可选、加性、内核优先** 补齐四组能力（A 交互手感 / B 可读与控制 / C 扩展性 / D 规模化渲染），并以 `playground/ai-canvas.html` 作为组合验收页。
+
+**版本裁定**：1.35.0 = minor + 行为审计，不是 major。新增公共 API 全部为加法（新 prop / 字段 / 方法 / 命令 / token / DOM 钩 / 卫星组件）；内核纯函数为零 DOM 依赖。唯一**无 prop 可回退**的交互变化是边点击语义（见下），按仓库惯例逐条披露。所有新能力缺省关或保持 1.34.0 行为：`snap` / `edgeTools` / `edgeHidden` / `background` / `overlay` / `edgeLayer` 缺省关或 `'svg'`，`lowTier` 缺省 `'block'`，历史时间线 / 缩放控制 / 间距手柄是宿主按需挂载的卫星件。
+
+**行为变化审计**：
+
+- **边点击=选中（无回退 prop）**：plain 点击边路径现在选中该边（图零变化、零快照），替换现选；Ctrl/Shift 点击增减并可与节点选区共存；点空白/Esc 清空；Delete 同删选中节点与边（仍一张快照）；框选仍只选节点。中继点插入从「点击留点」改为「按住拖动超过 3px 才插点并跟手」；只读姿态下点边仍可选中（选=看），不写图。依赖旧「点击留点」的宿主需改为拖动插入。
+- **Minimap 缺省位图**：`renderMode` 缺省 `'canvas'`（节点/组/边画进单张位图，视口矩形仍为 overlay）；2D context 不可用（jsdom/老环境）自动回退旧逐节点 SVG；显式 `renderMode:'svg'` 逐字回到 1.34.0 行为。Canvas 档底图投影在图/几何变化时重算，平移缩放只更新 overlay；主题切换不触发重绘（需图变化或重挂）。
+- **分组折叠/展开进 undo**（D1）：与 `toggleNodeCollapsed` 一致，折叠/展开各一张快照（让位位移合并进同一张），不是纯浏览态。
+- **边数据进语义半边**（D2）：`CanvasEdge.data` 参与 `semanticHash`、剪贴板与复制；布局半边不重复存。旧 UI 格式无该键照常读。
+- **只读边界**：程序化写面（`toggleGroupCollapsed` / `resizeGroup` / `duplicateSelection` / `setEdgeData` / `removeEdge` …）恒放行；渲染层手势与内建命令由只读拦截，行为同 1.34.0 口径。
+- **旧宿主零变化面**：点/拖节点、端口、组框拖动、框选、平移、中继点拖动/点击删点、组框缩放以外的一切既有交互、既有 DOM 钩、既有 aria 基线、既有序列化版本（v1）均不变。
+
+**一、交互手感**
+
+- **拖拽吸附与智能参考线（票 08/09）**：`CanvasView.snap?: boolean | SnapOptions`，缺省 false。`SnapOptions`：`thresholdPx`（屏幕 px，缺省 8）、`align`（缺省 `'edges+centers'`）、`equalSpacing`（缺省 true）、`multiSelect`（true）、`resize`（true）、`guides`（true）。内核 `computeSnap` 纯函数；单节点/多选整体包围盒/组框吸附；等间距按同行/同列识别并显示距离与分段标注；阈值是屏幕像素（按缩放折算）；按住 Alt 临时关闭（组框缩放同款）；候选集先按视口剔除（含宿主 pinned 候选），不扫全图；参考线挂世界层、`pointer-events:none`、`--fl-guide*` token；程序化移动不吸附；一次手势一张快照。
+- **分组折叠（票 10/11）**：`CanvasGroup` 增 `collapsed` / `expandedBounds` / `collapseShifts`（布局半边，不进 `semanticHash`；旧档无键读展开）。`controller.toggleGroupCollapsed(groupId)`；折叠钮在组框悬浮/选中时出现，`aria-expanded` 同步，双击组头同义；折叠态压成 220×64 文件夹卡片、显示成员数与展开箭头，成员节点与任一端点在组内的边不挂载（图/选区/剪贴板/序列化不变）。让位布局：按 28px 行/列容差识别后继并向压缩卡片方向收拢，碰撞则放弃该轴；锁定外部节点不推；展开从压缩相位反解，折叠后被手动移动的节点保留新位置；折叠/展开与让位同一次快照。
+- **组框缩放与成员结算（票 12）**：选中组框出现八向手柄；拖动只预览，松手结算；按节点中心判定（边界算内）：未归组普通节点中心在框内即加入，直接成员中心在框外即移出；锁定节点不移入/移出；他组成员不被抢占；子图容器内只在同容器结算。`controller.resizeGroup(groupId, bounds)`；缩放与成员变化合并一张快照；折叠组禁用缩放；`fitGroupsToContents` 语义不变。
+- **边选中与 Delete（票 13）**：`SelectionMachineState.edges` + `controller.getSelectedEdges()` / `selectEdge(edgeId, { additive? })` / `clearEdgeSelection()`；点击替换、Ctrl/Shift 增减、空白/Esc 清空、可删边受锁面冻结过滤；Delete 同删节点与边一张快照；`data-fl-edge-selected` / `data-fl-edge-hover` 钩子，库零内建颜色（`--fl-edge-*` 可覆写）。
+- **悬停剪断与隐藏连线（票 14）**：`CanvasView.edgeTools?: boolean`，缺省 false；开启后悬停约 400ms 在边中点显示剪断钮，点击删边一张快照，离开/Esc 收起；触屏、只读、锁定边（任一端点锁定）不启用。`CanvasView.edgeHidden?: boolean`，缺省 false；隐藏时卸载连线视觉层与悬停几何计算，保留图/连接/素材引用/剔除/LOD/导出；进入隐藏清空边选中。
+- **间距手柄（票 07）**：`GapHandles` 卫星（宿主挂载）；选中 ≥2 普通节点时在相邻间隙显示可拖拽手柄，拖动调整该段间距并顺序推移后续节点，松手一张快照；双击把该轴均分（与 `distributeSelection` 同源）；不改选区、不触发吸附；v1 组与子图不参与。内核 `distributeWithGap` / `dragGapSegment`。
+- **Alt 拖拽复制与 Mod+D（票 03）**：内核 `duplicateSelection(graph, selected, { offset, alloc })`；`controller.duplicateSelection(offset?)`；`fl:duplicate`（Mod+D）与 Alt+拖拽。**Alt 点击不复制**（只选中），拖动超过 3px 才在起点克隆并跟手；松 Alt 不取消克隆；复制选中节点、两端都在选区的内部边、完全被选中的组；外部边不复制、`nodeStates` 不复制；一次手势一张快照。
+- **多选批量连线（票 16）**：≥2 选中出现选区连接柄；拖到目标节点/端口，内核 `connectSelectionTo` 对每个源找兼容输出口，按既有连接校验（锁/矩阵/`ConnectionRules`/目标基数）逐条建边；兼容者建边、不兼容跳过、零条 no-op；一张快照；`CanvasView.onBatchConnect` 回报 `{created, skipped}`；拖到空白仍走既有搜索落位单连路径。
+
+**二、可读与控制**
+
+- **历史 diff 描述与时间线（票 05）**：内核 `describeChange(before, after)` 返回 `add-nodes` / `remove-nodes` / `move` / `resize` / `connect` / `disconnect` / `rename` / `group` / `collapse` / `data` / `mixed`；`SnapshotStore.entries()` / `goTo(index)`；`controller.getHistory()` / `jumpToHistory(index)`（索引与连续 undo/redo 等价，不暴露图快照）；标签读取时差分，外部写入 rebase 后重算。`HistoryTimeline` 卫星：倒序行、当前行高亮、点击跳转、可选撤销/重做、`labels` 覆盖，`role="list"`。
+- **缩放控制与锁定（票 04）**：`controller.setZoom(scale, { anchor? })` / `zoomBy(factor)` / `setZoomLocked(boolean)` / `isZoomLocked()`；与滚轮/键盘/`fitView` 共用同一夹取与锚点数学，范围仍由构造期 `viewportLimits` 定值。锁定只拦缩放（滚轮/捏合/键盘/按钮/setZoom），保留平移、框选、节点定位；`fitView` 只居中不缩放。锁定是旁挂交互态（不进图/undo/序列化，卸载不重置）。`ZoomControl` 卫星：适配、预设（35/50/100%）、加减、锁定、aria label 可覆盖、`onViewportChange` 供宿主持久化；库不写 localStorage。
+- **点阵/网格背景（票 02）**：`CanvasView.background?: BackgroundOptions`，缺省不渲染；`variant:'dots'|'grid'|'cross'`、`gap`（屏幕 px，缺省 24）、`size`；随平移缩放，间距按 2 的幂自适应保证屏幕间距落在 `[gap, 2×gap)`；世界层最底、`pointer-events:none`、不进图/undo/导出；`--fl-bg-*` token。
+
+**三、扩展性**
+
+- **边数据与自定义边内容（票 15）**：`CanvasEdge.data?: Readonly<Record<string, unknown>>`（语义半边：`semanticHash` 稳定序列化、剪贴板、复制、`addEdge`）；`controller.setEdgeData(edgeId, patch)` 一张快照。`CanvasView.edgeComponent?: EdgeComponent` 单槽，props `{ edge, selected, hovered, scale }`，宿主返回 SVG 内容（标签/徽章/流动画），路径/箭头/命中/选中悬停钩仍由库负责；按 `edge.data.kind` 分支，不引入边类型注册表。内容槽不进 PNG/SVG 导出。外部写入面仍只吃节点变化。
+- **世界坐标 overlay（票 19）**：`CanvasView.overlay?: Snippet` 渲染在世界层、节点之上、卫星 UI 之下，随平移缩放；缺省 `pointer-events:none`，`overlayInteractive` 为 true 时宿主自管命中。不进图/undo/序列化；无 Svelte 上下文的宿主改用自定义节点/卫星件。
+
+**四、规模化渲染**
+
+- **小地图 Canvas 位图与类型统计（票 06）**：Minimap 内部单张 `<canvas>` 画节点/组/边，视口矩形保留 SVG overlay；平移缩放只更新 overlay，图变化才重画底图；DPR 与位图上限；Canvas 不可用回退 SVG。`renderMode?: 'canvas' | 'svg'`（缺省 canvas）、`stats?: boolean`（悬浮按 typeId 计数，类型名取注册表 label，不悬浮不计算）。
+- **2D 基础边层（票 18）**：`CanvasView.edgeLayer?: 'svg' | 'canvas' | 'auto'`，缺省 `'svg'`；canvas 只画简单边的基础描边（无箭头/标签/中继点/桥/动画/选中悬停光晕；复杂边仍 SVG），SVG 保留箭头、命中、选中/悬停/剪断钩。视口裁剪、几何修订路径缓存、DPR 与 8M 像素上限、超限回退 SVG；不改图/序列化/`semanticHash`。
+- **低配档宿主内容槽（票 17）**：`NodeTypeDef.lowTier?: 'block' | 'content'`，缺省 `'block'`；仅 `chrome:'content'` 型可声明 `'content'`，低配档仍挂宿主内容组件并传 `NodeContentProps.lod:'low'`（廉价缩略图由宿主自决）；默认节点低配仍零子树。剔除/选中回全量/`fullIds` 行为不变。
+
+**五、验收**
+
+- **AI canvas 组合示例（票 20）**：新增 `playground/ai-canvas.html`（hub 入口），一张图组合富内容节点、`nodeStates` 进度、入场动画、聚焦/调暗、抬升、只读、吸附、分组折叠、边数据/自定义标签、历史时间线、小地图、缩放控制、背景、overlay、2D 边层与低配内容槽；每项提供开/关演示与读数，全部本地素材、零网络请求，作为发版验收清单。
+
+**测试与门禁**：`npm run check` 全绿（187 文件 / 1613 测试，code_limits 0 违规）；`npm run play:build` 通过；`npm run dist:build` 四件套重建；真实浏览器 harness 覆盖小地图 5000 节点位图、2D 边层 DOM 路径数、低配内容槽挂载数、折叠展开往返与 `playground/ai-canvas.html` 全能力开关（58/58 断言，零页面异常/console error）。
+
+**已知边界**：5000 边 60fps 目标在无 GPU 的 headless SwiftShader 环境未达（瓶颈是刻意保留在 SVG 的箭头路径；真实 GPU 浏览器需另测）；分组折叠让位按「向压缩卡片收拢（左/上）」实现——spec 文字「右移/下移」与「利用收起的空间」自相矛盾，按后者与参考行为取；`collapseShifts` 存折叠前位置锚点（两数即可可逆，字段名沿用 spec）；组框缩放成员为 id 级归属（节点坐标恒绝对，无相对坐标换算）；`edgeComponent` 内容不进导出；外部改边数据（`applyExternal`）不在 v1；边数据剪贴板格式仍 v1（新增键为加法可选）；触屏专用手势/双指平移/边键盘遍历/嵌套分组/协作仍不在范围。
+
 ## 1.34.0 — 画布输入契约（键盘出口 / 条件键位 / 指针拖动缺省）（2026-11-24）
 
 动机：LF-82 实机复现的画布键盘陷阱——画布根是单 tab stop 的 `role="application"`，Tab/Shift+Tab 被绑成图序遍历，无出口键、焦点环不可见，键盘用户进得去出不来（WCAG 2.1.2）；同时第一用户（维护者本人）的指针习惯是空画布左键拖=平移，1.33.0 的框选缺省日常误触。本版把「键盘出口 + 焦点环 + Tab 遍历开关 + 条件键位 + 指针拖动缺省」合成一次发布：出口与指针缺省是可回退的交互契约，条件键位与 `input` 是声明式配置面，全部能力不进图数据/undo/序列化。

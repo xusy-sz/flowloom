@@ -175,17 +175,18 @@ describe('只读姿态·连线机与 reroute 机', () => {
     expect(c.getState().edges[0]).toMatchObject({ id: 'e1' });
   });
 
-  it('边路径按压=吞掉无动作：不插点、不起拖、不清选区、零通知', () => {
+  it('边路径按压=只选边（选区机）：不插点、不起拖、不改图、一次通知', () => {
     const c = makeController();
     c.setReadOnly(true);
     click(c, 380, 24); // 选 b
     const fired = notificationCounter(c);
     c.dispatchInput(down(235, 34)); // e1 路径中点（a.out→b.in 直线 y=34）
-    expect(c.getRerouteState().gesture.kind).toBe('idle');
+    expect(c.getRerouteState().gesture.kind).toBe('idle'); // 只读不插点不起拖
     expect(c.getSelectionState().gesture.kind).toBe('idle'); // 不落框选
-    expect(c.getSelectionState().selected).toEqual(new Set(['b'])); // 不清选区
+    expect(c.getSelectionState().selected).toEqual(new Set()); // 点边替换节点选区
+    expect([...(c.getSelectionState().edges ?? [])]).toEqual(['e1']); // 选边=看（票 13）
     expect(c.getState().edges[0]?.reroutes).toBeUndefined();
-    expect(fired()).toBe(0);
+    expect(fired()).toBe(1); // 选区变化恰一次通知
     c.dispatchInput(up(235, 34));
     expect(c.canUndo()).toBe(false);
   });

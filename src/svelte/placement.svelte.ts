@@ -8,8 +8,10 @@
  * onNodeDoubleClick 钩子改道（在位且非显式拒接=宿主吃双击；缺省/false 回落改名）。 */
 import {
   hitTestEdgePath,
+  hitTestGroupHeader,
   hitTestNode,
   graphToScreen,
+  hittableNodes,
   nodeChrome,
   screenToGraph,
   selectionAnchor,
@@ -116,9 +118,10 @@ function activateAnchor(deps: PlacementDeps): void {
 
 /** 双击落点判定（票 15 双击面统一收口）：平移模式（空格按住/平移中）不弹；
  * 命中子图占位→进入该子图（票 10，ComfyUI 同构）；命中普通节点→改道钩子优先、
- * 缺省回落分派标题编辑（story 26——票 32）；命中保留代理→忽略；未命中节点但
- * 命中边路径→不弹面板（story 10 语义=双击**空白**——票 11 记档的「边路径双击
- * 照弹搜索面板」噪声就此收口）；真空白→双锚开面。 */
+ * 缺省回落分派标题编辑（story 26——票 32）；命中保留代理→忽略；命中组头（票 10：
+ * 组框顶带，折叠卡片整盒）→折叠钮同义 toggle；未命中节点但命中边路径→不弹面板
+ * （story 10 语义=双击**空白**——票 11 记档的「边路径双击照弹搜索面板」噪声就此
+ * 收口）；真空白→双锚开面。 */
 function dblClickSpot(
   deps: PlacementDeps,
   clientX: number,
@@ -131,11 +134,18 @@ function dblClickSpot(
   const hit = hitTestNode(
     deps.viewport(),
     { registry: deps.controller.registry, subgraphs: view.subgraphs },
-    view.nodes,
+    hittableNodes(view),
     local,
   );
   if (hit !== undefined) {
     activateNodeAt(deps, hit, local);
+    return undefined;
+  }
+  const header = hitTestGroupHeader(deps.viewport(), view.groups, local);
+  if (header !== undefined) {
+    // 只读拦用户手势（票 14 姿态）：程序化 toggleGroupCollapsed 恒放行，双击面
+    // 自己判只读——组头折叠是用户手势，只读下不落快照。
+    if (!deps.controller.isReadOnly()) deps.controller.toggleGroupCollapsed(header.id);
     return undefined;
   }
   if (hitTestEdgePath(deps.viewport(), linkWorldOf(deps, view), local) !== undefined) {

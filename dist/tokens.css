@@ -98,6 +98,39 @@
   --fl-minimap-link: #64748b;
   --fl-minimap-border: #e2e8f0;
   --fl-minimap-radius: 6px;
+  --fl-minimap-stats-bg: #ffffff;
+  --fl-minimap-stats-fg: #334155;
+
+  /* canvas-polish 画布补强族：吸附参考线/点阵背景/边交互/折叠钮/组缩放手柄/
+   * 间距手柄/批量连线柄/历史时间线/缩放控制的视觉缺省——全部两段式
+   * （宿主可覆写+组件内浅色回退）。--fl-edge-selected 别名选区色一族一色。 */
+  --fl-bg-dot: #cbd5e1;
+  --fl-bg-line: #e2e8f0;
+  --fl-bg-cross: #94a3b8;
+  --fl-guide: #ec4899;
+  --fl-guide-label-bg: #ec4899;
+  --fl-guide-label-fg: #ffffff;
+  --fl-edge-selected: var(--fl-selection);
+  --fl-edge-hover: #94a3b8;
+  --fl-edge-cut-bg: #ffffff;
+  --fl-edge-cut-border: #dc2626;
+  --fl-edge-cut-fg: #dc2626;
+  --fl-group-collapse-bg: #ffffff;
+  --fl-group-collapse-fg: #475569;
+  --fl-group-resize-bg: #ffffff;
+  --fl-group-resize-border: #2563eb;
+  --fl-gap-handle: #64748b;
+  --fl-gap-handle-bg: #ffffff;
+  --fl-connect-handle: #16a34a;
+  --fl-connect-handle-bg: #ffffff;
+  --fl-history-bg: #ffffff;
+  --fl-history-border: #e2e8f0;
+  --fl-history-fg: #334155;
+  --fl-history-current: #2563eb;
+  --fl-zoom-bg: #ffffff;
+  --fl-zoom-border: #e2e8f0;
+  --fl-zoom-fg: #334155;
+  --fl-zoom-active-bg: #eff6ff;
 }
 
 /* 深色表（owner 过目返工：charcoal 暖灰→slate 冷灰族——与浅色同族一体，去「土」；
@@ -138,6 +171,34 @@
     --fl-minimap-node: #475569;
     --fl-minimap-link: #8291a6;
     --fl-minimap-border: #334155;
+    --fl-minimap-stats-bg: #1a2332;
+    --fl-minimap-stats-fg: #e2e8f0;
+    --fl-bg-dot: #475569;
+    --fl-bg-line: #334155;
+    --fl-bg-cross: #8291a6;
+    --fl-guide: #f472b6;
+    --fl-guide-label-bg: #f472b6;
+    --fl-guide-label-fg: #10131a;
+    --fl-edge-hover: #8291a6;
+    --fl-edge-cut-bg: #1e293b;
+    --fl-edge-cut-border: #f87171;
+    --fl-edge-cut-fg: #f87171;
+    --fl-group-collapse-bg: #1e293b;
+    --fl-group-collapse-fg: #cbd5e1;
+    --fl-group-resize-bg: #1e293b;
+    --fl-group-resize-border: #60a5fa;
+    --fl-gap-handle: #94a3b8;
+    --fl-gap-handle-bg: #1e293b;
+    --fl-connect-handle: #4ade80;
+    --fl-connect-handle-bg: #1e293b;
+    --fl-history-bg: #1a2332;
+    --fl-history-border: #334155;
+    --fl-history-fg: #e2e8f0;
+    --fl-history-current: #60a5fa;
+    --fl-zoom-bg: #1a2332;
+    --fl-zoom-border: #334155;
+    --fl-zoom-fg: #e2e8f0;
+    --fl-zoom-active-bg: #1e3a5f;
   }
 }
 
@@ -175,4 +236,32 @@
   --fl-minimap-node: #475569;
   --fl-minimap-link: #8291a6;
   --fl-minimap-border: #334155;
+  --fl-minimap-stats-bg: #1a2332;
+  --fl-minimap-stats-fg: #e2e8f0;
+  --fl-bg-dot: #475569;
+  --fl-bg-line: #334155;
+  --fl-bg-cross: #8291a6;
+  --fl-guide: #f472b6;
+  --fl-guide-label-bg: #f472b6;
+  --fl-guide-label-fg: #10131a;
+  --fl-edge-hover: #8291a6;
+  --fl-edge-cut-bg: #1e293b;
+  --fl-edge-cut-border: #f87171;
+  --fl-edge-cut-fg: #f87171;
+  --fl-group-collapse-bg: #1e293b;
+  --fl-group-collapse-fg: #cbd5e1;
+  --fl-group-resize-bg: #1e293b;
+  --fl-group-resize-border: #60a5fa;
+  --fl-gap-handle: #94a3b8;
+  --fl-gap-handle-bg: #1e293b;
+  --fl-connect-handle: #4ade80;
+  --fl-connect-handle-bg: #1e293b;
+  --fl-history-bg: #1a2332;
+  --fl-history-border: #334155;
+  --fl-history-fg: #e2e8f0;
+  --fl-history-current: #60a5fa;
+  --fl-zoom-bg: #1a2332;
+  --fl-zoom-border: #334155;
+  --fl-zoom-fg: #e2e8f0;
+  --fl-zoom-active-bg: #1e3a5f;
 }

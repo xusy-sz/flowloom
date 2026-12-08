@@ -83,6 +83,310 @@ function globalEdgeIds(root) {
 	return ids;
 }
 //#endregion
+//#region src/kernel/geometry.ts
+var NODE_DEFAULT_WIDTH = 160;
+var NODE_DEFAULT_HEIGHT = 48;
+/** 三段形（标题条+widget 行列）标题条高（图坐标 px）。 */
+var NODE_HEADER_HEIGHT = 24;
+/** 端口标签行高（票 22 chrome：行心锚定源——ComfyUI NODE_SLOT_HEIGHT=20 同构）。 */
+var PORT_ROW_HEIGHT = 20;
+/** 单 widget 行步进（含行间间隙——ComfyUI 20+4 同构）。 */
+var WIDGET_ROW_HEIGHT = 24;
+/** textarea 固定行数（v1 不做内容撑高——EXPANDING 策略悬置）。 */
+var WIDGET_TEXTAREA_ROWS = 3;
+/** widget 块尾 padding（块末与节点底缘的留白）。 */
+var WIDGET_BLOCK_TAIL = 8;
+/** 有 widgets 节点最小宽（控件面需要；宽度策略票内原型裁定的默认档）。 */
+var WIDGET_MIN_WIDTH = 240;
+/** 折叠态节点高（票 26）：标题条 24+底 padding 8——折叠分支的派生高手算单源
+* （常量值=标题条+底 padding 几何读数定，票内原型裁定档；宽不变=展开派生宽原样）。 */
+var WIDGET_COLLAPSED_HEIGHT = 32;
+/** 单 widget 行高：textarea=3 行，其余内建/自定义型=单行。 */
+function widgetRowHeight(def) {
+	return def.kind === "textarea" ? 72 : 24;
+}
+/** widget 块高=Σ行高+尾 padding；空表=0（无 widget 不占高）。 */
+function widgetBlockHeight(widgets) {
+	if (widgets.length === 0) return 0;
+	return widgets.reduce((sum, w) => sum + widgetRowHeight(w), 0) + 8;
+}
+/** 节点的词表 widget 声明（经 effectiveNodeDef 单源解析——保留型合成 def 无
+* widgets 即不供件）。 */
+function nodeWidgets(source, node) {
+	return effectiveNodeDef(source.registry, source.subgraphs ?? [], node)?.widgets ?? [];
+}
+/** 节点类别色（票 22 词表可选字段透传）：def.color 原样可达渲染层（标题带染色
+* 消费）；未声明/未注册/保留型=undefined 走中性 token——内核只搬运不解释。 */
+function nodeCategoryColor(source, node) {
+	return effectiveNodeDef(source.registry, source.subgraphs ?? [], node)?.color;
+}
+/** 节点端口两表（effectiveNodeDef 单源：渲染层端口标签行与内核锚定共用——
+* 未注册型零端口，回退显示不参与端口交互）。 */
+function nodePorts(source, node) {
+	const def = effectiveNodeDef(source.registry, source.subgraphs ?? [], node);
+	return def === void 0 ? {
+		inputs: [],
+		outputs: []
+	} : {
+		inputs: def.inputs,
+		outputs: def.outputs
+	};
+}
+/** 端口标签行数（两侧端口数取大——行内左入右出对排，ComfyUI NodeSlots 同构）。 */
+function portRowCount(source, node) {
+	const { inputs, outputs } = nodePorts(source, node);
+	return Math.max(inputs.length, outputs.length);
+}
+function portRowPairs(source, node) {
+	const { inputs, outputs } = nodePorts(source, node);
+	return Array.from({ length: portRowCount(source, node) }, (_, i) => ({
+		input: inputs[i],
+		output: outputs[i]
+	}));
+}
+function nodeSize(source, node) {
+	const def = effectiveNodeDef(source.registry, source.subgraphs ?? [], node);
+	if (def?.chrome === "content") return exactSize(node, def.defaultSize);
+	return derivedSize(def, node);
+}
+/** content 档精确尺寸（票 04）：显式 width/height > defaultSize > 默认常量；
+* 高度下限=标题条高。 */
+function exactSize(node, defSize) {
+	const { width, height } = baseSize(node, defSize);
+	return {
+		width,
+		height: Math.max(24, height)
+	};
+}
+/** default 档派生尺寸（票 21/22/26 既有公式零变化）：defaultSize 只作下限基础。 */
+function derivedSize(def, node) {
+	const widgets = def?.widgets ?? [];
+	const rows = def === void 0 ? 0 : Math.max(def.inputs.length, def.outputs.length);
+	const { width, height } = baseSize(node, def?.defaultSize);
+	const derivedWidth = widgets.length > 0 ? Math.max(width, 240) : width;
+	if (node.collapsed === true) return {
+		width: derivedWidth,
+		height: 32
+	};
+	if (widgets.length === 0 && rows === 0) return {
+		width,
+		height
+	};
+	return {
+		width: derivedWidth,
+		height: Math.max(height, 24 + rows * 20 + widgetBlockHeight(widgets))
+	};
+}
+/** 基础尺寸（票 04 单点）：显式 node.width/height > 词表 defaultSize > 默认常量。
+* content 档=精确尺寸来源；default 档=派生公式的下限基础（零变化）。 */
+function baseSize(node, defSize) {
+	return {
+		width: node.width ?? defSize?.width ?? 160,
+		height: node.height ?? defSize?.height ?? 48
+	};
+}
+/** 节点 chrome 档（票 04）：未注册/保留型合成 def/未声明=default——坏值回退安全档
+* （color/edgeShape 同款姿态）。渲染层选内容组件与端口锚点分支共用单源。 */
+function nodeChrome(source, node) {
+	return effectiveNodeDef(source.registry, source.subgraphs ?? [], node)?.chrome === "content" ? "content" : "default";
+}
+/** 低配档形态解析（票 17，spec §4.16）：仅 chrome:'content' 型可声明
+* lowTier:'content'——default 型声明按 'block'（槽只属于内容档）；未注册/保留型
+* 合成 def 缺省 'block'（1.34.0 根零子树零变化）。渲染层低配分支与测试共用单源。 */
+function nodeLowTier(source, node) {
+	const def = effectiveNodeDef(source.registry, source.subgraphs ?? [], node);
+	return def?.chrome === "content" && def.lowTier === "content" ? "content" : "block";
+}
+/** 内容区尺寸（票 04）：标题条以下整块——渲染层内容组件 props 与 content 端口锚点
+* 共用。高度下限 0（标题条吃掉全部高度时退化空内容区）。仅在 content 档有意义。 */
+function nodeContentSize(source, node) {
+	const size = nodeSize(source, node);
+	return {
+		width: size.width,
+		height: Math.max(0, size.height - 24)
+	};
+}
+function nodeRect(source, node) {
+	const size = nodeSize(source, node);
+	return {
+		x: node.x,
+		y: node.y,
+		...size
+	};
+}
+/** 节点集占位包围盒（≥1 节点必有值）——组框（票 09）与子图转换占位（票 10）
+* 共用的单一几何源。 */
+function nodesBounding(source, nodes) {
+	let minX = Infinity;
+	let minY = Infinity;
+	let maxX = -Infinity;
+	let maxY = -Infinity;
+	for (const node of nodes) {
+		const rect = nodeRect(source, node);
+		minX = Math.min(minX, rect.x);
+		minY = Math.min(minY, rect.y);
+		maxX = Math.max(maxX, rect.x + rect.width);
+		maxY = Math.max(maxY, rect.y + rect.height);
+	}
+	return {
+		x: minX,
+		y: minY,
+		width: maxX - minX,
+		height: maxY - minY
+	};
+}
+/** Rect→Bounds（四边式；票 10/12/13 复核 P1 的规范换算单点——组折叠/组缩放/
+* 序列化/缩放手势共用，免各写一份 minX/maxX 手算）。 */
+function rectToBounds(rect) {
+	return {
+		minX: rect.x,
+		minY: rect.y,
+		maxX: rect.x + rect.width,
+		maxY: rect.y + rect.height
+	};
+}
+/** Bounds→Rect（左上角+正宽高；调用方负责 min≤max 的形状守卫——本函数不做
+* 规范化，坏档守卫留在各消费面）。 */
+function boundsToRect(bounds) {
+	return {
+		x: bounds.minX,
+		y: bounds.minY,
+		width: bounds.maxX - bounds.minX,
+		height: bounds.maxY - bounds.minY
+	};
+}
+/** 矩形集并集包围盒（多选/整组拖动按整体吸附、组框+散选混合盒共用单点）：
+* 输入非空时恒有值；调用方保证非空（空集返回零矩形，不抛）。 */
+function unionRect(rects) {
+	let minX = Infinity;
+	let minY = Infinity;
+	let maxX = -Infinity;
+	let maxY = -Infinity;
+	for (const rect of rects) {
+		minX = Math.min(minX, rect.x);
+		minY = Math.min(minY, rect.y);
+		maxX = Math.max(maxX, rect.x + rect.width);
+		maxY = Math.max(maxY, rect.y + rect.height);
+	}
+	return {
+		x: minX,
+		y: minY,
+		width: maxX - minX,
+		height: maxY - minY
+	};
+}
+/** 闭区间相交（含贴边——剔除/让位/裁剪口径，避免贴边闪一下）。框选的严格相交
+* （贴边不算）另见 hittest 的框选内联判定：两者语义不同，故不共用一个名字。 */
+function rectsIntersect(a, b) {
+	return a.minX <= b.maxX && b.minX <= a.maxX && a.minY <= b.maxY && b.minY <= a.maxY;
+}
+/** 展开框形状守卫（宿主管道不设信：四边有限数且 min≤max）。组折叠与序列化回读
+* 共用单点（票 10/13 复核 P1）。 */
+function isValidBounds(bounds) {
+	if (bounds === void 0) return false;
+	return [
+		bounds.minX,
+		bounds.minY,
+		bounds.maxX,
+		bounds.maxY
+	].every(Number.isFinite) && bounds.maxX >= bounds.minX && bounds.maxY >= bounds.minY;
+}
+//#endregion
+//#region src/kernel/group-collapse.ts
+/** 折叠态组框固定宽（图坐标 px——spec §4.3 建议值；宿主 CSS 只改视觉不改几何）。 */
+var GROUP_COLLAPSED_WIDTH = 220;
+/** 折叠态组框固定高（图坐标 px；同时是「组头」高度——双击同义折叠钮）。 */
+var GROUP_COLLAPSED_HEIGHT = 64;
+/** 组框当前矩形→图坐标 Bounds（展开框记录形）。 */
+function boundsOf(group) {
+	return rectToBounds(group);
+}
+function groupOf(graph, groupId) {
+	return graph.groups.find((group) => group.id === groupId);
+}
+/** 折叠：当前组框存入 expandedBounds、组框压成固定常量盒（x/y 不动——左上角锚定，
+* 卡片落位=展开框原位）。未知组/已折叠=同引用 no-op。 */
+function collapseGroup(graph, groupId) {
+	const group = groupOf(graph, groupId);
+	if (group === void 0 || group.collapsed === true) return graph;
+	const collapsed = {
+		...group,
+		collapsed: true,
+		expandedBounds: boundsOf(group),
+		width: 220,
+		height: 64
+	};
+	return {
+		...graph,
+		groups: graph.groups.map((g) => g.id === groupId ? collapsed : g)
+	};
+}
+/** 展开：expandedBounds 原样复原并摘除三折叠字段；非法/缺失 bounds 退化为保留当前
+* 组框（不炸）。未知组/未折叠=同引用 no-op。 */
+function expandGroup(graph, groupId) {
+	const group = groupOf(graph, groupId);
+	if (group === void 0 || group.collapsed !== true) return graph;
+	const base = { ...group };
+	delete base.collapsed;
+	delete base.expandedBounds;
+	delete base.collapseShifts;
+	const bounds = group.expandedBounds;
+	const restored = isValidBounds(bounds) ? {
+		...base,
+		...boundsToRect(bounds)
+	} : base;
+	return {
+		...graph,
+		groups: graph.groups.map((g) => g.id === groupId ? restored : g)
+	};
+}
+/** 折叠/展开 toggle（门面 toggleGroupCollapsed 的图效果）：未知组同引用 no-op。 */
+function toggleGroupCollapse(graph, groupId) {
+	const group = groupOf(graph, groupId);
+	if (group === void 0) return graph;
+	return group.collapsed === true ? expandGroup(graph, groupId) : collapseGroup(graph, groupId);
+}
+/** 折叠组成员 id 集（节点/边命中与挂载过滤共用单源；无折叠组=空集）。 */
+function collapsedMemberIds(groups) {
+	const ids = /* @__PURE__ */ new Set();
+	for (const group of groups) {
+		if (group.collapsed !== true) continue;
+		for (const id of group.memberIds) ids.add(id);
+	}
+	return ids;
+}
+/** 挂载/命中可见节点（显式名单版——渲染层吃剔除后名单再过滤）：折叠组成员剔除；
+* 无折叠组返回原数组引用（零成本）。 */
+function withoutCollapsedMembers(nodes, groups) {
+	const hidden = collapsedMemberIds(groups);
+	if (hidden.size === 0) return nodes;
+	return nodes.filter((node) => !hidden.has(node.id));
+}
+/** 命中/挂载可见节点：折叠组成员剔除（无折叠组返回原数组引用——零成本）。 */
+function hittableNodes(graph) {
+	return withoutCollapsedMembers(graph.nodes, graph.groups);
+}
+/** 命中/挂载可见边：任一端点落在折叠组内的边剔除（两端都在组外才留）。 */
+function hittableEdges(graph) {
+	const hidden = collapsedMemberIds(graph.groups);
+	if (hidden.size === 0) return graph.edges;
+	return graph.edges.filter((edge) => !hidden.has(edge.from.nodeId) && !hidden.has(edge.to.nodeId));
+}
+/** 展开框随整组拖动平移（graph.ts 整组拖动与 duplicate 副本共用；无展开框=同引用）。 */
+function shiftExpandedBounds(group, dx, dy) {
+	const bounds = group.expandedBounds;
+	if (bounds === void 0 || dx === 0 && dy === 0) return group;
+	return {
+		...group,
+		expandedBounds: {
+			minX: bounds.minX + dx,
+			minY: bounds.minY + dy,
+			maxX: bounds.maxX + dx,
+			maxY: bounds.maxY + dy
+		}
+	};
+}
+//#endregion
 //#region src/kernel/graph.ts
 function createGraph() {
 	return {
@@ -223,17 +527,18 @@ function moveNodesTo(graph, targets) {
 		nodes
 	} : graph;
 }
-/** 整组随动：memberIds ⊆ 拖动集（且非空）的组框平移；无命中返回原数组引用。 */
+/** 整组随动：memberIds ⊆ 拖动集（且非空）的组框平移；折叠组的展开框同步平移
+* （票 10——展开不歪）；无命中返回原数组引用。 */
 function translateGroups(groups, ids, dx, dy) {
 	let changed = false;
 	const next = groups.map((group) => {
 		if (group.memberIds.length === 0 || !group.memberIds.every((id) => ids.has(id))) return group;
 		changed = true;
-		return {
+		return shiftExpandedBounds({
 			...group,
 			x: group.x + dx,
 			y: group.y + dy
-		};
+		}, dx, dy);
 	});
 	return changed ? next : groups;
 }
@@ -296,152 +601,6 @@ function assertPort(graph, ref) {
 	if (nodeById(graph, ref.nodeId) === void 0) throw new Error(`边端点节点不存在：${ref.nodeId}（先加端点节点或改挂实存 id）`);
 }
 //#endregion
-//#region src/kernel/geometry.ts
-var NODE_DEFAULT_WIDTH = 160;
-var NODE_DEFAULT_HEIGHT = 48;
-/** 三段形（标题条+widget 行列）标题条高（图坐标 px）。 */
-var NODE_HEADER_HEIGHT = 24;
-/** 端口标签行高（票 22 chrome：行心锚定源——ComfyUI NODE_SLOT_HEIGHT=20 同构）。 */
-var PORT_ROW_HEIGHT = 20;
-/** 单 widget 行步进（含行间间隙——ComfyUI 20+4 同构）。 */
-var WIDGET_ROW_HEIGHT = 24;
-/** textarea 固定行数（v1 不做内容撑高——EXPANDING 策略悬置）。 */
-var WIDGET_TEXTAREA_ROWS = 3;
-/** widget 块尾 padding（块末与节点底缘的留白）。 */
-var WIDGET_BLOCK_TAIL = 8;
-/** 有 widgets 节点最小宽（控件面需要；宽度策略票内原型裁定的默认档）。 */
-var WIDGET_MIN_WIDTH = 240;
-/** 折叠态节点高（票 26）：标题条 24+底 padding 8——折叠分支的派生高手算单源
-* （常量值=标题条+底 padding 几何读数定，票内原型裁定档；宽不变=展开派生宽原样）。 */
-var WIDGET_COLLAPSED_HEIGHT = 32;
-/** 单 widget 行高：textarea=3 行，其余内建/自定义型=单行。 */
-function widgetRowHeight(def) {
-	return def.kind === "textarea" ? 72 : 24;
-}
-/** widget 块高=Σ行高+尾 padding；空表=0（无 widget 不占高）。 */
-function widgetBlockHeight(widgets) {
-	if (widgets.length === 0) return 0;
-	return widgets.reduce((sum, w) => sum + widgetRowHeight(w), 0) + 8;
-}
-/** 节点的词表 widget 声明（经 effectiveNodeDef 单源解析——保留型合成 def 无
-* widgets 即不供件）。 */
-function nodeWidgets(source, node) {
-	return effectiveNodeDef(source.registry, source.subgraphs ?? [], node)?.widgets ?? [];
-}
-/** 节点类别色（票 22 词表可选字段透传）：def.color 原样可达渲染层（标题带染色
-* 消费）；未声明/未注册/保留型=undefined 走中性 token——内核只搬运不解释。 */
-function nodeCategoryColor(source, node) {
-	return effectiveNodeDef(source.registry, source.subgraphs ?? [], node)?.color;
-}
-/** 节点端口两表（effectiveNodeDef 单源：渲染层端口标签行与内核锚定共用——
-* 未注册型零端口，回退显示不参与端口交互）。 */
-function nodePorts(source, node) {
-	const def = effectiveNodeDef(source.registry, source.subgraphs ?? [], node);
-	return def === void 0 ? {
-		inputs: [],
-		outputs: []
-	} : {
-		inputs: def.inputs,
-		outputs: def.outputs
-	};
-}
-/** 端口标签行数（两侧端口数取大——行内左入右出对排，ComfyUI NodeSlots 同构）。 */
-function portRowCount(source, node) {
-	const { inputs, outputs } = nodePorts(source, node);
-	return Math.max(inputs.length, outputs.length);
-}
-function portRowPairs(source, node) {
-	const { inputs, outputs } = nodePorts(source, node);
-	return Array.from({ length: portRowCount(source, node) }, (_, i) => ({
-		input: inputs[i],
-		output: outputs[i]
-	}));
-}
-function nodeSize(source, node) {
-	const def = effectiveNodeDef(source.registry, source.subgraphs ?? [], node);
-	if (def?.chrome === "content") return exactSize(node, def.defaultSize);
-	return derivedSize(def, node);
-}
-/** content 档精确尺寸（票 04）：显式 width/height > defaultSize > 默认常量；
-* 高度下限=标题条高。 */
-function exactSize(node, defSize) {
-	const { width, height } = baseSize(node, defSize);
-	return {
-		width,
-		height: Math.max(24, height)
-	};
-}
-/** default 档派生尺寸（票 21/22/26 既有公式零变化）：defaultSize 只作下限基础。 */
-function derivedSize(def, node) {
-	const widgets = def?.widgets ?? [];
-	const rows = def === void 0 ? 0 : Math.max(def.inputs.length, def.outputs.length);
-	const { width, height } = baseSize(node, def?.defaultSize);
-	const derivedWidth = widgets.length > 0 ? Math.max(width, 240) : width;
-	if (node.collapsed === true) return {
-		width: derivedWidth,
-		height: 32
-	};
-	if (widgets.length === 0 && rows === 0) return {
-		width,
-		height
-	};
-	return {
-		width: derivedWidth,
-		height: Math.max(height, 24 + rows * 20 + widgetBlockHeight(widgets))
-	};
-}
-/** 基础尺寸（票 04 单点）：显式 node.width/height > 词表 defaultSize > 默认常量。
-* content 档=精确尺寸来源；default 档=派生公式的下限基础（零变化）。 */
-function baseSize(node, defSize) {
-	return {
-		width: node.width ?? defSize?.width ?? 160,
-		height: node.height ?? defSize?.height ?? 48
-	};
-}
-/** 节点 chrome 档（票 04）：未注册/保留型合成 def/未声明=default——坏值回退安全档
-* （color/edgeShape 同款姿态）。渲染层选内容组件与端口锚点分支共用单源。 */
-function nodeChrome(source, node) {
-	return effectiveNodeDef(source.registry, source.subgraphs ?? [], node)?.chrome === "content" ? "content" : "default";
-}
-/** 内容区尺寸（票 04）：标题条以下整块——渲染层内容组件 props 与 content 端口锚点
-* 共用。高度下限 0（标题条吃掉全部高度时退化空内容区）。仅在 content 档有意义。 */
-function nodeContentSize(source, node) {
-	const size = nodeSize(source, node);
-	return {
-		width: size.width,
-		height: Math.max(0, size.height - 24)
-	};
-}
-function nodeRect(source, node) {
-	const size = nodeSize(source, node);
-	return {
-		x: node.x,
-		y: node.y,
-		...size
-	};
-}
-/** 节点集占位包围盒（≥1 节点必有值）——组框（票 09）与子图转换占位（票 10）
-* 共用的单一几何源。 */
-function nodesBounding(source, nodes) {
-	let minX = Infinity;
-	let minY = Infinity;
-	let maxX = -Infinity;
-	let maxY = -Infinity;
-	for (const node of nodes) {
-		const rect = nodeRect(source, node);
-		minX = Math.min(minX, rect.x);
-		minY = Math.min(minY, rect.y);
-		maxX = Math.max(maxX, rect.x + rect.width);
-		maxY = Math.max(maxY, rect.y + rect.height);
-	}
-	return {
-		x: minX,
-		y: minY,
-		width: maxX - minX,
-		height: maxY - minY
-	};
-}
-//#endregion
 //#region src/kernel/viewport.ts
 var DEFAULT_VIEWPORT_LIMITS = {
 	minScale: .1,
@@ -476,11 +635,12 @@ function centerViewportOn(viewport, point, width, height) {
 		offsetY: point.y - height / (2 * viewport.scale)
 	};
 }
-/** 指针锚定缩放：anchor（屏幕坐标）下的图点在缩放前后不动。
-* factor>1 放大、<1 缩小；scale 夹取在 limits 内。已贴限且 factor 仍越界时为 no-op
-* （返回同引用——值语义 no-op 契约，供订阅通知去抖）。 */
-function zoomAt(viewport, anchor, factor, limits = DEFAULT_VIEWPORT_LIMITS) {
-	const nextScale = Math.min(limits.maxScale, Math.max(limits.minScale, viewport.scale * factor));
+/** 绝对缩放（票 04）：把目标 scale 夹取到 limits 内并绕 anchor（屏幕坐标）重算偏移
+* ——缩放夹取+锚点数学的**唯一实现**；滚轮/键盘的 factor 形（zoomAt）、控制器
+* setZoom 的绝对值形与预设按钮都经此，禁第二份公式。目标与现值相同（含夹取后
+* 相同）返回同引用——值语义 no-op 契约，供订阅通知去抖。 */
+function zoomTo(viewport, anchor, scale, limits = DEFAULT_VIEWPORT_LIMITS) {
+	const nextScale = Math.min(limits.maxScale, Math.max(limits.minScale, scale));
 	if (nextScale === viewport.scale) return viewport;
 	const anchorGraph = screenToGraph(viewport, anchor);
 	return {
@@ -488,6 +648,13 @@ function zoomAt(viewport, anchor, factor, limits = DEFAULT_VIEWPORT_LIMITS) {
 		offsetX: anchorGraph.x - anchor.x / nextScale,
 		offsetY: anchorGraph.y - anchor.y / nextScale
 	};
+}
+/** 指针锚定缩放：anchor（屏幕坐标）下的图点在缩放前后不动。
+* factor>1 放大、<1 缩小；scale 夹取在 limits 内。已贴限且 factor 仍越界时为 no-op
+* （返回同引用——值语义 no-op 契约，供订阅通知去抖）。夹取+锚点数学委托 zoomTo
+* 单源（票 04——绝对/相对两形不分叉）。 */
+function zoomAt(viewport, anchor, factor, limits = DEFAULT_VIEWPORT_LIMITS) {
+	return zoomTo(viewport, anchor, viewport.scale * factor, limits);
 }
 /** 节点占位包围盒（票 21 起按派生尺寸——词表 widgets 长高计入）；空图返回 undefined。 */
 function graphBounds(source, nodes) {
@@ -586,10 +753,6 @@ function visibleGraphRect(viewport, size, overscanPx) {
 		maxX: offsetX + size.width / scale + overscan,
 		maxY: offsetY + size.height / scale + overscan
 	};
-}
-/** 闭区间相交（含贴边——LiteGraph overlapBounding 同向，避免贴边闪一下）。 */
-function rectsIntersect(a, b) {
-	return a.minX <= b.maxX && b.minX <= a.maxX && a.minY <= b.maxY && b.minY <= a.maxY;
 }
 /** 节点矩形（图坐标域 Bounds 形，供本模块内部相交比较）。 */
 function nodeBounds(source, node) {
@@ -718,7 +881,7 @@ function topmostFirst(items) {
 * 零面积矩形（原点单击）不选任何节点——退化区间显式短路，不依赖重叠公式的边界行为。 */
 function nodesIntersectingRect(source, nodes, rect) {
 	if (rect.width <= 0 || rect.height <= 0) return [];
-	return nodes.filter((node) => rectsIntersect$1(nodeRect(source, node), rect));
+	return nodes.filter((node) => strictRectsIntersect(nodeRect(source, node), rect));
 }
 /** 组框命中（票 09）：屏幕点落组框矩形即命中，数组后者在上（渲染序=层叠序，
 * 与 hitTestNode 同规则）；半开区间同节点命中。调用方先测节点（节点画在组框上层）。 */
@@ -726,7 +889,17 @@ function hitTestGroup(viewport, groups, screen) {
 	const p = screenToGraph(viewport, screen);
 	for (const group of topmostFirst(groups)) if (p.x >= group.x && p.x < group.x + group.width && p.y >= group.y && p.y < group.y + group.height) return group;
 }
-function rectsIntersect$1(a, b) {
+/** 组头命中（票 10）：命中组框且落顶部条带（条带高=min(折叠卡片高, 组高)——折叠
+* 卡片整盒都是头，展开组只取顶带）。双击组头=折叠钮同义（placement 双击面消费）。 */
+function hitTestGroupHeader(viewport, groups, screen) {
+	const group = hitTestGroup(viewport, groups, screen);
+	if (group === void 0) return void 0;
+	const headerBottom = group.y + Math.min(64, group.height);
+	return screenToGraph(viewport, screen).y < headerBottom ? group : void 0;
+}
+/** 严格矩形相交（Rect 形；贴边不算——框选语义，与 geometry.rectsIntersect 的
+* Bounds 闭区间口径分工：剔除/让位保守含贴边，框选不把零面积贴边算入选）。 */
+function strictRectsIntersect(a, b) {
 	return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 /** 端口几何（图坐标）：入在左缘、出在右缘，**行心锚定**（票 22 chrome 行化——第 i
@@ -943,13 +1116,19 @@ function* allEdges(graph) {
 	for (const edge of graph.edges) yield edge;
 	for (const sub of graph.subgraphs) for (const edge of sub.edges) yield edge;
 }
-/** 语义边投影：剥除 reroutes（视觉路径住布局半边——票 11 双格式分离）。
-* 「语义边=id/from/to」投影形单源（serialize 双向投影与 reroute.ts 末点摘除共用）。 */
+/** 语义边投影：剥除 reroutes（视觉路径住布局半边——票 11 双格式分离），保留
+* data（票 15 边宿主载荷住语义半边——spec D2）。「语义边=id/from/to/[data]」投影形
+* 单源（serialize 双向投影与 reroute.ts 末点摘除共用）；无 data 不落键（旧档/缺省
+* 零形状变化，hash 与布局半边均不受扰动）。 */
 function semanticEdge(e) {
-	return {
+	const base = {
 		id: e.id,
 		from: e.from,
 		to: e.to
+	};
+	return e.data === void 0 ? base : {
+		...base,
+		data: e.data
 	};
 }
 /** 边中继点→布局半边表（非空才入——无空数组噪声；id 全局唯一扁平无歧义）。 */
@@ -1011,7 +1190,9 @@ function toStateNode(ui) {
 	};
 }
 /** 组面复原（票 09）：v1 加法可选键——旧档无 groups 读为空组；宿主数据不设信
-* （票 05 口径）：memberIds 过滤到实存节点、组空即丢（守「memberIds ⊆ 节点集」不变量）。 */
+* （票 05 口径）：memberIds 过滤到实存节点、组空即丢（守「memberIds ⊆ 节点集」不变量）。
+* 折叠三字段（票 10）经形状守卫投宿：collapsed 恒需合法 expandedBounds（缺 bounds
+* 的坏档读展开——展开永远可复原），collapseShifts 过滤到实存节点与有限点。 */
 function reviveGroups(entries, nodes) {
 	const alive = new Set(nodes.map((n) => n.id));
 	const revived = [];
@@ -1025,10 +1206,59 @@ function reviveGroups(entries, nodes) {
 			x,
 			y,
 			width,
-			height
+			height,
+			...reviveGroupCollapse(entry, alive)
 		});
 	}
 	return revived;
+}
+/** 折叠三字段回读（票 10 布局半边可选键）：collapsed 仅当 true 且有合法展开框；
+* 移位表只留实存节点与有限位移点，空表不落键（噪声规避同票 26）。 */
+function reviveGroupCollapse(entry, alive) {
+	const bounds = reviveBounds(entry.expandedBounds);
+	if (entry.collapsed !== true || bounds === void 0) return {};
+	const shifts = reviveCollapseShifts(entry.collapseShifts, alive);
+	return shifts === void 0 ? {
+		collapsed: true,
+		expandedBounds: bounds
+	} : {
+		collapsed: true,
+		expandedBounds: bounds,
+		collapseShifts: shifts
+	};
+}
+/** 展开框守卫：原始档四边有限数且 min≤max——形状守卫与组折叠单源
+* geometry.isValidBounds（票 10 复核 P1：Bounds 处理不再两套口径）。 */
+function reviveBounds(raw) {
+	if (typeof raw !== "object" || raw === null) return void 0;
+	const { minX, minY, maxX, maxY } = raw;
+	if (!isFiniteNumber(minX) || !isFiniteNumber(minY)) return void 0;
+	if (!isFiniteNumber(maxX) || !isFiniteNumber(maxY)) return void 0;
+	const candidate = {
+		minX,
+		minY,
+		maxX,
+		maxY
+	};
+	return isValidBounds(candidate) ? candidate : void 0;
+}
+function isFiniteNumber(value) {
+	return typeof value === "number" && Number.isFinite(value);
+}
+/** 折叠让位移位表守卫（票 11 写入）：键须实存节点，值须有限 x/y；全坏=不落键。 */
+function reviveCollapseShifts(raw, alive) {
+	if (typeof raw !== "object" || raw === null) return void 0;
+	const shifts = {};
+	for (const [nodeId, value] of Object.entries(raw)) {
+		if (!alive.has(nodeId) || typeof value !== "object" || value === null) continue;
+		const p = value;
+		if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+		shifts[nodeId] = {
+			x: p.x,
+			y: p.y
+		};
+	}
+	return Object.keys(shifts).length > 0 ? shifts : void 0;
 }
 /** 子图面复原（票 10）：v1 加法可选键——旧档无 subgraphs 读为空（不升版本）。
 * 宿主数据不设信与票 06 口径的分派：形状坏项整条丢弃（isSubgraphEntry 守卫，
@@ -1091,13 +1321,7 @@ function semanticHash(ui) {
 		n.typeId,
 		canonicalize(n.data)
 	]);
-	const edges = [...ui.semantic.edges].sort((a, b) => a.id < b.id ? -1 : 1).map((e) => [
-		e.id,
-		e.from.nodeId,
-		e.from.portId,
-		e.to.nodeId,
-		e.to.portId
-	]);
+	const edges = [...ui.semantic.edges].sort((a, b) => a.id < b.id ? -1 : 1).map(hashEdgeTuple);
 	const subgraphs = [...ui.semantic.subgraphs ?? []].sort((a, b) => a.id < b.id ? -1 : 1).map((s) => [
 		s.id,
 		s.name,
@@ -1108,13 +1332,7 @@ function semanticHash(ui) {
 			n.typeId,
 			canonicalize(n.data)
 		]),
-		...[...s.edges].sort((a, b) => a.id < b.id ? -1 : 1).map((e) => [
-			e.id,
-			e.from.nodeId,
-			e.from.portId,
-			e.to.nodeId,
-			e.to.portId
-		])
+		...[...s.edges].sort((a, b) => a.id < b.id ? -1 : 1).map(hashEdgeTuple)
 	]);
 	return djb2(JSON.stringify({
 		nodes,
@@ -1133,6 +1351,18 @@ function pickLayout(node) {
 		...base,
 		collapsed: true
 	} : base;
+}
+/** 边 hash 元组（票 15）：连接身份 + 有 data 才附加规范化载荷——无 data 元组与
+* 1.34.0 逐字相同（旧图 hash 恒定）；键序经 canonicalize 规范化（键序不扰动）。 */
+function hashEdgeTuple(e) {
+	const base = [
+		e.id,
+		e.from.nodeId,
+		e.from.portId,
+		e.to.nodeId,
+		e.to.portId
+	];
+	return e.data === void 0 ? base : [...base, canonicalize(e.data)];
 }
 /** 递归规范化 JSON 值：对象键排序（数组保序），使键序不扰动 hash。 */
 function canonicalize(value) {
@@ -1153,43 +1383,337 @@ function djb2(text) {
 //#endregion
 //#region src/kernel/snapshot.ts
 function createSnapshotStore(initial, limit = 100) {
-	let current = initial;
-	let undoStack = [];
-	let redoStack = [];
-	return {
-		commit(state) {
-			if (state === current) return;
-			undoStack.push(current);
-			if (undoStack.length > limit) undoStack = undoStack.slice(-limit);
-			redoStack = [];
-			current = state;
-		},
-		undo() {
-			const prev = undoStack.pop();
-			if (prev === void 0) return void 0;
-			redoStack.push(current);
-			current = prev;
-			return prev;
-		},
-		redo() {
-			const next = redoStack.pop();
-			if (next === void 0) return void 0;
-			undoStack.push(current);
-			current = next;
-			return next;
-		},
-		rebase(transform) {
-			undoStack = undoStack.map(transform);
-			redoStack = redoStack.map(transform);
-			current = transform(current);
-		},
-		canUndo() {
-			return undoStack.length > 0;
-		},
-		canRedo() {
-			return redoStack.length > 0;
-		}
+	const state = {
+		current: initial,
+		undoStack: [],
+		redoStack: [],
+		limit
 	};
+	return {
+		commit: (next) => commitState(state, next),
+		undo: () => undoState(state),
+		redo: () => redoState(state),
+		rebase: (transform) => rebaseState(state, transform),
+		canUndo: () => state.undoStack.length > 0,
+		canRedo: () => state.redoStack.length > 0,
+		entries: () => entriesOf(state),
+		goTo: (index) => goToIndex(state, index)
+	};
+}
+function commitState(state, next) {
+	if (next === state.current) return;
+	state.undoStack.push(state.current);
+	if (state.undoStack.length > state.limit) state.undoStack = state.undoStack.slice(-state.limit);
+	state.redoStack = [];
+	state.current = next;
+}
+function undoState(state) {
+	const prev = state.undoStack.pop();
+	if (prev === void 0) return void 0;
+	state.redoStack.push(state.current);
+	state.current = prev;
+	return prev;
+}
+function redoState(state) {
+	const next = state.redoStack.pop();
+	if (next === void 0) return void 0;
+	state.undoStack.push(state.current);
+	state.current = next;
+	return next;
+}
+function rebaseState(state, transform) {
+	state.undoStack = state.undoStack.map(transform);
+	state.redoStack = state.redoStack.map(transform);
+	state.current = transform(state.current);
+}
+function entriesOf(state) {
+	const timeline = [
+		...state.undoStack,
+		state.current,
+		...state.redoStack.slice().reverse()
+	];
+	const pointer = state.undoStack.length;
+	return timeline.map((value, index) => ({
+		index,
+		state: value,
+		current: index === pointer
+	}));
+}
+function goToIndex(state, index) {
+	const last = state.undoStack.length + state.redoStack.length;
+	if (!Number.isInteger(index) || index < 0 || index > last) return false;
+	while (state.undoStack.length > index) {
+		state.redoStack.push(state.current);
+		state.current = state.undoStack.pop();
+	}
+	while (state.undoStack.length < index) {
+		state.undoStack.push(state.current);
+		state.current = state.redoStack.pop();
+	}
+	return true;
+}
+//#endregion
+//#region src/kernel/data-equal.ts
+/** 深比较（data 幂等判定——票 04 自 external.ts 分出守 400 行红线）：对象键序无关
+* 递归、数组保序。external-diff 对账与既有节点写入裁决共用单源。 */
+function dataEquals(a, b) {
+	if (a === b) return true;
+	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+	if (Array.isArray(a) || Array.isArray(b)) return arrayEquals(a, b);
+	return recordEquals(a, b);
+}
+function arrayEquals(a, b) {
+	if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+	return a.every((item, i) => dataEquals(item, b[i]));
+}
+function recordEquals(a, b) {
+	const keys = Object.keys(a);
+	if (keys.length !== Object.keys(b).length) return false;
+	return keys.every((key) => key in b && dataEquals(a[key], b[key]));
+}
+//#endregion
+//#region src/kernel/change-diff.ts
+/** 对比两图状态，累计各类变化件数（根+子图全深度——id 全局唯一扁平无歧义）。 */
+function diffGraph(before, after) {
+	const tally = createTally();
+	const beforeNodes = collectNodes(before);
+	const afterNodes = collectNodes(after);
+	tallyNodes(beforeNodes, afterNodes, tally);
+	tallyEdges(collectEdges(before), collectEdges(after), tally);
+	tallyGroups(collectGroups(before), collectGroups(after), new Set(afterNodes.keys()), tally);
+	tallySubgraphs(collectSubgraphs(before), collectSubgraphs(after), tally);
+	return tally;
+}
+function createTally() {
+	return {
+		addedNodes: [],
+		removedNodes: [],
+		connects: 0,
+		disconnects: 0,
+		moved: 0,
+		resized: 0,
+		renamed: 0,
+		data: 0,
+		collapsed: 0,
+		folded: 0,
+		groupIds: /* @__PURE__ */ new Set()
+	};
+}
+/** 全容器节点表（id 全局唯一——根+子图记录扁平无歧义）。 */
+function collectNodes(graph) {
+	const map = /* @__PURE__ */ new Map();
+	for (const node of graph.nodes) map.set(node.id, node);
+	for (const sub of graph.subgraphs) for (const node of sub.nodes) map.set(node.id, node);
+	return map;
+}
+/** 全容器边表。 */
+function collectEdges(graph) {
+	const map = /* @__PURE__ */ new Map();
+	for (const edge of graph.edges) map.set(edge.id, edge);
+	for (const sub of graph.subgraphs) for (const edge of sub.edges) map.set(edge.id, edge);
+	return map;
+}
+/** 全容器组表（组 id 全局唯一——组集不入语义但仍是快照内容）。 */
+function collectGroups(graph) {
+	const map = /* @__PURE__ */ new Map();
+	for (const group of graph.groups) map.set(group.id, group);
+	for (const sub of graph.subgraphs) for (const group of sub.groups) map.set(group.id, group);
+	return map;
+}
+function collectSubgraphs(graph) {
+	return new Map(graph.subgraphs.map((sub) => [sub.id, sub]));
+}
+function tallyNodes(before, after, tally) {
+	for (const [id, node] of after) if (!before.has(id)) tally.addedNodes.push(node);
+	for (const [id, node] of before) {
+		const next = after.get(id);
+		if (next === void 0) tally.removedNodes.push(node);
+		else tallyNodeDelta(node, next, tally);
+	}
+}
+/** 既有节点单差：坐标/尺寸/折叠态/载荷（标题单改归 rename）。 */
+function tallyNodeDelta(node, next, tally) {
+	if (node.x !== next.x || node.y !== next.y) tally.moved += 1;
+	if (node.width !== next.width || node.height !== next.height) tally.resized += 1;
+	tallyCollapse(node, next, tally);
+	classifyNodeData(node, next, tally);
+}
+function tallyCollapse(node, next, tally) {
+	const was = node.collapsed === true;
+	const now = next.collapsed === true;
+	if (was === now) return;
+	tally.collapsed += 1;
+	if (now) tally.folded += 1;
+}
+/** 载荷单差：类型变化=数据面；仅自定义标题键变=改名，其余=数据。 */
+function classifyNodeData(node, next, tally) {
+	if (node.typeId !== next.typeId) {
+		tally.data += 1;
+		return;
+	}
+	if (dataEquals(node.data, next.data)) return;
+	if (titleOnlyChange(node.data, next.data)) tally.renamed += 1;
+	else tally.data += 1;
+}
+/** 两 data 的差异键集是否恰为自定义标题键（空差异不算——调用方先判不同）。 */
+function titleOnlyChange(before, after) {
+	let renamed = false;
+	for (const key of /* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])) {
+		if (dataEquals(before[key], after[key])) continue;
+		if (key !== "fl:title") return false;
+		renamed = true;
+	}
+	return renamed;
+}
+function tallyEdges(before, after, tally) {
+	for (const id of after.keys()) if (!before.has(id)) tally.connects += 1;
+	for (const [id, edge] of before) {
+		const next = after.get(id);
+		if (next === void 0) tally.disconnects += 1;
+		else tallyEdgeDelta(edge, next, tally);
+	}
+}
+/** 既有边单差：端点重挂=连接变化（改连语义）；中继点=move；data 键（票 15）=data。 */
+function tallyEdgeDelta(edge, next, tally) {
+	if (!samePortRef(edge.from, next.from) || !samePortRef(edge.to, next.to)) {
+		tally.connects += 1;
+		return;
+	}
+	if (!dataEquals(edge.reroutes ?? [], next.reroutes ?? [])) tally.moved += 1;
+	if (!dataEquals(edge.data, next.data)) tally.data += 1;
+}
+function tallyGroups(before, after, afterNodeIds, tally) {
+	for (const [id] of after) if (!before.has(id)) tally.groupIds.add(id);
+	for (const [id, group] of before) {
+		const next = after.get(id);
+		if (next === void 0) tallyRemovedGroup(group, afterNodeIds, tally);
+		else tallyGroupDelta(group, next, afterNodeIds, tally);
+	}
+}
+/** 删组：成员全随节点删除=组消散（因果修剪），仍有成员存活=显式解组。 */
+function tallyRemovedGroup(group, afterNodeIds, tally) {
+	if (group.memberIds.some((id) => afterNodeIds.has(id))) tally.groupIds.add(group.id);
+}
+function tallyGroupDelta(group, next, afterNodeIds, tally) {
+	if (group.collapsed === true !== (next.collapsed === true)) {
+		tally.collapsed += 1;
+		if (next.collapsed === true) tally.folded += 1;
+		return;
+	}
+	if (group.x !== next.x || group.y !== next.y) tally.moved += 1;
+	if (group.width !== next.width || group.height !== next.height) tally.resized += 1;
+	if (membershipChanged(group, next, afterNodeIds)) tally.groupIds.add(group.id);
+}
+/** 成员籍集合变化（顺序无关）：新增成员恒算；移除成员仅当节点仍存活才算分组编辑。 */
+function membershipChanged(before, after, afterNodeIds) {
+	const oldMembers = new Set(before.memberIds);
+	const newMembers = new Set(after.memberIds);
+	for (const id of newMembers) if (!oldMembers.has(id)) return true;
+	for (const id of oldMembers) if (!newMembers.has(id) && afterNodeIds.has(id)) return true;
+	return false;
+}
+/** 子图记录单差：改名=rename；边界口表变化=data；记录增删由容器内对象差分承接。 */
+function tallySubgraphs(before, after, tally) {
+	for (const [id, sub] of after) {
+		const prev = before.get(id);
+		if (prev === void 0) continue;
+		if (prev.name !== sub.name) tally.renamed += 1;
+		if (!dataEquals(prev.inputs, sub.inputs) || !dataEquals(prev.outputs, sub.outputs)) tally.data += 1;
+	}
+}
+//#endregion
+//#region src/kernel/describe-change.ts
+var NO_CHANGE = {
+	kind: "data",
+	count: 0
+};
+/** 对比两图状态给出变化描述（单类别直达；多类别 mixed；无差异 data 0）。 */
+function describeChange(before, after) {
+	return toDescriptor(diffGraph(before, after));
+}
+/** 类别归并：零差异哨兵；恰一类直达；多类 mixed（固定检查序不影响单类结果）。
+* 折叠/展开（票 10 复核 P0）是手势级单一操作：其相位几何（组框压缩）与让位位移
+* 从属于该手势，不升级布局类别——有折叠即报 collapse，只有结构性/载荷变化才 mixed。
+* 组框缩放等非折叠布局变化仍按 move/resize 照常参与 mixed。 */
+function toDescriptor(tally) {
+	const structural = structuralParts(tally);
+	const payload = payloadParts(tally);
+	const collapse = collapsePart(tally);
+	if (collapse !== void 0) return structural.length === 0 && payload.length === 0 ? collapse : { kind: "mixed" };
+	const parts = [
+		...structural,
+		...layoutParts(tally),
+		...payload
+	];
+	const first = parts[0];
+	if (parts.length === 1 && first !== void 0) return first;
+	return parts.length === 0 ? NO_CHANGE : { kind: "mixed" };
+}
+/** 折叠类别（无折叠=undefined）：expanded=本笔全是展开（混合方向按折叠呈现）。 */
+function collapsePart(tally) {
+	if (tally.collapsed === 0) return void 0;
+	return {
+		kind: "collapse",
+		count: tally.collapsed,
+		expanded: tally.folded === 0
+	};
+}
+function structuralParts(tally) {
+	const parts = [];
+	if (tally.addedNodes.length > 0) parts.push({
+		kind: "add-nodes",
+		count: tally.addedNodes.length,
+		typeIds: typeIdsOf(tally.addedNodes)
+	});
+	if (tally.removedNodes.length > 0) parts.push({
+		kind: "remove-nodes",
+		count: tally.removedNodes.length,
+		typeIds: typeIdsOf(tally.removedNodes)
+	});
+	if (tally.connects > 0) parts.push({
+		kind: "connect",
+		count: tally.connects
+	});
+	if (tally.disconnects > 0) parts.push({
+		kind: "disconnect",
+		count: tally.disconnects
+	});
+	return parts;
+}
+function layoutParts(tally) {
+	const parts = [];
+	if (tally.moved > 0) parts.push({
+		kind: "move",
+		count: tally.moved
+	});
+	if (tally.resized > 0) parts.push({
+		kind: "resize",
+		count: tally.resized
+	});
+	if (tally.groupIds.size > 0) {
+		const groupIds = [...tally.groupIds].sort();
+		parts.push({
+			kind: "group",
+			count: groupIds.length,
+			groupIds
+		});
+	}
+	return parts;
+}
+function payloadParts(tally) {
+	const parts = [];
+	if (tally.renamed > 0) parts.push({
+		kind: "rename",
+		count: tally.renamed
+	});
+	if (tally.data > 0) parts.push({
+		kind: "data",
+		count: tally.data
+	});
+	return parts;
+}
+function typeIdsOf(nodes) {
+	return [...new Set(nodes.map((node) => node.typeId))].sort();
 }
 //#endregion
 //#region src/kernel/interaction.ts
@@ -1382,281 +1906,6 @@ function subgraphConversionLocked(locks, graph, selected) {
 	});
 }
 //#endregion
-//#region src/kernel/selection.ts
-/** DOM button 语义：0=左键（选区手势专用键）。 */
-var LEFT_BUTTON$2 = 0;
-var ESCAPE_KEY$2 = "Escape";
-var DELETE_KEY = "Delete";
-/** 初始态：空选区、无在途手势。 */
-function initialSelectionMachineState() {
-	return {
-		selected: /* @__PURE__ */ new Set(),
-		gesture: { kind: "idle" }
-	};
-}
-/** 派发一个抽象输入事件：迁移手势/选区状态，产出图效果与 commit 信号；纯函数。 */
-function reduceSelectionEvent(state, world, event) {
-	const graph = world.graph;
-	switch (event.type) {
-		case "pointer-down": return pointerDown$2(state, world, event);
-		case "pointer-move": return pointerMove$2(state, world, event);
-		case "pointer-up": return pointerUp$2(state, world);
-		case "key-down": return keyDown$2(state, world, event.key);
-		default: return noOp$2(state, graph);
-	}
-}
-/** 图回退/重做后的选区修剪：剔除已不存在的 id 并终止在途手势（选区恒 ⊆ 图节点集）。 */
-function pruneSelection(state, graph) {
-	const alive = [...state.selected].filter((id) => graph.nodes.some((n) => n.id === id));
-	const selected = alive.length === state.selected.size ? state.selected : new Set(alive);
-	if (selected === state.selected && state.gesture.kind === "idle") return state;
-	return {
-		selected,
-		gesture: { kind: "idle" }
-	};
-}
-/** 选区 id 集→节点对象投影（票 44 宿主便捷面单源）：图序保形（与点选次序无关）、
-* 节点对象同引用（图不可变值语义——未变节点恒同对象，store 面去抖依据）；空集
-* 空数组。controller.getSelectedNodes 与 selection store 两消费方同实现。 */
-function selectedNodes(graph, selected) {
-	return graph.nodes.filter((node) => selected.has(node.id));
-}
-/** 图序末位选中锚点（票 50 遍历/aria-activedescendant/Enter 激活面的单源锚）：
-* 选中集在 graph.nodes 序中的最后一个（与点选次序无关）；空选区/空图 undefined。
-* 多选「只指一个」的已知边界以此锚定（票 47 裁 2）。泛型签名：消费面既喂
-* CanvasNode[]（命令/激活）也喂结构面 {id}[]（labels 引用面）。 */
-function selectionAnchor(nodes, selected) {
-	let anchor;
-	for (const node of nodes) if (selected.has(node.id)) anchor = node;
-	return anchor;
-}
-/** 键盘遍历改选区（票 50，Tab/Shift+Tab 命令执行体的 kernel 纯函数）：无选区=
-* 图序首（step=1）/末（step=-1）；有选区=自锚点（图序末位选中）步进一位替换单选
-* ——多选收窄为步进落点（锚点语义见 selectionAnchor），图序循环 wrap（末位后回
-* 首位）。空图 undefined（命令 no-op）；图序=graph.nodes 序（确定稳定，票 47 裁 2）。 */
-function traverseSelection(nodes, selected, step) {
-	if (nodes.length === 0) return void 0;
-	const anchor = selectionAnchor(nodes, selected);
-	if (anchor === void 0) return /* @__PURE__ */ new Set([nodes[step === 1 ? 0 : nodes.length - 1].id]);
-	const index = (nodes.indexOf(anchor) + step + nodes.length) % nodes.length;
-	return /* @__PURE__ */ new Set([nodes[index].id]);
-}
-/** 两点→规范矩形（左上角+正宽高）；与渲染共用同一几何源（单一几何源先例同 nodeSize）。 */
-function boxRect(gesture) {
-	return {
-		x: Math.min(gesture.anchor.x, gesture.current.x),
-		y: Math.min(gesture.anchor.y, gesture.current.y),
-		width: Math.abs(gesture.anchor.x - gesture.current.x),
-		height: Math.abs(gesture.anchor.y - gesture.current.y)
-	};
-}
-/** 无变化返回：state/graph 原引用 + 不 commit（订阅去抖依据）。 */
-function noOp$2(state, graph) {
-	return {
-		state,
-		graph,
-		commit: false
-	};
-}
-function pointerDown$2(state, world, event) {
-	const { graph, viewport } = world;
-	if (event.button !== LEFT_BUTTON$2) return noOp$2(state, graph);
-	const spot = {
-		point: screenToGraph(viewport, event),
-		additive: event.modifiers.includes("ctrl") || event.modifiers.includes("shift"),
-		hitId: hitTestNode(viewport, world, graph.nodes, event)?.id
-	};
-	if (spot.hitId !== void 0) return downOnNode(state, world, spot, spot.hitId);
-	const port = world.readOnly ? hitTestPort(viewport, {
-		registry: world.registry,
-		nodes: graph.nodes,
-		subgraphs: world.subgraphs
-	}, event) : void 0;
-	if (port !== void 0) return downOnNode(state, world, spot, port.nodeId);
-	const group = hitTestGroup(viewport, graph.groups, event);
-	if (group !== void 0) return downOnGroup(state, world, spot, group);
-	return downOnEmpty(state, graph, spot);
-}
-/** 点组框（票 09）：普通=成员全选+起整组拖动（复用选区拖动路——moveNodes 的组面
-* 不变量使组框随成员刚性平移）；增选键=成员并入现选不起拖（与点节点增选同构）。
-* 只读（票 14）：成员照常选中，手势落 idle——按压选中、不起拖动。 */
-function downOnGroup(state, world, spot, group) {
-	const graph = world.graph;
-	if (spot.additive) {
-		const next = new Set(state.selected);
-		for (const id of group.memberIds) next.add(id);
-		return {
-			state: {
-				selected: next,
-				gesture: { kind: "idle" }
-			},
-			graph,
-			commit: false
-		};
-	}
-	const selected = new Set(group.memberIds);
-	return {
-		state: {
-			selected,
-			gesture: world.readOnly ? { kind: "idle" } : dragAt(spot, selected)
-		},
-		graph,
-		commit: false
-	};
-}
-/** 点节点：增选键=切换成员（不起拖）；普通=未选中先独选、已选中保留整集——均起拖动。
-* 只读（票 14）：选中语义照旧，手势落 idle（不写图）。 */
-function downOnNode(state, world, spot, nodeId) {
-	const graph = world.graph;
-	if (spot.additive) {
-		const next = new Set(state.selected);
-		if (next.has(nodeId)) next.delete(nodeId);
-		else next.add(nodeId);
-		return {
-			state: {
-				selected: next,
-				gesture: { kind: "idle" }
-			},
-			graph,
-			commit: false
-		};
-	}
-	const selected = state.selected.has(nodeId) ? state.selected : /* @__PURE__ */ new Set([nodeId]);
-	return {
-		state: {
-			selected,
-			gesture: world.readOnly ? { kind: "idle" } : dragAt(spot, selected)
-		},
-		graph,
-		commit: false
-	};
-}
-/** 选区拖动起手（节点/组两路同形收口）。 */
-function dragAt(spot, ids) {
-	return {
-		kind: "drag",
-		last: spot.point,
-		ids
-	};
-}
-/** 点空白：普通=即清现选（单击空白=清场），增选键=现选保留为并集基底；均起框选。 */
-function downOnEmpty(state, graph, spot) {
-	const base = spot.additive ? state.selected : /* @__PURE__ */ new Set();
-	return {
-		state: {
-			selected: base,
-			gesture: {
-				kind: "box",
-				anchor: spot.point,
-				current: spot.point,
-				base
-			}
-		},
-		graph,
-		commit: false
-	};
-}
-function pointerMove$2(state, world, event) {
-	const { graph, viewport } = world;
-	const gesture = state.gesture;
-	if (gesture.kind === "box") {
-		const next = {
-			...gesture,
-			current: screenToGraph(viewport, event)
-		};
-		return {
-			state: {
-				...state,
-				gesture: next
-			},
-			graph,
-			commit: false
-		};
-	}
-	if (gesture.kind !== "drag") return noOp$2(state, graph);
-	if (world.readOnly) return noOp$2(state, graph);
-	const p = screenToGraph(viewport, event);
-	const dx = p.x - gesture.last.x;
-	const dy = p.y - gesture.last.y;
-	if (dx === 0 && dy === 0) return noOp$2(state, graph);
-	return {
-		state: {
-			...state,
-			gesture: {
-				...gesture,
-				last: p
-			}
-		},
-		graph: moveNodes(graph, gesture.ids, dx, dy),
-		commit: false
-	};
-}
-/** 松开不读坐标（取消路 pointercancel 视同本事件，同型安全）：拖动=手势完成 commit；
-* 框选=基底∪相交者落选（普通模式基底空=替换语义）。 */
-function pointerUp$2(state, world) {
-	const graph = world.graph;
-	const gesture = state.gesture;
-	if (gesture.kind === "drag") return {
-		state: {
-			...state,
-			gesture: { kind: "idle" }
-		},
-		graph,
-		commit: true
-	};
-	if (gesture.kind === "box") {
-		const selected = new Set(gesture.base);
-		for (const node of nodesIntersectingRect(world, graph.nodes, boxRect(gesture))) selected.add(node.id);
-		return {
-			state: {
-				selected,
-				gesture: { kind: "idle" }
-			},
-			graph,
-			commit: false
-		};
-	}
-	return noOp$2(state, graph);
-}
-/** Delete（票 36 起经结构面锁过滤）：可删者=选中集 ∖ 锁定者 ∖ 冻结边可编辑端
-* （整条冻结含改可编辑端——删端点=改边）。混合选区=过滤删除、存活者保选；
-* 全拦=整单 no-op（状态图零变化零 commit——被拦路径快照根本没有，撤销面自动
-* 消解）。无锁=既有全删语义零迁移。 */
-function keyDown$2(state, world, key) {
-	const graph = world.graph;
-	if (key === ESCAPE_KEY$2) return escapeGesture(state, graph);
-	if (key === DELETE_KEY && world.readOnly) return noOp$2(state, graph);
-	if (key === DELETE_KEY && state.selected.size > 0) {
-		const doomed = deletableIds(world.locks, graph, state.selected);
-		if (doomed.size === 0) return noOp$2(state, graph);
-		const selected = new Set(state.selected);
-		for (const id of doomed) selected.delete(id);
-		return {
-			state: {
-				selected,
-				gesture: { kind: "idle" }
-			},
-			graph: removeNodes(graph, doomed),
-			commit: true
-		};
-	}
-	return noOp$2(state, graph);
-}
-/** Escape：终止在途手势（拖动半程位移仍 commit——快照队列 current 停在拖前，
-* 不 commit 会让下一次 undo 跳档）并清空选区（票面语义，含框选中止）。 */
-function escapeGesture(state, graph) {
-	if (state.gesture.kind === "idle" && state.selected.size === 0) return noOp$2(state, graph);
-	const commit = state.gesture.kind === "drag";
-	return {
-		state: {
-			selected: /* @__PURE__ */ new Set(),
-			gesture: { kind: "idle" }
-		},
-		graph,
-		commit
-	};
-}
-//#endregion
 //#region src/kernel/link-rules.ts
 /** 归一：undefined/空形状（两字段皆缺）归 undefined（无校验=交互零变化基线，
 * resolveNodeLocks 同款）。 */
@@ -1772,8 +2021,8 @@ function predicateAllows(rules, from, to) {
 //#endregion
 //#region src/kernel/link.ts
 /** DOM button 语义：0=左键（连线手势专用键）。 */
-var LEFT_BUTTON$1 = 0;
-var ESCAPE_KEY$1 = "Escape";
+var LEFT_BUTTON$2 = 0;
+var ESCAPE_KEY$2 = "Escape";
 /** 机内新建边的 id 前缀（顺序号；与既有边 id 撞号则跳号——宿主自定边 id 不受控）。 */
 var LINK_EDGE_ID_PREFIX = "fle-";
 /** 初始态：无在途手势、边 id 号自 0 起。 */
@@ -1786,11 +2035,11 @@ function initialLinkMachineState() {
 /** 派发一个抽象输入事件：迁移手势状态，终点事件产图效果与终局；纯函数。 */
 function reduceLinkEvent(state, world, event) {
 	switch (event.type) {
-		case "pointer-down": return pointerDown$1(state, world, event);
-		case "pointer-move": return pointerMove$1(state, world, event);
-		case "pointer-up": return pointerUp$1(state, world, event);
-		case "key-down": return keyDown$1(state, world.graph, event.key);
-		default: return noOp$1(state, world.graph);
+		case "pointer-down": return pointerDown$2(state, world, event);
+		case "pointer-move": return pointerMove$2(state, world, event);
+		case "pointer-up": return pointerUp$2(state, world, event);
+		case "key-down": return keyDown$2(state, world.graph, event.key);
+		default: return noOp$2(state, world.graph);
 	}
 }
 /** 悬停落点合法性·基础面：两侧相对（output↔input）即可连；同侧/起拖端口自身为
@@ -1832,7 +2081,7 @@ function linkControlPoints(a, b) {
 	}];
 }
 /** 无变化返回：state/graph 原引用 + 不 commit + 无终局。 */
-function noOp$1(state, graph) {
+function noOp$2(state, graph) {
 	return {
 		state,
 		graph,
@@ -1853,7 +2102,7 @@ function endPoints(origin, drop) {
 function portHit(world, event) {
 	return hitTestPort(world.viewport, {
 		registry: world.registry,
-		nodes: world.graph.nodes,
+		nodes: hittableNodes(world.graph),
 		subgraphs: world.subgraphs
 	}, event);
 }
@@ -1866,13 +2115,13 @@ function linkStartBlocked(locks, graph, hit) {
 	const moved = graph.edges.find((e) => samePortRef(e.to, hit));
 	return moved !== void 0 && isEdgeFrozen(locks, graph, moved);
 }
-function pointerDown$1(state, world, event) {
+function pointerDown$2(state, world, event) {
 	const graph = world.graph;
-	if (event.button !== LEFT_BUTTON$1 || state.gesture.kind !== "idle") return noOp$1(state, graph);
-	if (world.readOnly) return noOp$1(state, graph);
+	if (event.button !== LEFT_BUTTON$2 || state.gesture.kind !== "idle") return noOp$2(state, graph);
+	if (world.readOnly) return noOp$2(state, graph);
 	const hit = portHit(world, event);
-	if (hit === void 0) return noOp$1(state, graph);
-	if (linkStartBlocked(world.locks, graph, hit)) return noOp$1(state, graph);
+	if (hit === void 0) return noOp$2(state, graph);
+	if (linkStartBlocked(world.locks, graph, hit)) return noOp$2(state, graph);
 	const moved = hit.side === "input" ? graph.edges.find((e) => samePortRef(e.to, hit)) : void 0;
 	return {
 		state: {
@@ -1890,12 +2139,12 @@ function pointerDown$1(state, world, event) {
 		commit: false
 	};
 }
-function pointerMove$1(state, world, event) {
+function pointerMove$2(state, world, event) {
 	const gesture = state.gesture;
-	if (gesture.kind !== "drag") return noOp$1(state, world.graph);
+	if (gesture.kind !== "drag") return noOp$2(state, world.graph);
 	const current = screenToGraph(world.viewport, event);
 	const hover = portHit(world, event);
-	if (current.x === gesture.current.x && current.y === gesture.current.y && sameHover(gesture.hover, hover)) return noOp$1(state, world.graph);
+	if (current.x === gesture.current.x && current.y === gesture.current.y && sameHover(gesture.hover, hover)) return noOp$2(state, world.graph);
 	const valid = sameHover(gesture.hover, hover) ? gesture.valid : linkDropAllowed(world, gesture.origin, hover);
 	return {
 		state: {
@@ -1919,12 +2168,12 @@ function sameHover(a, b) {
 * 交渲染层开搜索；非法落点（同侧端口/节点体上非端口）=放回原处。
 * 票 51：合法判收拢单源 linkDropAllowed（基础面∧锁面[两端，起线拦的补强]∧矩阵∧
 * 谓词）——校验不过=静默终止零快照（票 36 同款拦在发生前，undo 自动消解）。 */
-function pointerUp$1(state, world, event) {
+function pointerUp$2(state, world, event) {
 	const gesture = state.gesture;
-	if (gesture.kind !== "drag") return noOp$1(state, world.graph);
+	if (gesture.kind !== "drag") return noOp$2(state, world.graph);
 	const drop = portHit(world, event);
 	if (drop !== void 0 && linkDropAllowed(world, gesture.origin, drop)) return settle(state, world.graph, gesture, drop);
-	if (drop === void 0 && hitTestNode(world.viewport, world, world.graph.nodes, event) === void 0) return {
+	if (drop === void 0 && hitTestNode(world.viewport, world, hittableNodes(world.graph), event) === void 0) return {
 		state: {
 			...state,
 			gesture: { kind: "idle" }
@@ -1996,8 +2245,8 @@ function abort(state, graph) {
 		outcome: { kind: "abort" }
 	};
 }
-function keyDown$1(state, graph, key) {
-	if (key !== ESCAPE_KEY$1 || state.gesture.kind !== "drag") return noOp$1(state, graph);
+function keyDown$2(state, graph, key) {
+	if (key !== ESCAPE_KEY$2 || state.gesture.kind !== "drag") return noOp$2(state, graph);
 	return abort(state, graph);
 }
 /** 新边 id 取号：自 startSeq 推进，撞既有边 id 则跳号（宿主自定 id 不受控）。
@@ -2123,8 +2372,1259 @@ function edgeArrowDirection(a, b, shape) {
 	};
 }
 //#endregion
+//#region src/kernel/reroute-data.ts
+/** 边 reroutes 数组的非改写读取（缺省空数组语义单点）。 */
+function reroutesOf(edge) {
+	return edge.reroutes ?? [];
+}
+/** map 途经表：单边命中改写、其余原引用（结构共享单点——三个数据操作共用）。
+* 末点摘除（write 返 undefined）=语义边投影形落回（semanticEdge 单源共用）。 */
+function withEdgeReroutes(graph, edgeId, write) {
+	let changed = false;
+	const edges = graph.edges.map((edge) => {
+		if (edge.id !== edgeId) return edge;
+		const next = write([...reroutesOf(edge)]);
+		changed = true;
+		return next === void 0 ? semanticEdge(edge) : {
+			...edge,
+			reroutes: next
+		};
+	});
+	if (!changed) return graph;
+	return {
+		...graph,
+		edges
+	};
+}
+/** 在 index 处插入中继点（0..length——分段序直入）；边不存在或序越界=同引用。 */
+function insertReroute(graph, edgeId, index, point) {
+	const current = graph.edges.find((e) => e.id === edgeId)?.reroutes ?? [];
+	if (index < 0 || index > current.length) return graph;
+	return withEdgeReroutes(graph, edgeId, (points) => {
+		points.splice(index, 0, point);
+		return points;
+	});
+}
+/** 改写 index 处中继点坐标；同值/边不存在/序越界=同引用。 */
+function moveReroute(graph, edgeId, index, point) {
+	const hit = (graph.edges.find((e) => e.id === edgeId)?.reroutes ?? [])[index];
+	if (hit === void 0) return graph;
+	if (hit.x === point.x && hit.y === point.y) return graph;
+	return withEdgeReroutes(graph, edgeId, (points) => {
+		points[index] = point;
+		return points;
+	});
+}
+/** 摘除 index 处中继点（末点摘除即散——reroutes 键落回 undefined）；无命中=同引用。 */
+function removeReroute(graph, edgeId, index) {
+	if ((graph.edges.find((e) => e.id === edgeId)?.reroutes ?? [])[index] === void 0) return graph;
+	return withEdgeReroutes(graph, edgeId, (points) => {
+		points.splice(index, 1);
+		return points.length > 0 ? points : void 0;
+	});
+}
+//#endregion
+//#region src/kernel/reroute.ts
+/** DOM button 语义：0=左键（reroute 手势专用键）。 */
+var LEFT_BUTTON$1 = 0;
+var ESCAPE_KEY$1 = "Escape";
+/** 中继点/边路径命中容差（屏幕 px——端口热区同档）。 */
+var REROUTE_HIT_RADIUS = 8;
+/** 边路径「点击 vs 拖动」死区（屏幕 px；与渲染层 empty-drag 的 3px 点击死区同值
+* 约定——跨层同值不通 import）：pending 越阈才插点，未越阈松开=纯选中（票 13）。 */
+var REROUTE_CLICK_THRESHOLD_PX = 3;
+/** 边全程 waypoints：[from 锚点, …中继点（序）, to 锚点]——分段曲线的顶点列。
+* 渲染层分段渲染与本模块命中测试共用的单一几何源。 */
+function edgeWaypoints(world, edge) {
+	return [
+		portAnchor(world, edge.from, "output"),
+		...reroutesOf(edge),
+		portAnchor(world, edge.to, "input")
+	];
+}
+function hitTestReroutePoint(viewport, world, screen) {
+	for (const edge of topmostFirst(hittableEdges(world.graph))) {
+		const points = reroutesOf(edge);
+		for (let i = 0; i < points.length; i++) {
+			const s = graphToScreen(viewport, points[i]);
+			const dx = screen.x - s.x;
+			const dy = screen.y - s.y;
+			if (dx * dx + dy * dy <= 64) return {
+				edgeId: edge.id,
+				index: i
+			};
+		}
+	}
+}
+function hitTestEdgePath(viewport, world, screen) {
+	const ports = portWorldOf$1(world);
+	const shapes = {
+		...ports,
+		edgeShape: world.edgeShape
+	};
+	for (const edge of topmostFirst(hittableEdges(world.graph))) {
+		const shape = edgeShapeOf(shapes, edge);
+		const waypoints = edgeWaypoints(ports, edge);
+		for (let k = 0; k + 1 < waypoints.length; k++) if (polylineHit(viewport, shapePolyline(waypoints[k], waypoints[k + 1], shape), screen)) return {
+			edgeId: edge.id,
+			index: k,
+			at: screenToGraph(viewport, screen)
+		};
+	}
+}
+/** 折线命中：形状折线（图域）逐点变换到屏幕域（仿射不变性），逐折线段测距。 */
+function polylineHit(viewport, poly, screen) {
+	let prev = graphToScreen(viewport, poly[0]);
+	for (let i = 1; i < poly.length; i++) {
+		const next = graphToScreen(viewport, poly[i]);
+		if (distanceToSegment(screen, prev, next) <= 8) return true;
+		prev = next;
+	}
+	return false;
+}
+/** 点到线段距离（命中容差判定的几何基元）。 */
+function distanceToSegment(p, a, b) {
+	const abx = b.x - a.x;
+	const aby = b.y - a.y;
+	const lengthSquared = abx * abx + aby * aby;
+	if (lengthSquared === 0) return Math.hypot(p.x - a.x, p.y - a.y);
+	const t = Math.max(0, Math.min(1, ((p.x - a.x) * abx + (p.y - a.y) * aby) / lengthSquared));
+	return Math.hypot(p.x - (a.x + t * abx), p.y - (a.y + t * aby));
+}
+function initialRerouteMachineState() {
+	return { gesture: { kind: "idle" } };
+}
+/** 派发一个抽象输入事件：迁移手势状态，产出图效果与 commit 信号；纯函数。 */
+function reduceRerouteEvent(state, world, event) {
+	switch (event.type) {
+		case "pointer-down": return pointerDown$1(state, world, event);
+		case "pointer-move": return pointerMove$1(state, world, event);
+		case "pointer-up": return pointerUp$1(state, world.graph);
+		case "key-down": return keyDown$1(state, world.graph, event.key);
+		default: return noOp$1(state, world.graph);
+	}
+}
+/** 无变化返回：state/graph 原引用 + 不 commit。 */
+function noOp$1(state, graph) {
+	return {
+		state,
+		graph,
+		commit: false
+	};
+}
+/** LinkWorld→PortWorld 投影（端口合成查询面——hitTestPort 消费）。 */
+function portWorldOf$1(world) {
+	const nodes = hittableNodes(world.graph);
+	return {
+		registry: world.registry,
+		nodes,
+		subgraphs: world.subgraphs
+	};
+}
+function pointerDown$1(state, world, event) {
+	if (event.button !== LEFT_BUTTON$1 || state.gesture.kind !== "idle") return noOp$1(state, world.graph);
+	if ((event.modifiers.includes("ctrl") || event.modifiers.includes("shift")) && hitTestReroutePoint(world.viewport, world, event) === void 0) return noOp$1(state, world.graph);
+	if (hitTestNode(world.viewport, world, hittableNodes(world.graph), event) !== void 0) return noOp$1(state, world.graph);
+	if (hitTestPort(world.viewport, portWorldOf$1(world), event) !== void 0) return noOp$1(state, world.graph);
+	if (world.readOnly) return consumeIfOnDot(state, world, event);
+	return grabOrPending(state, world, event);
+}
+/** 只读中继点按压=consumed（零动作零图变）；边路径/空白=no-op 放行选区机。 */
+function consumeIfOnDot(state, world, event) {
+	if (hitTestReroutePoint(world.viewport, world, event) === void 0) return noOp$1(state, world.graph);
+	return {
+		state,
+		graph: world.graph,
+		commit: false,
+		consumed: true
+	};
+}
+/** 让位后的按压分岔：中继点热区=抓起既有（点击删点候态）；边路径=pending 待定
+* （未越阈不插点——点击=选中，票 13）；空白=放手（选区机落框选）。 */
+function grabOrPending(state, world, event) {
+	const grab = hitTestReroutePoint(world.viewport, world, event);
+	if (grab !== void 0) return {
+		state: dragGesture(state, grab.edgeId, grab.index, false),
+		graph: world.graph,
+		commit: false
+	};
+	const onPath = hitTestEdgePath(world.viewport, world, event);
+	if (onPath === void 0) return noOp$1(state, world.graph);
+	return {
+		state: { gesture: {
+			kind: "pending",
+			edgeId: onPath.edgeId,
+			index: onPath.index,
+			start: {
+				x: event.x,
+				y: event.y
+			},
+			at: onPath.at
+		} },
+		graph: world.graph,
+		commit: false
+	};
+}
+/** 抓起手势态组装单点（两条起拖路同形收口）。 */
+function dragGesture(state, edgeId, index, fresh) {
+	return {
+		...state,
+		gesture: {
+			kind: "drag",
+			edgeId,
+			index,
+			fresh,
+			moved: false
+		}
+	};
+}
+function pointerMove$1(state, world, event) {
+	const gesture = state.gesture;
+	if (gesture.kind === "pending") return movePending(state, world, gesture, event);
+	if (gesture.kind !== "drag") return noOp$1(state, world.graph);
+	const graph = moveReroute(world.graph, gesture.edgeId, gesture.index, screenToGraph(world.viewport, event));
+	if (graph === world.graph) return noOp$1(state, world.graph);
+	return {
+		state: {
+			...state,
+			gesture: {
+				...gesture,
+				moved: true
+			}
+		},
+		graph,
+		commit: false
+	};
+}
+/** pending 越阈提升：在原按压点插点并跟到当前指针（与旧「按下即插点再拖」同形，
+* 只是推迟到超过点击死区）；未越阈/边已失=同引用 no-op（点击=选中，不落图变）。 */
+function movePending(state, world, gesture, event) {
+	const dx = event.x - gesture.start.x;
+	const dy = event.y - gesture.start.y;
+	if (dx * dx + dy * dy <= 9) return noOp$1(state, world.graph);
+	const inserted = insertReroute(world.graph, gesture.edgeId, gesture.index, gesture.at);
+	if (inserted === world.graph) return noOp$1(state, world.graph);
+	return {
+		state: { gesture: {
+			kind: "drag",
+			edgeId: gesture.edgeId,
+			index: gesture.index,
+			fresh: true,
+			moved: true
+		} },
+		graph: moveReroute(inserted, gesture.edgeId, gesture.index, screenToGraph(world.viewport, event)),
+		commit: false
+	};
+}
+/** 松开（不读坐标，取消路 pointercancel 视同）：pending 未越阈=零图变零 commit
+* （点击=选中，票 13）；新插（fresh）=拖动插点留驻；抓既有 无位移=点击删点；
+* 拖动过=手势完成——均恰一次 commit（门面快照 store 同引用去重兜底零变化退化）。 */
+function pointerUp$1(state, graph) {
+	const gesture = state.gesture;
+	if (gesture.kind === "pending") return {
+		state: {
+			...state,
+			gesture: { kind: "idle" }
+		},
+		graph,
+		commit: false
+	};
+	if (gesture.kind !== "drag") return noOp$1(state, graph);
+	if (!gesture.fresh && !gesture.moved) return {
+		state: {
+			...state,
+			gesture: { kind: "idle" }
+		},
+		graph: removeReroute(graph, gesture.edgeId, gesture.index),
+		commit: true
+	};
+	return {
+		state: {
+			...state,
+			gesture: { kind: "idle" }
+		},
+		graph,
+		commit: true
+	};
+}
+/** Escape：pending 归 idle（零图变零 commit）；drag 归 idle 且有图变化（新插或拖动
+* 过）commit 留在当前位——快照队列 current 停在手势前，不 commit 会跳档（选区机同由）；
+* 抓起未动=零变化不 commit。 */
+function keyDown$1(state, graph, key) {
+	const gesture = state.gesture;
+	if (key !== ESCAPE_KEY$1 || gesture.kind === "idle") return noOp$1(state, graph);
+	if (gesture.kind === "pending") return {
+		state: {
+			...state,
+			gesture: { kind: "idle" }
+		},
+		graph,
+		commit: false
+	};
+	return {
+		state: {
+			...state,
+			gesture: { kind: "idle" }
+		},
+		graph,
+		commit: gesture.fresh || gesture.moved
+	};
+}
+//#endregion
+//#region src/kernel/selection-utils.ts
+/** 空边集哨兵（单一共享常量，票 13 复核）：选区机 `edges` 为加性可选字段，读面
+* 统一 `state.edges ?? EMPTY_EDGES`；空集只读不改写——所有缺省读面同引用。 */
+var EMPTY_EDGES = /* @__PURE__ */ new Set();
+/** 选区 id 集→节点对象投影（票 44 宿主便捷面单源）：图序保形（与点选次序无关）、
+* 节点对象同引用（图不可变值语义——未变节点恒同对象，store 面去抖依据）；空集
+* 空数组。controller.getSelectedNodes 与 selection store 两消费方同实现。 */
+function selectedNodes(graph, selected) {
+	return graph.nodes.filter((node) => selected.has(node.id));
+}
+/** 图序末位选中锚点（票 50 遍历/aria-activedescendant/Enter 激活面的单源锚）：
+* 选中集在 graph.nodes 序中的最后一个（与点选次序无关）；空选区/空图 undefined。
+* 多选「只指一个」的已知边界以此锚定（票 47 裁 2）。泛型签名：消费面既喂
+* CanvasNode[]（命令/激活）也喂结构面 {id}[]（labels 引用面）。 */
+function selectionAnchor(nodes, selected) {
+	let anchor;
+	for (const node of nodes) if (selected.has(node.id)) anchor = node;
+	return anchor;
+}
+/** 键盘遍历改选区（票 50，Tab/Shift+Tab 命令执行体的 kernel 纯函数）：无选区=
+* 图序首（step=1）/末（step=-1）；有选区=自锚点（图序末位选中）步进一位替换单选
+* ——多选收窄为步进落点（锚点语义见 selectionAnchor），图序循环 wrap（末位后回
+* 首位）。空图 undefined（命令 no-op）；图序=graph.nodes 序（确定稳定，票 47 裁 2）。 */
+function traverseSelection(nodes, selected, step) {
+	if (nodes.length === 0) return void 0;
+	const anchor = selectionAnchor(nodes, selected);
+	if (anchor === void 0) return /* @__PURE__ */ new Set([nodes[step === 1 ? 0 : nodes.length - 1].id]);
+	const index = (nodes.indexOf(anchor) + step + nodes.length) % nodes.length;
+	return /* @__PURE__ */ new Set([nodes[index].id]);
+}
+/** 两点→规范矩形（左上角+正宽高）；与渲染共用同一几何源（单一几何源先例同 nodeSize）。 */
+function boxRect(gesture) {
+	return {
+		x: Math.min(gesture.anchor.x, gesture.current.x),
+		y: Math.min(gesture.anchor.y, gesture.current.y),
+		width: Math.abs(gesture.anchor.x - gesture.current.x),
+		height: Math.abs(gesture.anchor.y - gesture.current.y)
+	};
+}
+//#endregion
+//#region src/kernel/edge-selection.ts
+/** 选区 id 集→边对象投影（票 13，`selectedNodes` 的边侧姊妹）：图序保形（与点
+* 选次序无关）、边对象同引用（图不可变值语义——store 面去抖依据）；空集空数组。 */
+function selectedEdges(graph, selected) {
+	return selected.size === 0 ? [] : graph.edges.filter((edge) => selected.has(edge.id));
+}
+/** 修剪消失的边（回退/重做/外部摄入/切容器后的选区恒 ⊆ 图边集）；全存活返回
+* 原集引用（no-op 同引用契约），空集直通。 */
+function pruneSelectedEdges(graph, selected) {
+	return aliveIds(graph.edges, selected);
+}
+/** 选区修剪整单（票 13 起节点+边双集；pruneSelection 的实现体——selection.ts 只留
+* 导出壳）：双集各自剔死 id、终止在途手势；双集与手势皆无变化返回原 state 引用。 */
+function pruneSelectionState(state, graph) {
+	const alive = [...state.selected].filter((id) => graph.nodes.some((node) => node.id === id));
+	const selected = alive.length === state.selected.size ? state.selected : new Set(alive);
+	const prevEdges = state.edges ?? EMPTY_EDGES;
+	const edges = pruneSelectedEdges(graph, prevEdges);
+	if (selected === state.selected && edges === prevEdges && state.gesture.kind === "idle") return state;
+	return {
+		selected,
+		edges,
+		gesture: { kind: "idle" }
+	};
+}
+/** Delete 过滤面·边侧（`deletableIds` 的边侧姊妹）：锁定节点身上的边整条冻结
+* （删冻结边=改锁定节点的关系），冻结者滤出；无锁原引用直通（零行为变化）。 */
+function deletableEdgeIds(locks, graph, ids) {
+	if (locks === void 0 || ids.size === 0) return ids;
+	const doomed = new Set(ids);
+	for (const edge of graph.edges) if (ids.has(edge.id) && isEdgeFrozen(locks, graph, edge)) doomed.delete(edge.id);
+	return doomed;
+}
+function deleteSelectionObjects(locks, graph, nodes, edges) {
+	if (nodes.size === 0 && edges.size === 0) return void 0;
+	const doomedNodes = deletableIds(locks, graph, nodes);
+	const doomedEdges = deletableEdgeIds(locks, graph, edges);
+	let next = graph;
+	if (doomedEdges.size > 0) {
+		const kept = graph.edges.filter((edge) => !doomedEdges.has(edge.id));
+		if (kept.length !== graph.edges.length) next = {
+			...graph,
+			edges: kept
+		};
+	}
+	if (doomedNodes.size > 0) next = removeNodes(next, doomedNodes);
+	if (next === graph) return void 0;
+	return {
+		graph: next,
+		selected: aliveIds(next.nodes, nodes),
+		edges: aliveIds(next.edges, edges)
+	};
+}
+/** 宿主 selectEdge 的状态迁移（票 13）：未知边/无变化=undefined（门面据此零通知）；
+* additive=边集切换且保留节点选区（共存），否则=边替换整选区（节点清空）。
+* 选区是交互态——不产图效果零快照，手势一并落 idle（程序化选中不悬在拖动中）。 */
+function selectEdgeSelection(state, graph, edgeId, additive = false) {
+	if (!graph.edges.some((edge) => edge.id === edgeId)) return void 0;
+	const current = state.edges ?? EMPTY_EDGES;
+	if (additive) {
+		const edges = new Set(current);
+		if (edges.has(edgeId)) edges.delete(edgeId);
+		else edges.add(edgeId);
+		return {
+			selected: state.selected,
+			edges,
+			gesture: { kind: "idle" }
+		};
+	}
+	if (isSingleEdgeSelection(state, current, edgeId)) return void 0;
+	return {
+		selected: /* @__PURE__ */ new Set(),
+		edges: /* @__PURE__ */ new Set([edgeId]),
+		gesture: { kind: "idle" }
+	};
+}
+function hitTestSelectableEdge(world, screen) {
+	return hitTestEdgePath(world.viewport, world, screen)?.edgeId;
+}
+/** Escape 清选区（票 13 双集；实现体住本模块兼合 selection.ts 行数）：空闲且双空
+* =undefined（no-op）；否则清空态+commit 信号（拖动半程仍 commit——快照队列 current
+* 停在拖前，不 commit 会让下一次 undo 跳档）。 */
+function escapeSelection(state) {
+	if (state.gesture.kind === "idle" && state.selected.size === 0 && (state.edges?.size ?? 0) === 0) return;
+	return {
+		state: {
+			selected: /* @__PURE__ */ new Set(),
+			edges: EMPTY_EDGES,
+			gesture: { kind: "idle" }
+		},
+		commit: state.gesture.kind === "drag"
+	};
+}
+/** Escape 事件整单（票 13；selection.ts keyDown 单点委托——复杂度/行数收口）：
+* 无变化返回原 state/graph 引用 + 不 commit；清空态携拖动半程 commit 信号。 */
+function escapeResult(state, graph) {
+	const escaped = escapeSelection(state);
+	if (escaped === void 0) return {
+		state,
+		graph,
+		commit: false
+	};
+	return {
+		state: escaped.state,
+		graph,
+		commit: escaped.commit,
+		guides: []
+	};
+}
+/** Delete 事件整单（票 13；selection.ts keyDown 单点委托）：节点+边混合删除一张
+* 图、恰一张 commit；空选区/全锁/全陈旧=原引用 no-op。 */
+function deleteSelectionResult(state, graph, locks) {
+	if (state.selected.size === 0 && (state.edges?.size ?? 0) === 0) return {
+		state,
+		graph,
+		commit: false
+	};
+	const deletion = deleteSelectionObjects(locks, graph, state.selected, state.edges ?? EMPTY_EDGES);
+	if (deletion === void 0) return {
+		state,
+		graph,
+		commit: false
+	};
+	return {
+		state: {
+			selected: deletion.selected,
+			edges: deletion.edges,
+			gesture: { kind: "idle" }
+		},
+		graph: deletion.graph,
+		commit: true
+	};
+}
+/** 替换语义已成立（唯一选中边正是目标、无节点选中、手势空闲）——零变化。 */
+function isSingleEdgeSelection(state, current, edgeId) {
+	return state.gesture.kind === "idle" && state.selected.size === 0 && current.size === 1 && current.has(edgeId);
+}
+/** id 集按存活项投影：全存活返回原集引用（no-op 同引用契约）、否则新建。 */
+function aliveIds(items, ids) {
+	if (ids.size === 0) return ids;
+	const alive = /* @__PURE__ */ new Set();
+	for (const item of items) if (ids.has(item.id)) alive.add(item.id);
+	return alive.size === ids.size ? ids : alive;
+}
+//#endregion
+//#region src/kernel/snap-spacing.ts
+/** 等间距同行/同列判定：交叉轴中心距容差（图坐标 px，票 09——行是图拓扑，不随缩放）。 */
+var SNAP_SPACING_CROSS_TOLERANCE = 28;
+/** 等间距最小间隙（图坐标 px，票 09）：居中后的间隙小于此值不吸附（防贴死）。 */
+var SNAP_SPACING_MIN_GAP = 8;
+/** 等间距最近候选对：两两候选在主轴夹出正空档、交叉轴同行/同列，移动盒居中；
+* 严格小于才替换=同幅并列取先遇到的候选对（输入序稳定）。 */
+function bestSpacing(query) {
+	let best;
+	let bestAbs = Infinity;
+	for (let i = 0; i < query.candidates.length; i += 1) for (let j = i + 1; j < query.candidates.length; j += 1) {
+		const pick = spacingPick(query, query.candidates[i], query.candidates[j]);
+		if (pick === void 0) continue;
+		const abs = Math.abs(pick.delta);
+		if (abs < bestAbs) {
+			best = pick;
+			bestAbs = abs;
+		}
+	}
+	return best;
+}
+/** 候选对→等间距胜出（票 09）：主轴正空档居中后的间隙 ≥ 最小间距、交叉轴中心距在
+* 同行/同列容差内、修正量在屏幕阈值折图单位内，三者同时满足才成立。 */
+function spacingPick(query, a, b) {
+	const main = mainAxisOf(query.axis);
+	const cross = crossAxisOf(query.axis);
+	const ordered = startOf(a, main) <= startOf(b, main);
+	const first = ordered ? a : b;
+	const second = ordered ? b : a;
+	const from = endOf(first, main);
+	const to = startOf(second, main);
+	const size = sizeOf(query.box, main);
+	const gap = (to - from - size) / 2;
+	if (gap < 8) return void 0;
+	const row = (centerOf(first, cross) + centerOf(second, cross)) / 2;
+	if (Math.abs(centerOf(query.box, cross) - row) > 28) return;
+	const target = from + gap;
+	const delta = target - startOf(query.box, main);
+	if (Math.abs(delta) > query.threshold) return void 0;
+	return {
+		kind: "spacing",
+		delta,
+		guide: {
+			kind: "spacing",
+			axis: query.axis,
+			distance: gap,
+			crossPosition: row,
+			segments: [{
+				from,
+				to: target
+			}, {
+				from: target + size,
+				to
+			}]
+		}
+	};
+}
+/** 间距方向→主轴：horizontal 间隙沿 x，vertical 间隙沿 y。 */
+function mainAxisOf(axis) {
+	return axis === "horizontal" ? "x" : "y";
+}
+/** 间距方向→交叉轴（行心/列心所在轴）。 */
+function crossAxisOf(axis) {
+	return axis === "horizontal" ? "y" : "x";
+}
+/** 矩形主轴起/止/尺寸/中心（spacing 几何四个小工具，免散落轴三元）。 */
+function startOf(rect, axis) {
+	return axis === "x" ? rect.x : rect.y;
+}
+function endOf(rect, axis) {
+	return startOf(rect, axis) + sizeOf(rect, axis);
+}
+function sizeOf(rect, axis) {
+	return axis === "x" ? rect.width : rect.height;
+}
+function centerOf(rect, axis) {
+	return startOf(rect, axis) + sizeOf(rect, axis) / 2;
+}
+//#endregion
+//#region src/kernel/snap.ts
+/** 缺省屏幕阈值（px）。 */
+var SNAP_DEFAULT_THRESHOLD_PX = 8;
+var NO_GUIDES = [];
+var NO_SNAP = {
+	dx: 0,
+	dy: 0,
+	guides: NO_GUIDES
+};
+/** 选项归一：undefined/false=关（undefined）；true=全套缺省；对象档逐键取缺省。 */
+function resolveSnapOptions(snap) {
+	if (snap === void 0 || snap === false) return void 0;
+	const options = snap === true ? {} : snap;
+	return {
+		thresholdPx: thresholdOf(options.thresholdPx),
+		align: options.align === "edges" ? "edges" : "edges+centers",
+		equalSpacing: options.equalSpacing !== false,
+		multiSelect: options.multiSelect !== false,
+		resize: options.resize !== false,
+		guides: options.guides !== false
+	};
+}
+/** 阈值解析：非有限/负数回落缺省（0 合法——只认精确对齐）。 */
+function thresholdOf(raw) {
+	return raw !== void 0 && Number.isFinite(raw) && raw >= 0 ? raw : 8;
+}
+/** 吸附求解：两轴独立取胜出候选（对齐/等间距同轴竞争）；无候选/关档/非法缩放=
+* 零结果。整组拖动以 groupFrame 为主盒，内容并集只作对齐回落（票 09）。 */
+function computeSnap(input) {
+	const options = resolveSnapOptions(input.options ?? true);
+	if (!solvable(input, options)) return NO_SNAP;
+	if (!multiAllowed(input.moving, options)) return NO_SNAP;
+	const candidates = withoutMoving(input.moving, input.candidates);
+	const content = unionRect(input.moving);
+	const primary = input.groupFrame ?? content;
+	const fallback = input.groupFrame === void 0 ? void 0 : content;
+	const threshold = options.thresholdPx / input.scale;
+	const vertical = axisPick({
+		primary,
+		fallback,
+		candidates,
+		axis: "vertical",
+		align: options.align,
+		threshold
+	});
+	const horizontal = axisPick({
+		primary,
+		fallback,
+		candidates,
+		axis: "horizontal",
+		align: options.align,
+		threshold
+	});
+	const spacingX = options.equalSpacing ? bestSpacing({
+		box: primary,
+		candidates,
+		axis: "horizontal",
+		threshold
+	}) : void 0;
+	const spacingY = options.equalSpacing ? bestSpacing({
+		box: primary,
+		candidates,
+		axis: "vertical",
+		threshold
+	}) : void 0;
+	const xPick = preferAlignment(vertical, spacingX);
+	const yPick = preferAlignment(horizontal, spacingY);
+	return {
+		dx: deltaOf(xPick),
+		dy: deltaOf(yPick),
+		guides: guidesFor(options, xPick, yPick)
+	};
+}
+/** 可求解判定：关档/空移动集/非法缩放任一即零结果（类型谓词供 options 收窄）。 */
+function solvable(input, options) {
+	return options !== void 0 && input.moving.length > 0 && input.scale > 0;
+}
+/** 多矩形门：multiSelect=false 时多矩形拖动不吸附（单矩形照常）。 */
+function multiAllowed(moving, options) {
+	return moving.length <= 1 || options.multiSelect;
+}
+/** 胜出轴位移（未胜出轴 0）。 */
+function deltaOf(pick) {
+	return pick === void 0 ? 0 : pick.delta;
+}
+/** 参考线输出门：guides=false 仍吸附但不产线。 */
+function guidesFor(options, xPick, yPick) {
+	if (!options.guides) return NO_GUIDES;
+	const guides = [];
+	if (xPick !== void 0) guides.push(guideOf(xPick, "vertical"));
+	if (yPick !== void 0) guides.push(guideOf(yPick, "horizontal"));
+	return guides;
+}
+/** 胜出轴→参考线：对齐轴位由主/交叉轴给定；等间距自带完整标注（axis 是间距方向）。 */
+function guideOf(pick, axis) {
+	return pick.kind === "alignment" ? {
+		kind: "alignment",
+		axis,
+		position: pick.position
+	} : pick.guide;
+}
+/** 同轴对齐 vs 等间距：等间距严格更近才胜（同幅并列对齐优先——08 行为不漂移）。 */
+function preferAlignment(alignment, spacing) {
+	if (spacing === void 0) return alignment;
+	if (alignment === void 0) return spacing;
+	return Math.abs(spacing.delta) < Math.abs(alignment.delta) ? spacing : alignment;
+}
+/** 候选兜底过滤：跳过与移动矩形同 id 的候选（渲染层已剔除，重复喂入也不吸附自身）。 */
+function withoutMoving(moving, candidates) {
+	const movingIds = /* @__PURE__ */ new Set();
+	for (const rect of moving) if (rect.id !== void 0) movingIds.add(rect.id);
+	return candidates.filter((candidate) => candidate.id === void 0 || !movingIds.has(candidate.id));
+}
+/** 单轴对齐：组框主盒优先，无锚点时回落内容并集（票 09 组拖动 08 兼容兜底）。 */
+function axisPick(query) {
+	const primary = bestAxis(query, query.primary);
+	if (primary !== void 0 || query.fallback === void 0) return primary;
+	return bestAxis(query, query.fallback);
+}
+/** 单轴最近锚点：闭区间阈值；严格小于才替换=并列保留先遇到者（稳定顺序）。 */
+function bestAxis(query, box) {
+	let best;
+	let bestAbs = Infinity;
+	for (const candidate of query.candidates) for (const target of anchorsOf(candidate, query.axis, query.align)) for (const source of anchorsOf(box, query.axis, query.align)) {
+		const delta = target - source;
+		const abs = Math.abs(delta);
+		if (abs <= query.threshold && abs < bestAbs) {
+			best = {
+				kind: "alignment",
+				delta,
+				position: target
+			};
+			bestAbs = abs;
+		}
+	}
+	return best;
+}
+/** 轴锚点：min→center→max；'edges' 去掉中心。 */
+function anchorsOf(rect, axis, align) {
+	const start = axis === "vertical" ? rect.x : rect.y;
+	const end = start + (axis === "vertical" ? rect.width : rect.height);
+	return align === "edges" ? [start, end] : [
+		start,
+		start + (end - start) / 2,
+		end
+	];
+}
+//#endregion
+//#region src/kernel/selection-drag.ts
+/** 选区拖动帧的吸附落图（票 08，自 selection.ts 抽出守 400 行红线）：先扣除上一帧
+* 已并入的吸附修正得到原始拖距，再求新修正；Alt/未开吸附=修正归零（松开后下帧
+* 恢复）。图位移=原始拖距+修正差，写图前并入——选区机仍是唯一拖动手势写面，
+* 快照仍归松手一张。纯函数零 DOM/零 Svelte；对 selection 只做 type-only 导入
+* （运行时无环）。
+* 票 09：整组拖动以候选场组框表里的组框为主吸附盒（成员内容并集只作对齐回落）；
+* 组框来自 arena（渲染层搬运），按原始拖距平移后喂 computeSnap——与成员同位移，
+* 不另立坐标系。 */
+/** Alt 复制起拖死区（屏幕 px，票 03 复核 P0）：与 reroute 点击/拖动消歧同值——
+* Alt 单击只选中、不克隆；指针越过 3px 才在按压点克隆并继续拖动。 */
+var DUPLICATE_DRAG_THRESHOLD_PX = 3;
+/** 零修正/空参考线的稳定引用（无吸附帧不分配）。 */
+var ZERO_POINT = {
+	x: 0,
+	y: 0
+};
+var EMPTY_GUIDES = [];
+/** 拖动帧落图（票 08）：已并入修正先从位移扣除，再在新原始位置求吸附；未开吸附/
+* Alt 帧把修正归零（节点精确跟手），松开 Alt 后下一帧重新吸附。 */
+function dragMove(state, world, gesture, step) {
+	const applied = gesture.correction ?? ZERO_POINT;
+	const rawDx = step.dx - applied.x;
+	const rawDy = step.dy - applied.y;
+	const arena = step.alt ? void 0 : world.snap;
+	const raw = {
+		x: rawDx,
+		y: rawDy
+	};
+	const moved = movedRects(world, world.graph, gesture.ids, raw);
+	const snapped = arena === void 0 ? void 0 : computeSnap({
+		moving: moved,
+		candidates: arena.candidates,
+		scale: world.viewport.scale,
+		options: arena.options,
+		groupFrame: movingFrame(arena, gesture.ids, moved, raw)
+	});
+	const correction = snapped === void 0 ? ZERO_POINT : {
+		x: snapped.dx,
+		y: snapped.dy
+	};
+	const graph = moveNodes(world.graph, gesture.ids, step.dx + correction.x - applied.x, step.dy + correction.y - applied.y);
+	return {
+		state: {
+			...state,
+			gesture: {
+				...gesture,
+				last: step.point,
+				correction
+			}
+		},
+		graph,
+		commit: false,
+		guides: snapped?.guides ?? EMPTY_GUIDES
+	};
+}
+/** Alt 待定越阈提升（票 03 复核 P0）：屏幕死区与 reroute 点击/拖动同值；越阈才在
+* 按压点克隆（计划零偏移）并把副本按**自按压点的总位移**带离——与「按下即克隆再
+* 逐帧拖」同形，只是推迟落账；未越阈/计划空=原引用 no-op（单击=纯选中，零图变零
+* 快照）。越阈帧同吃 world.snap（选区派发给待定手势也备候选场）。 */
+function moveDuplicatePending(state, world, start, event) {
+	const graph = world.graph;
+	if (world.readOnly) return {
+		state,
+		graph,
+		commit: false
+	};
+	const dxScreen = event.x - start.x;
+	const dyScreen = event.y - start.y;
+	if (dxScreen * dxScreen + dyScreen * dyScreen <= DUPLICATE_DRAG_THRESHOLD_PX ** 2) return {
+		state,
+		graph,
+		commit: false
+	};
+	const duplicate = world.duplicate;
+	if (duplicate === void 0) return {
+		state,
+		graph,
+		commit: false
+	};
+	const result = duplicate(graph, state.selected);
+	if (result.newIds.size === 0) return {
+		state,
+		graph,
+		commit: false
+	};
+	const last = screenToGraph(world.viewport, start);
+	const point = screenToGraph(world.viewport, event);
+	const gesture = {
+		kind: "drag",
+		last,
+		ids: result.newIds,
+		duplicate: true
+	};
+	return dragMove({
+		selected: result.newIds,
+		edges: EMPTY_EDGES,
+		gesture
+	}, {
+		...world,
+		graph: result.graph
+	}, gesture, {
+		point,
+		dx: point.x - last.x,
+		dy: point.y - last.y,
+		alt: event.modifiers.includes("alt")
+	});
+}
+/** 整组拖动的主吸附盒（票 09）：覆盖移动集的组框按原始拖距平移后取并集；组框外
+* 的散选节点仍按内容矩形并入（多选含整组=组框 ∪ 散选内容）。未覆盖任何整组或
+* 候选场无组框表=undefined（多选/单节点仍走内容并集，零变化）。 */
+function movingFrame(arena, ids, rects, delta) {
+	const covered = (arena.groups ?? []).filter((group) => group.memberIds.length > 0 && group.memberIds.every((id) => ids.has(id)));
+	if (covered.length === 0) return void 0;
+	const members = /* @__PURE__ */ new Set();
+	for (const group of covered) for (const id of group.memberIds) members.add(id);
+	const boxes = covered.map((group) => frameAt(group, delta));
+	for (const rect of rects) if (rect.id === void 0 || !members.has(rect.id)) boxes.push(rect);
+	return unionRect(boxes);
+}
+/** 组框按拖距平移（组框矩形与图内组记录同形）。 */
+function frameAt(group, delta) {
+	return {
+		x: group.x + delta.x,
+		y: group.y + delta.y,
+		width: group.width,
+		height: group.height
+	};
+}
+/** 移动节点当前占位矩形（票 08）：按原始拖距平移（剔除已并入的吸附修正），
+* 多选/整组由 computeSnap 取并集——候选场已排除这些 id。 */
+function movedRects(world, graph, ids, delta) {
+	const source = {
+		registry: world.registry,
+		subgraphs: world.subgraphs
+	};
+	const rects = [];
+	for (const node of graph.nodes) {
+		if (!ids.has(node.id)) continue;
+		const rect = nodeRect(source, node);
+		rects.push({
+			id: node.id,
+			...rect,
+			x: rect.x + delta.x,
+			y: rect.y + delta.y
+		});
+	}
+	return rects;
+}
+//#endregion
+//#region src/kernel/selection.ts
+/** DOM button 语义：0=左键（选区手势专用键）。 */
+var LEFT_BUTTON = 0;
+var ESCAPE_KEY = "Escape";
+var DELETE_KEY = "Delete";
+/** 初始态：空节点/边选区、无在途手势。 */
+function initialSelectionMachineState() {
+	return {
+		selected: /* @__PURE__ */ new Set(),
+		edges: /* @__PURE__ */ new Set(),
+		gesture: { kind: "idle" }
+	};
+}
+/** 派发一个抽象输入事件：迁移手势/选区状态，产出图效果与 commit 信号；纯函数。 */
+function reduceSelectionEvent(state, world, event) {
+	const graph = world.graph;
+	switch (event.type) {
+		case "pointer-down": return pointerDown(state, world, event);
+		case "pointer-move": return pointerMove(state, world, event);
+		case "pointer-up": return pointerUp(state, world);
+		case "key-down": return keyDown(state, world, event.key);
+		default: return noOp(state, graph);
+	}
+}
+/** 无变化返回：state/graph 原引用 + 不 commit（订阅去抖依据）。 */
+function noOp(state, graph) {
+	return {
+		state,
+		graph,
+		commit: false
+	};
+}
+function pointerDown(state, world, event) {
+	const { graph, viewport } = world;
+	if (event.button !== LEFT_BUTTON) return noOp(state, graph);
+	const spot = {
+		point: screenToGraph(viewport, event),
+		screen: {
+			x: event.x,
+			y: event.y
+		},
+		additive: event.modifiers.includes("ctrl") || event.modifiers.includes("shift"),
+		alt: event.modifiers.includes("alt"),
+		hitId: hitTestNode(viewport, world, hittableNodes(graph), event)?.id
+	};
+	if (spot.hitId !== void 0) return downOnNode(state, world, spot, spot.hitId);
+	const port = hitTestPort(viewport, {
+		registry: world.registry,
+		nodes: hittableNodes(graph),
+		subgraphs: world.subgraphs
+	}, event);
+	if (port !== void 0) {
+		if (world.readOnly) return downOnNode(state, world, spot, port.nodeId);
+	} else {
+		const edgeId = hitTestSelectableEdge(world, event);
+		if (edgeId !== void 0) {
+			const next = selectEdgeSelection(state, graph, edgeId, spot.additive);
+			return next === void 0 ? noOp(state, graph) : {
+				state: next,
+				graph,
+				commit: false
+			};
+		}
+	}
+	const group = hitTestGroup(viewport, graph.groups, event);
+	if (group !== void 0) return downOnGroup(state, world, spot, group);
+	return downOnEmpty(state, graph, spot);
+}
+/** 点组框（票 09）：普通=成员全选+起整组拖动（复用选区拖动路——moveNodes 的组面
+* 不变量使组框随成员刚性平移）；增选键=成员并入现选不起拖（与点节点增选同构）。
+* 只读（票 14）：成员照常选中，手势落 idle——按压选中、不起拖动。
+* Alt（票 03）：组全体成员已在选区=复制起手（副本组随成员走），否则照旧拖原组。 */
+function downOnGroup(state, world, spot, group) {
+	const graph = world.graph;
+	if (spot.additive) {
+		const next = new Set(state.selected);
+		for (const id of group.memberIds) next.add(id);
+		return {
+			state: {
+				...state,
+				selected: next,
+				gesture: { kind: "idle" }
+			},
+			graph,
+			commit: false
+		};
+	}
+	const selected = new Set(group.memberIds);
+	if (world.readOnly) return {
+		state: {
+			selected,
+			edges: EMPTY_EDGES,
+			gesture: { kind: "idle" }
+		},
+		graph,
+		commit: false
+	};
+	if (group.memberIds.every((id) => state.selected.has(id))) {
+		const duplicated = duplicateArmed(world, selected, spot);
+		if (duplicated !== void 0) return duplicated;
+	}
+	return {
+		state: {
+			selected,
+			edges: EMPTY_EDGES,
+			gesture: dragAt(spot, selected)
+		},
+		graph,
+		commit: false
+	};
+}
+/** 点节点：增选键=切换成员（不起拖）；普通=未选中先独选、已选中保留整集——均起拖动。
+* 只读（票 14）：选中语义照旧，手势落 idle（不写图）。
+* Alt（票 03）：已选中节点=复制起手（克隆整选区并拖副本，原节点不动）。 */
+function downOnNode(state, world, spot, nodeId) {
+	const graph = world.graph;
+	if (spot.additive) {
+		const next = new Set(state.selected);
+		if (next.has(nodeId)) next.delete(nodeId);
+		else next.add(nodeId);
+		return {
+			state: {
+				...state,
+				selected: next,
+				gesture: { kind: "idle" }
+			},
+			graph,
+			commit: false
+		};
+	}
+	const selected = state.selected.has(nodeId) ? state.selected : /* @__PURE__ */ new Set([nodeId]);
+	if (world.readOnly) return {
+		state: {
+			selected,
+			edges: EMPTY_EDGES,
+			gesture: { kind: "idle" }
+		},
+		graph,
+		commit: false
+	};
+	if (state.selected.has(nodeId)) {
+		const duplicated = duplicateArmed(world, state.selected, spot);
+		if (duplicated !== void 0) return duplicated;
+	}
+	return {
+		state: {
+			selected,
+			edges: EMPTY_EDGES,
+			gesture: dragAt(spot, selected)
+		},
+		graph,
+		commit: false
+	};
+}
+/** Alt 复制待定（票 03 复核 P0）：只记按压点、选中源，图零写入零快照——单击
+* 未越阈松开=纯选中；越阈才在 move 相位按按压点克隆。计划未注入（世界无
+* duplicate）=undefined（调用方回退普通拖动）。只读已在调用方短路。 */
+function duplicateArmed(world, selected, spot) {
+	if (!spot.alt || world.duplicate === void 0) return void 0;
+	return {
+		state: {
+			selected,
+			edges: EMPTY_EDGES,
+			gesture: {
+				kind: "duplicate-pending",
+				start: spot.screen
+			}
+		},
+		graph: world.graph,
+		commit: false
+	};
+}
+/** 选区拖动起手（节点/组两路同形收口）。 */
+function dragAt(spot, ids) {
+	return {
+		kind: "drag",
+		last: spot.point,
+		ids
+	};
+}
+/** 点空白：普通=即清现选（单击空白=清场，节点与边双清），增选键=现选保留为并集
+* 基底（边集照旧保留——框选只改节点集）；均起框选。 */
+function downOnEmpty(state, graph, spot) {
+	const base = spot.additive ? state.selected : /* @__PURE__ */ new Set();
+	return {
+		state: {
+			selected: base,
+			edges: spot.additive ? state.edges : EMPTY_EDGES,
+			gesture: {
+				kind: "box",
+				anchor: spot.point,
+				current: spot.point,
+				base
+			}
+		},
+		graph,
+		commit: false
+	};
+}
+function pointerMove(state, world, event) {
+	const { graph, viewport } = world;
+	const gesture = state.gesture;
+	if (gesture.kind === "box") {
+		const next = {
+			...gesture,
+			current: screenToGraph(viewport, event)
+		};
+		return {
+			state: {
+				...state,
+				gesture: next
+			},
+			graph,
+			commit: false
+		};
+	}
+	if (gesture.kind === "duplicate-pending") return moveDuplicatePending(state, world, gesture.start, event);
+	if (gesture.kind !== "drag") return noOp(state, graph);
+	if (world.readOnly) return noOp(state, graph);
+	const p = screenToGraph(viewport, event);
+	const dx = p.x - gesture.last.x;
+	const dy = p.y - gesture.last.y;
+	if (dx === 0 && dy === 0) return noOp(state, graph);
+	return dragMove(state, world, gesture, {
+		point: p,
+		dx,
+		dy,
+		alt: event.modifiers.includes("alt")
+	});
+}
+/** 松开不读坐标（取消路 pointercancel 视同本事件，同型安全）：拖动=手势完成 commit；
+* 框选=基底∪相交者落选（普通模式基底空=替换语义）；Alt 待定未越阈=纯选中零快照。 */
+function pointerUp(state, world) {
+	const graph = world.graph;
+	const gesture = state.gesture;
+	if (gesture.kind === "drag") return {
+		state: {
+			...state,
+			gesture: { kind: "idle" }
+		},
+		graph,
+		commit: true,
+		guides: []
+	};
+	if (gesture.kind === "duplicate-pending") return {
+		state: {
+			...state,
+			gesture: { kind: "idle" }
+		},
+		graph,
+		commit: false
+	};
+	if (gesture.kind === "box") {
+		const selected = new Set(gesture.base);
+		for (const node of nodesIntersectingRect(world, hittableNodes(graph), boxRect(gesture))) selected.add(node.id);
+		return {
+			state: {
+				...state,
+				selected,
+				gesture: { kind: "idle" }
+			},
+			graph,
+			commit: false
+		};
+	}
+	return noOp(state, graph);
+}
+/** Delete（票 36 起经结构面锁过滤；票 13 同删节点与边）：混合选区一次图改写、
+* 恰一张 commit，单源住 edge-selection（deleteSelectionResult）；Escape 双清同委托
+* （escapeResult）。只读：Delete 忽略——选区是交互态，擦除是图写。 */
+function keyDown(state, world, key) {
+	const graph = world.graph;
+	if (key === ESCAPE_KEY) return escapeResult(state, graph);
+	if (key !== DELETE_KEY || world.readOnly) return noOp(state, graph);
+	return deleteSelectionResult(state, graph, world.locks);
+}
+//#endregion
+//#region src/kernel/edge-data.ts
+/** 边数据浅合并（票 15）：patch 键覆写、其余键保留；同引用 no-op 契约——
+* 未知边 id 或空 patch（无键）返回原图，门面据此零快照零通知。
+* 返回新图时恰为新边对象（其余边结构共享），一次命令=一张快照由调用方收口。 */
+function updateEdgeData(graph, edgeId, patch) {
+	if (Object.keys(patch).length === 0) return graph;
+	if (!graph.edges.some((edge) => edge.id === edgeId)) return graph;
+	const edges = graph.edges.map((edge) => edge.id === edgeId ? {
+		...edge,
+		data: {
+			...edge.data,
+			...patch
+		}
+	} : edge);
+	return {
+		...graph,
+		edges
+	};
+}
+//#endregion
+//#region src/kernel/batch-connect.ts
+/** 批量连线（票 16，纯函数）：逐源建边、不兼容跳过、零条同引用 no-op。
+* sourceIds 保序（选择集序）——边 id 与跳过计数稳定可重放；重复 id 各算一次。 */
+function connectSelectionTo(graph, sourceIds, target, env) {
+	const targetRef = resolveTargetPort(graph, target, env);
+	if (targetRef === void 0) return zeroResult(graph, sourceIds.length);
+	const world = ruleWorldOf(graph, env);
+	const targetHit = {
+		...targetRef,
+		side: target.side ?? "input"
+	};
+	let next = graph;
+	let created = 0;
+	let skipped = 0;
+	let seq = 0;
+	for (const sourceId of sourceIds) {
+		const from = firstAllowedOutput(graph, sourceId, targetHit, world);
+		if (from === void 0 || hasEdgeBetween(next, from, portRefOf(targetHit))) {
+			skipped += 1;
+			continue;
+		}
+		let id;
+		if (env.edgeId === void 0) {
+			seq = nextEdgeSeq(seq, next);
+			id = edgeIdOf(seq);
+		} else id = env.edgeId(next);
+		const edge = {
+			id,
+			from,
+			to: portRefOf(targetHit)
+		};
+		next = addEdge(next, edge);
+		created += 1;
+	}
+	return created === 0 ? {
+		graph,
+		created: 0,
+		skipped
+	} : {
+		graph: next,
+		created,
+		skipped
+	};
+}
+/** 目标端口解析（票 16）：显式 portId 直用；节点体=首个输入口声明；目标节点
+* 缺位/无输入口=undefined（零条）。 */
+function resolveTargetPort(graph, target, env) {
+	if (target.portId !== void 0) return {
+		nodeId: target.nodeId,
+		portId: target.portId
+	};
+	const node = graph.nodes.find((n) => n.id === target.nodeId);
+	if (node === void 0) return void 0;
+	const port = effectiveNodeDef(env.registry, graph.subgraphs ?? [], node)?.inputs[0];
+	return port === void 0 ? void 0 : {
+		nodeId: node.id,
+		portId: port.portId
+	};
+}
+/** 源侧兼容输出口（票 16）：声明序首个 linkDropAllowed 放行的输出口；源缺位/
+* 无词表项/全拒=undefined（该源计 skipped）。 */
+function firstAllowedOutput(graph, sourceId, target, world) {
+	const node = graph.nodes.find((n) => n.id === sourceId);
+	if (node === void 0) return void 0;
+	const def = effectiveNodeDef(world.registry, graph.subgraphs ?? [], node);
+	for (const port of def?.outputs ?? []) {
+		const origin = {
+			nodeId: node.id,
+			portId: port.portId,
+			side: "output"
+		};
+		if (linkDropAllowed(world, origin, target)) return portRefOf(origin);
+	}
+}
+/** 校验世界（link-rules 消费形——图/注册表/记录集/锁单/校验单同源）。 */
+function ruleWorldOf(graph, env) {
+	return {
+		graph,
+		registry: env.registry,
+		subgraphs: graph.subgraphs ?? [],
+		locks: env.locks,
+		rules: env.rules
+	};
+}
+/** 零条结果（同图引用——门面零快照依据）。 */
+function zeroResult(graph, skipped) {
+	return {
+		graph,
+		created: 0,
+		skipped
+	};
+}
+//#endregion
 //#region src/kernel/clipboard.ts
-/** 剪贴板格式版本（对外契约——增删字段必升版；解析只认当前版）。 */
+/** 剪贴板格式版本（对外契约——增删字段必升版；可选加性键除外，见头注）。 */
 var CLIPBOARD_FORMAT_VERSION = 1;
 /** 连续粘贴的逐次偏移步长（图坐标 px；首次粘贴即偏移一档，不压原位叠放）。 */
 var PASTE_OFFSET_PX = 20;
@@ -2151,10 +3651,14 @@ function clipboardFromSelection(graph, selected) {
 			height: n.height,
 			data: n.data
 		})),
-		edges: graph.edges.filter((e) => ids.has(e.from.nodeId) && ids.has(e.to.nodeId)).map((e) => ({
-			from: { ...e.from },
-			to: { ...e.to }
-		}))
+		edges: graph.edges.filter((e) => ids.has(e.from.nodeId) && ids.has(e.to.nodeId)).map((e) => {
+			const edge = {
+				from: { ...e.from },
+				to: { ...e.to }
+			};
+			if (e.data !== void 0) edge.data = e.data;
+			return edge;
+		})
 	};
 }
 /** 载荷→文本（对外契约的线上形：JSON）。 */
@@ -2212,6 +3716,7 @@ function pasteClipboard(payload, graph, at, alloc) {
 			from: fromRef,
 			to: toRef
 		};
+		if (ce.data !== void 0) edge.data = ce.data;
 		edges.push(edge);
 		next = addEdge(next, edge);
 	}
@@ -2261,12 +3766,113 @@ function isOffset(n) {
 function isEdge(raw) {
 	if (!isRecord(raw)) return false;
 	const e = raw;
+	if (e.data !== void 0 && !isRecord(e.data)) return false;
 	return isRef(e.from) && isRef(e.to);
 }
 function isRef(raw) {
 	if (!isRecord(raw)) return false;
 	const r = raw;
 	return typeof r.nodeId === "string" && typeof r.portId === "string";
+}
+//#endregion
+//#region src/kernel/duplicate.ts
+/** 机内零偏移（Alt 拖拽起手：副本压原位上，随后由拖动位移带离）。 */
+var ZERO_OFFSET = {
+	x: 0,
+	y: 0
+};
+/** 复制计算（纯函数）：三趟分别落节点/内部边/完整组；空来源同引用 no-op。 */
+function duplicateSelection(graph, selected, options) {
+	const sources = graph.nodes.filter((n) => selected.has(n.id) && !isReservedNode(n));
+	if (sources.length === 0) return {
+		graph,
+		newIds: /* @__PURE__ */ new Set()
+	};
+	const ctx = {
+		offset: options.offset ?? ZERO_OFFSET,
+		alloc: options.alloc
+	};
+	const copied = copyNodes(graph, sources, ctx);
+	return {
+		graph: copyGroups(copyInternalEdges(copied.graph, graph.edges, copied.idMap, ctx), graph.groups, copied.idMap, ctx),
+		newIds: copied.newIds
+	};
+}
+/** 节点趟：新 id + 平移；data 引用原样搬运（与 clipboardFromSelection 同口径）。 */
+function copyNodes(graph, sources, ctx) {
+	let next = graph;
+	const idMap = /* @__PURE__ */ new Map();
+	const newIds = /* @__PURE__ */ new Set();
+	for (const node of sources) {
+		const copy = {
+			...node,
+			id: ctx.alloc.nodeId(next),
+			x: node.x + ctx.offset.x,
+			y: node.y + ctx.offset.y
+		};
+		idMap.set(node.id, copy.id);
+		newIds.add(copy.id);
+		next = addNode(next, copy);
+	}
+	return {
+		graph: next,
+		idMap,
+		newIds
+	};
+}
+/** 边趟：两端都被复制的边才复制（内部边）；外部边静默跳过（不炸）。 */
+function copyInternalEdges(graph, edges, idMap, ctx) {
+	let next = graph;
+	for (const edge of edges) {
+		const from = idMap.get(edge.from.nodeId);
+		const to = idMap.get(edge.to.nodeId);
+		if (from === void 0 || to === void 0) continue;
+		const copy = {
+			...edge,
+			id: ctx.alloc.edgeId(next),
+			from: {
+				nodeId: from,
+				portId: edge.from.portId
+			},
+			to: {
+				nodeId: to,
+				portId: edge.to.portId
+			}
+		};
+		if (edge.reroutes !== void 0) copy.reroutes = offsetPoints(edge.reroutes, ctx.offset);
+		next = addEdge(next, copy);
+	}
+	return next;
+}
+/** 组趟：成员全体被复制才复制（部分选中的组不复制）；组框与成员同 offset 平移，
+* 折叠组的展开框同步平移（票 10——副本展开不歪），让位移位表属原组重排记录不随
+* 副本走（键指向原节点，摘除）。 */
+function copyGroups(graph, groups, idMap, ctx) {
+	let next = graph;
+	for (const group of groups) {
+		if (group.memberIds.length === 0 || !group.memberIds.every((id) => idMap.has(id))) continue;
+		const copy = {
+			...group,
+			id: ctx.alloc.groupId(next),
+			memberIds: group.memberIds.map((id) => idMap.get(id)),
+			x: group.x + ctx.offset.x,
+			y: group.y + ctx.offset.y
+		};
+		delete copy.collapseShifts;
+		const shifted = shiftExpandedBounds(copy, ctx.offset.x, ctx.offset.y);
+		next = {
+			...next,
+			groups: [...next.groups, shifted]
+		};
+	}
+	return next;
+}
+/** 边中继点随副本平移（绝对图坐标——不随动会挂在原节点附近）。 */
+function offsetPoints(points, offset) {
+	return points.map((p) => ({
+		x: p.x + offset.x,
+		y: p.y + offset.y
+	}));
 }
 //#endregion
 //#region src/kernel/group.ts
@@ -2316,10 +3922,11 @@ function ungroup(graph, groupId) {
 	};
 }
 /** 组框适配内容（FitGroupToContents）：重算回成员包围盒+padding；组框已贴合或
-* 组不存在返回同引用（no-op——门面零快照）。 */
+* 组不存在返回同引用（no-op——门面零快照）。折叠组不参与（票 10）：其几何是固定
+* 卡片盒，重算会撑破折叠态——展开后再 fit 才有效。 */
 function fitGroupToContents(source, graph, groupId) {
 	const group = groupById(graph, groupId);
-	if (group === void 0) return graph;
+	if (group === void 0 || group.collapsed === true) return graph;
 	const members = graph.nodes.filter((n) => group.memberIds.includes(n.id));
 	if (members.length === 0) return graph;
 	const fitted = padRect(nodesBounding(source, members));
@@ -2378,250 +3985,275 @@ function padRect(rect) {
 	};
 }
 //#endregion
-//#region src/kernel/reroute.ts
-/** DOM button 语义：0=左键（reroute 手势专用键）。 */
-var LEFT_BUTTON = 0;
-var ESCAPE_KEY = "Escape";
-/** 中继点/边路径命中容差（屏幕 px——端口热区同档）。 */
-var REROUTE_HIT_RADIUS = 8;
-/** 边 reroutes 数组的非改写读取（缺省空数组语义单点）。 */
-function reroutesOf(edge) {
-	return edge.reroutes ?? [];
+//#region src/kernel/group-reflow.ts
+/** 同排/同列容差（图坐标 px；票 11 spec §4.3——reference ROW_TOLERANCE 同值）。 */
+var GROUP_REFLOW_TOLERANCE = 28;
+/** 位置相等判定容差（浮点加减的量化误差——实际位置不量化）。 */
+var POSITION_EPSILON = 1e-6;
+/** 折叠/展开 toggle 的图效果：未知组同引用 no-op；已折叠走展开反解。`options` 的
+* 锁单/尺寸源只影响折叠候选与碰撞，展开只读锚点（组框尺寸差即可反解）。 */
+function collapseGroupLayout(graph, groupId, options) {
+	const group = graph.groups.find((g) => g.id === groupId);
+	if (group === void 0) return {
+		graph,
+		movedIds: []
+	};
+	return group.collapsed === true ? restoreGroupLayout(graph, group) : reflowGroupCollapse(graph, group, options);
 }
-/** map 途经表：单边命中改写、其余原引用（结构共享单点——三个数据操作共用）。
-* 末点摘除（write 返 undefined）=语义边投影形落回（semanticEdge 单源共用）。 */
-function withEdgeReroutes(graph, edgeId, write) {
-	let changed = false;
-	const edges = graph.edges.map((edge) => {
-		if (edge.id !== edgeId) return edge;
-		const next = write([...reroutesOf(edge)]);
-		changed = true;
-		return next === void 0 ? semanticEdge(edge) : {
-			...edge,
-			reroutes: next
-		};
+/** 折叠相位：候选识别 → 碰撞清轴 → 位移与锚点 → 压卡片盒（节点/成员/边结构共享）。 */
+function reflowGroupCollapse(graph, group, options) {
+	const tolerance = options.tolerance ?? 28;
+	const deltaX = 220 - group.width;
+	const deltaY = 64 - group.height;
+	const peers = graph.nodes.filter((node) => !group.memberIds.includes(node.id));
+	const rowPeers = deltaX === 0 ? [] : peers.filter((node) => isSameRow(node, group, tolerance));
+	const colPeers = deltaY === 0 ? [] : peers.filter((node) => isSameColumn(node, group, tolerance));
+	const plan = {
+		movingX: new Set(movingAxisIds(rowPeers, "x", options.locks)),
+		movingY: new Set(movingAxisIds(colPeers, "y", options.locks)),
+		deltaX,
+		deltaY
+	};
+	resolveCollisions(graph.nodes, {
+		...plan,
+		source: options.source
 	});
-	if (!changed) return graph;
+	const shifted = shiftNodes(graph.nodes, plan);
 	return {
-		...graph,
-		edges
+		graph: withAnchors(collapseGroup({
+			...graph,
+			nodes: shifted.nodes
+		}, group.id), group.id, shifted.anchors),
+		movedIds: shifted.movedIds
 	};
 }
-/** 在 index 处插入中继点（0..length——分段序直入）；边不存在或序越界=同引用。 */
-function insertReroute(graph, edgeId, index, point) {
-	const current = graph.edges.find((e) => e.id === edgeId)?.reroutes ?? [];
-	if (index < 0 || index > current.length) return graph;
-	return withEdgeReroutes(graph, edgeId, (points) => {
-		points.splice(index, 0, point);
-		return points;
-	});
+/** 同排后继：展开框右缘之外且顶层 y 与组框 y 差 ≤ 容差（票 11 行带）。 */
+function isSameRow(node, group, tolerance) {
+	return node.x >= group.x + group.width && Math.abs(node.y - group.y) <= tolerance;
 }
-/** 改写 index 处中继点坐标；同值/边不存在/序越界=同引用。 */
-function moveReroute(graph, edgeId, index, point) {
-	const hit = (graph.edges.find((e) => e.id === edgeId)?.reroutes ?? [])[index];
-	if (hit === void 0) return graph;
-	if (hit.x === point.x && hit.y === point.y) return graph;
-	return withEdgeReroutes(graph, edgeId, (points) => {
-		points[index] = point;
-		return points;
-	});
+/** 同列后继：展开框下缘之外且顶层 x 与组框 x 差 ≤ 容差（票 11 列带）。 */
+function isSameColumn(node, group, tolerance) {
+	return node.y >= group.y + group.height && Math.abs(node.x - group.x) <= tolerance;
 }
-/** 摘除 index 处中继点（末点摘除即散——reroutes 键落回 undefined）；无命中=同引用。 */
-function removeReroute(graph, edgeId, index) {
-	if ((graph.edges.find((e) => e.id === edgeId)?.reroutes ?? [])[index] === void 0) return graph;
-	return withEdgeReroutes(graph, edgeId, (points) => {
-		points.splice(index, 1);
-		return points.length > 0 ? points : void 0;
-	});
+/** 锁定屏障同轴取最小坐标：只有屏障之前的后继移动（锁定节点本身恒不入选）。
+* 锁定节点是「空间不足不强推」的锚点，屏障之后的同排段整体保留。 */
+function movingAxisIds(peers, axis, locks) {
+	let barrier = Infinity;
+	for (const node of peers) if (isNodeLocked(locks, node)) barrier = Math.min(barrier, node[axis]);
+	return peers.filter((node) => !isNodeLocked(locks, node) && node[axis] < barrier).map((node) => node.id);
 }
-/** 边全程 waypoints：[from 锚点, …中继点（序）, to 锚点]——分段曲线的顶点列。
-* 渲染层分段渲染与本模块命中测试共用的单一几何源。 */
-function edgeWaypoints(world, edge) {
-	return [
-		portAnchor(world, edge.from, "output"),
-		...reroutesOf(edge),
-		portAnchor(world, edge.to, "input")
-	];
-}
-function hitTestReroutePoint(viewport, world, screen) {
-	for (const edge of topmostFirst(world.graph.edges)) {
-		const points = reroutesOf(edge);
-		for (let i = 0; i < points.length; i++) {
-			const s = graphToScreen(viewport, points[i]);
-			const dx = screen.x - s.x;
-			const dy = screen.y - s.y;
-			if (dx * dx + dy * dy <= 64) return {
-				edgeId: edge.id,
-				index: i
-			};
+/** 迭代清轴：任一被移动节点与其它节点制造新重叠（原已重叠不算）即整轴放弃；清掉一轴
+* 后按剩余轴重投影再查，直至稳定（两轴可能都放弃——折叠态仍成立）。 */
+function resolveCollisions(nodes, ctx) {
+	let changed = true;
+	while (changed) {
+		changed = false;
+		for (const node of nodes) {
+			if (!ctx.movingX.has(node.id) && !ctx.movingY.has(node.id)) continue;
+			if (!createsOverlap(node, nodes, ctx)) continue;
+			if (ctx.movingX.has(node.id)) {
+				ctx.movingX.clear();
+				changed = true;
+			}
+			if (ctx.movingY.has(node.id)) {
+				ctx.movingY.clear();
+				changed = true;
+			}
 		}
 	}
 }
-function hitTestEdgePath(viewport, world, screen) {
-	const ports = portWorldOf$1(world);
-	const shapes = {
-		...ports,
-		edgeShape: world.edgeShape
-	};
-	for (const edge of topmostFirst(world.graph.edges)) {
-		const shape = edgeShapeOf(shapes, edge);
-		const waypoints = edgeWaypoints(ports, edge);
-		for (let k = 0; k + 1 < waypoints.length; k++) if (polylineHit(viewport, shapePolyline(waypoints[k], waypoints[k + 1], shape), screen)) return {
-			edgeId: edge.id,
-			index: k,
-			at: screenToGraph(viewport, screen)
-		};
-	}
-}
-/** 折线命中：形状折线（图域）逐点变换到屏幕域（仿射不变性），逐折线段测距。 */
-function polylineHit(viewport, poly, screen) {
-	let prev = graphToScreen(viewport, poly[0]);
-	for (let i = 1; i < poly.length; i++) {
-		const next = graphToScreen(viewport, poly[i]);
-		if (distanceToSegment(screen, prev, next) <= 8) return true;
-		prev = next;
+/** 单节点新重叠判定：自身起点矩形与另一节点起点矩形原不重叠，但目标矩形相交。 */
+function createsOverlap(node, nodes, ctx) {
+	const before = nodeRect(ctx.source, node);
+	const after = shiftedRect(node, ctx);
+	for (const other of nodes) {
+		if (other.id === node.id) continue;
+		if (overlaps(before, nodeRect(ctx.source, other))) continue;
+		if (overlaps(after, shiftedRect(other, ctx))) return true;
 	}
 	return false;
 }
-/** 点到线段距离（命中容差判定的几何基元）。 */
-function distanceToSegment(p, a, b) {
-	const abx = b.x - a.x;
-	const aby = b.y - a.y;
-	const lengthSquared = abx * abx + aby * aby;
-	if (lengthSquared === 0) return Math.hypot(p.x - a.x, p.y - a.y);
-	const t = Math.max(0, Math.min(1, ((p.x - a.x) * abx + (p.y - a.y) * aby) / lengthSquared));
-	return Math.hypot(p.x - (a.x + t * abx), p.y - (a.y + t * aby));
+/** 目标矩形：按当前轴集合投影（另一轴可能已清——迭代重投影单点）。 */
+function shiftedRect(node, ctx) {
+	const rect = nodeRect(ctx.source, node);
+	return {
+		...rect,
+		x: rect.x + (ctx.movingX.has(node.id) ? ctx.deltaX : 0),
+		y: rect.y + (ctx.movingY.has(node.id) ? ctx.deltaY : 0)
+	};
 }
-function initialRerouteMachineState() {
-	return { gesture: { kind: "idle" } };
+/** 矩形相交（票 13 复核 P1：几何单点=geometry.rectsIntersect 的 Bounds 闭区间
+* 口径——贴边也算相交，让位判定更保守，不给邻居留零间隙贴边）。 */
+function overlaps(a, b) {
+	return rectsIntersect(rectToBounds(a), rectToBounds(b));
 }
-/** 派发一个抽象输入事件：迁移手势状态，产出图效果与 commit 信号；纯函数。 */
-function reduceRerouteEvent(state, world, event) {
-	switch (event.type) {
-		case "pointer-down": return pointerDown(state, world, event);
-		case "pointer-move": return pointerMove(state, world, event);
-		case "pointer-up": return pointerUp(state, world.graph);
-		case "key-down": return keyDown(state, world.graph, event.key);
-		default: return noOp(state, world.graph);
+/** 位移落图：逐节点写目标坐标并记录折叠前锚点（图节点顺序= movedIds 顺序）。 */
+function shiftNodes(nodes, plan) {
+	const anchors = {};
+	const movedIds = [];
+	return {
+		nodes: nodes.map((node) => {
+			const dx = plan.movingX.has(node.id) ? plan.deltaX : 0;
+			const dy = plan.movingY.has(node.id) ? plan.deltaY : 0;
+			if (dx === 0 && dy === 0) return node;
+			anchors[node.id] = {
+				x: node.x,
+				y: node.y
+			};
+			movedIds.push(node.id);
+			return {
+				...node,
+				x: node.x + dx,
+				y: node.y + dy
+			};
+		}),
+		anchors,
+		movedIds
+	};
+}
+/** 让位锚点落住布局半边（空表不落键——噪声规避同票 26/10）；组外字段全共享。 */
+function withAnchors(graph, groupId, anchors) {
+	if (Object.keys(anchors).length === 0) return graph;
+	return {
+		...graph,
+		groups: graph.groups.map((g) => g.id === groupId ? {
+			...g,
+			collapseShifts: anchors
+		} : g)
+	};
+}
+/** 展开相位：先复原组框（expandGroup 摘三字段），再用原始两相位尺寸差反解各节点。
+* 组框损坏/缺 bounds 时 expandGroup 保留当前盒 ⇒ 位移差为 0 ⇒ 不还原任何节点。 */
+function restoreGroupLayout(graph, group) {
+	const anchors = group.collapseShifts ?? {};
+	const expanded = expandGroup(graph, group.id);
+	const restored = expanded.groups.find((g) => g.id === group.id);
+	const deltaX = 220 - (restored?.width ?? 220);
+	const deltaY = 64 - (restored?.height ?? 64);
+	const moves = restoredNodes(expanded.nodes, anchors, deltaX, deltaY);
+	if (moves.ids.length === 0) return {
+		graph: expanded,
+		movedIds: []
+	};
+	return {
+		graph: {
+			...expanded,
+			nodes: moves.nodes
+		},
+		movedIds: moves.ids
+	};
+}
+/** 逐节点反解：仍在折叠后位置（锚点 + 单轴/双轴位移组合）才回锚点；否则保留新位置
+* （用户折叠后手动移动）。movedIds 按图节点顺序。 */
+function restoredNodes(nodes, anchors, deltaX, deltaY) {
+	const ids = [];
+	return {
+		nodes: nodes.map((node) => {
+			const origin = anchors[node.id];
+			if (origin === void 0 || !atCollapsedPhase(node, origin, deltaX, deltaY)) return node;
+			ids.push(node.id);
+			return {
+				...node,
+				x: origin.x,
+				y: origin.y
+			};
+		}),
+		ids
+	};
+}
+/** 折叠后位置判定：原点 + x 轴 / y 轴 / 双轴位移任一组合相等即视为未手动移动。
+* 组合检查也覆盖「某轴被碰撞放弃」的稀疏记录（只有实际轴组合会命中）。 */
+function atCollapsedPhase(node, origin, deltaX, deltaY) {
+	const xOnly = deltaX !== 0 && samePosition(node, origin.x + deltaX, origin.y);
+	const yOnly = deltaY !== 0 && samePosition(node, origin.x, origin.y + deltaY);
+	const both = deltaX !== 0 && deltaY !== 0 && samePosition(node, origin.x + deltaX, origin.y + deltaY);
+	return xOnly || yOnly || both;
+}
+/** 位置相等（容差量化——实际坐标不量化）。 */
+function samePosition(node, x, y) {
+	return Math.abs(node.x - x) <= POSITION_EPSILON && Math.abs(node.y - y) <= POSITION_EPSILON;
+}
+//#endregion
+//#region src/kernel/group-resize.ts
+/** 组框缩放结算（票 12）：request.bounds 为图坐标新框；返回新图或同引用 no-op。 */
+function resizeGroupToBounds(source, graph, request) {
+	const group = groupById(graph, request.groupId);
+	if (group === void 0 || group.collapsed === true) return graph;
+	const rect = normalizedRect(request.bounds);
+	if (rect === void 0) return graph;
+	const memberIds = settledMembers(source, graph, {
+		group,
+		rect,
+		locks: request.locks
+	});
+	if (sameRect(group, rect) && sameIds(group.memberIds, memberIds)) return graph;
+	return {
+		...graph,
+		groups: graph.groups.map((g) => g.id === request.groupId ? {
+			...g,
+			...rect,
+			memberIds
+		} : g)
+	};
+}
+/** bounds→正矩形（反向输入规范化；非有限数=undefined 拒收）。 */
+function normalizedRect(bounds) {
+	if (![
+		bounds.minX,
+		bounds.minY,
+		bounds.maxX,
+		bounds.maxY
+	].every(Number.isFinite)) return void 0;
+	return boundsToRect({
+		minX: Math.min(bounds.minX, bounds.maxX),
+		minY: Math.min(bounds.minY, bounds.maxY),
+		maxX: Math.max(bounds.minX, bounds.maxX),
+		maxY: Math.max(bounds.minY, bounds.maxY)
+	});
+}
+/** 结算后的成员籍：旧成员保序（框内或锁定），新加入者按图序追加。
+* 旧成员缺节点（坏档）原样保留——缩放不负责修剪悬空 id。 */
+function settledMembers(source, graph, request) {
+	const { group, rect, locks } = request;
+	const old = new Set(group.memberIds);
+	const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+	const kept = group.memberIds.filter((id) => {
+		const node = byId.get(id);
+		if (node === void 0) return true;
+		return isNodeLocked(locks, node) || centerInside(source, node, rect);
+	});
+	const claimed = claimedIds(graph, group.id);
+	const joined = [];
+	for (const node of graph.nodes) {
+		if (old.has(node.id) || claimed.has(node.id)) continue;
+		if (isNodeLocked(locks, node) || !centerInside(source, node, rect)) continue;
+		joined.push(node.id);
 	}
+	return [...kept, ...joined];
 }
-/** 无变化返回：state/graph 原引用 + 不 commit。 */
-function noOp(state, graph) {
-	return {
-		state,
-		graph,
-		commit: false
-	};
+/** 其它组的成员 id 集（成员籍互斥：这些节点即使中心在框内也不被抢占）。 */
+function claimedIds(graph, ownGroupId) {
+	const ids = /* @__PURE__ */ new Set();
+	for (const group of graph.groups) {
+		if (group.id === ownGroupId) continue;
+		for (const id of group.memberIds) ids.add(id);
+	}
+	return ids;
 }
-/** LinkWorld→PortWorld 投影（端口合成查询面——hitTestPort 消费）。 */
-function portWorldOf$1(world) {
-	return {
-		registry: world.registry,
-		nodes: world.graph.nodes,
-		subgraphs: world.subgraphs
-	};
+/** 节点中心是否落在框内（四边闭区间——票 12：边界算内）。 */
+function centerInside(source, node, rect) {
+	const box = nodeRect(source, node);
+	const cx = box.x + box.width / 2;
+	const cy = box.y + box.height / 2;
+	return cx >= rect.x && cx <= rect.x + rect.width && cy >= rect.y && cy <= rect.y + rect.height;
 }
-function pointerDown(state, world, event) {
-	if (event.button !== LEFT_BUTTON || state.gesture.kind !== "idle") return noOp(state, world.graph);
-	if (hitTestNode(world.viewport, world, world.graph.nodes, event) !== void 0) return noOp(state, world.graph);
-	if (hitTestPort(world.viewport, portWorldOf$1(world), event) !== void 0) return noOp(state, world.graph);
-	if (world.readOnly) return consumeIfOnEdge(state, world, event);
-	return grabOrInsert(state, world, event);
+/** 框几何同值判定（四字段全等）。 */
+function sameRect(group, rect) {
+	return group.x === rect.x && group.y === rect.y && group.width === rect.width && group.height === rect.height;
 }
-/** 只读按压命中判定：边路径或中继点热区→consumed（零动作零图变）；空白=沿用
-* no-op（事件落选区机起框选——框选是保留面）。 */
-function consumeIfOnEdge(state, world, event) {
-	if (!(hitTestReroutePoint(world.viewport, world, event) !== void 0 || hitTestEdgePath(world.viewport, world, event) !== void 0)) return noOp(state, world.graph);
-	return {
-		state,
-		graph: world.graph,
-		commit: false,
-		consumed: true
-	};
-}
-/** 让位后的起拖分岔：中继点热区=抓起既有（点击删点候态）；边路径=原位插点并抓起
-* （点击留点候态）；空白=放手（选区机落框选）。 */
-function grabOrInsert(state, world, event) {
-	const grab = hitTestReroutePoint(world.viewport, world, event);
-	if (grab !== void 0) return {
-		state: dragGesture(state, grab.edgeId, grab.index, false),
-		graph: world.graph,
-		commit: false
-	};
-	const onPath = hitTestEdgePath(world.viewport, world, event);
-	if (onPath === void 0) return noOp(state, world.graph);
-	return {
-		state: dragGesture(state, onPath.edgeId, onPath.index, true),
-		graph: insertReroute(world.graph, onPath.edgeId, onPath.index, onPath.at),
-		commit: false
-	};
-}
-/** 抓起手势态组装单点（两条起拖路同形收口）。 */
-function dragGesture(state, edgeId, index, fresh) {
-	return {
-		...state,
-		gesture: {
-			kind: "drag",
-			edgeId,
-			index,
-			fresh,
-			moved: false
-		}
-	};
-}
-function pointerMove(state, world, event) {
-	const gesture = state.gesture;
-	if (gesture.kind !== "drag") return noOp(state, world.graph);
-	const graph = moveReroute(world.graph, gesture.edgeId, gesture.index, screenToGraph(world.viewport, event));
-	if (graph === world.graph) return noOp(state, world.graph);
-	return {
-		state: {
-			...state,
-			gesture: {
-				...gesture,
-				moved: true
-			}
-		},
-		graph,
-		commit: false
-	};
-}
-/** 松开（不读坐标，取消路 pointercancel 视同）：新插（fresh）=点击留点；抓既有
-* 无位移=点击删点；拖动过=手势完成——均恰一次 commit（门面快照 store 同引用去重
-* 兜底零变化退化）。 */
-function pointerUp(state, graph) {
-	const gesture = state.gesture;
-	if (gesture.kind !== "drag") return noOp(state, graph);
-	if (!gesture.fresh && !gesture.moved) return {
-		state: {
-			...state,
-			gesture: { kind: "idle" }
-		},
-		graph: removeReroute(graph, gesture.edgeId, gesture.index),
-		commit: true
-	};
-	return {
-		state: {
-			...state,
-			gesture: { kind: "idle" }
-		},
-		graph,
-		commit: true
-	};
-}
-/** Escape：手势归 idle；有图变化（新插或拖动过）commit 留在当前位——快照队列
-* current 停在手势前，不 commit 会跳档（选区机同由）；抓起未动=零变化不 commit。 */
-function keyDown(state, graph, key) {
-	const gesture = state.gesture;
-	if (key !== ESCAPE_KEY || gesture.kind !== "drag") return noOp(state, graph);
-	return {
-		state: {
-			...state,
-			gesture: { kind: "idle" }
-		},
-		graph,
-		commit: gesture.fresh || gesture.moved
-	};
+/** 成员籍同序判定（结算构造保序：同集合即同数组）。 */
+function sameIds(before, after) {
+	return before.length === after.length && before.every((id, index) => id === after[index]);
 }
 //#endregion
 //#region src/kernel/subgraph.ts
@@ -2863,6 +4495,75 @@ function createViewportMemory(capacity = 8) {
 	};
 }
 //#endregion
+//#region src/kernel/gap-layout.ts
+/** 轴序（分布/手柄共用）：按轴位置稳定升序——平局保图序（排序稳定性契约）。 */
+function orderedAxisNodes(nodes, axis) {
+	const vertical = axis === "vertical";
+	return [...nodes].sort((a, b) => vertical ? a.y - b.y : a.x - b.x);
+}
+/** 主轴尺寸（横向吃宽、纵向吃高——派生尺寸单源 nodeSize）。 */
+function axisExtent(source, node, axis) {
+	const size = nodeSize(source, node);
+	return axis === "vertical" ? size.height : size.width;
+}
+/** 相邻两节点沿轴的边到边间隙（有符号：重叠为负——分布命令的等间隙反算与手柄
+* 的间隙读数共用同一读数）。 */
+function gapBetween(source, before, after, axis) {
+	if (axis === "vertical") return after.y - (before.y + axisExtent(source, before, axis));
+	return after.x - (before.x + axisExtent(source, before, axis));
+}
+/** 链式落位（分布/间距手柄单源）：轴序首节点轴位不动，其后每位=前位+前尺寸+gap；
+* 非主轴原样。返回节点 id→目标绝对坐标（含首节点——调用方按需过滤实动）；
+* 不足两节点无链可落=空表（no-op 面与单节点分布一致）。 */
+function gapChain(source, ordered, axis, gap) {
+	const targets = /* @__PURE__ */ new Map();
+	if (ordered.length < 2) return targets;
+	const vertical = axis === "vertical";
+	let cursor = vertical ? ordered[0].y : ordered[0].x;
+	for (const node of ordered) {
+		targets.set(node.id, vertical ? {
+			x: node.x,
+			y: cursor
+		} : {
+			x: cursor,
+			y: node.y
+		});
+		cursor += axisExtent(source, node, axis) + gap;
+	}
+	return targets;
+}
+/** 固定间隙分布（票 07 内核纯函数）：乱序节点按轴序链式落位（首节点轴位锚定），
+* 相邻边到边间隙=给定 gap——与 distributeNodes 同一份几何（后者 gap=首末反算）。
+* 返回目标坐标表；空集/单节点空表。 */
+function distributeWithGap(source, nodes, axis, gap) {
+	return gapChain(source, orderedAxisNodes(nodes, axis), axis, gap);
+}
+/** 拖动一段间隙（票 07 手势几何）：ordered 为轴序节点；第 segment 段（n_segment
+* 与 n_segment+1 之间）目标 gap，前缀（含 n_segment）不动，后缀（n_segment+1 起）
+* 整体平移 delta——后续各段间隙保持原样（「按顺序推移」而非重新均分）。返回目标
+* 坐标表；越界段/delta=0=空表（门面据此零写零快照）。 */
+function dragGapSegment(source, ordered, axis, options) {
+	const index = options.segment;
+	const before = ordered[index];
+	const after = ordered[index + 1];
+	if (before === void 0 || after === void 0) return /* @__PURE__ */ new Map();
+	const delta = options.gap - gapBetween(source, before, after, axis);
+	if (delta === 0) return /* @__PURE__ */ new Map();
+	const vertical = axis === "vertical";
+	const targets = /* @__PURE__ */ new Map();
+	for (let i = index + 1; i < ordered.length; i++) {
+		const node = ordered[i];
+		targets.set(node.id, vertical ? {
+			x: node.x,
+			y: node.y + delta
+		} : {
+			x: node.x + delta,
+			y: node.y
+		});
+	}
+	return targets;
+}
+//#endregion
 //#region src/kernel/layout.ts
 /** 间隙常量随轴走（方向对调的轴义）：GAP_X=横向相邻间隙、GAP_Y=纵向相邻间隙
 * （图坐标 px）。tb：层步进（纵向）吃 GAP_Y、层内打包（横向）吃 GAP_X；lr 对调。 */
@@ -2894,26 +4595,21 @@ function alignNodes(source, graph, ids, axis) {
 	}
 	return applyMoves(source, graph, targets);
 }
-/** 分布：按当前边排序，首末不动，中间重排使相邻节点边到边间隙相等。 */
+/** 分布：按当前边排序，首末不动，中间重排使相邻节点边到边间隙相等。几何与
+* 间距手柄同源（票 07）：gap 反算后走 gapChain（单一份「尺寸+gap」链式落位）。 */
 function distributeNodes(source, graph, ids, axis) {
 	const members = graph.nodes.filter((n) => ids.has(n.id));
 	if (members.length < 3) return graph;
 	const vertical = axis === "vertical";
-	const sorted = [...members].sort((a, b) => vertical ? a.y - b.y : a.x - b.x);
-	const sizes = sorted.map((n) => vertical ? nodeSize(source, n).height : nodeSize(source, n).width);
+	const sorted = orderedAxisNodes(members, axis);
+	const sizes = sorted.map((n) => axisExtent(source, n, axis));
 	const lead = vertical ? sorted[0].y : sorted[0].x;
-	const gap = ((vertical ? sorted[sorted.length - 1].y : sorted[sorted.length - 1].x) - lead - sizes.slice(0, -1).reduce((sum, s) => sum + s, 0)) / (sorted.length - 1);
+	const last = sorted[sorted.length - 1];
+	const chain = gapChain(source, sorted, axis, ((vertical ? last.y : last.x) - lead - sizes.slice(0, -1).reduce((sum, s) => sum + s, 0)) / (sorted.length - 1));
 	const targets = /* @__PURE__ */ new Map();
-	let cursor = lead;
-	for (let i = 0; i < sorted.length; i++) {
-		const node = sorted[i];
-		const x = vertical ? node.x : cursor;
-		const y = vertical ? cursor : node.y;
-		if (x !== node.x || y !== node.y) targets.set(node.id, {
-			x,
-			y
-		});
-		cursor += sizes[i] + gap;
+	for (const node of sorted) {
+		const point = chain.get(node.id);
+		if (point !== void 0 && (point.x !== node.x || point.y !== node.y)) targets.set(node.id, point);
 	}
 	return applyMoves(source, graph, targets);
 }
@@ -3275,6 +4971,16 @@ var DEFAULT_KEY_BINDINGS = [
 	},
 	{
 		combo: {
+			key: "d",
+			ctrl: true,
+			alt: false,
+			shift: false
+		},
+		commandId: "fl:duplicate",
+		scope: "canvas"
+	},
+	{
+		combo: {
 			key: "z",
 			ctrl: true,
 			alt: false,
@@ -3586,7 +5292,7 @@ function resolveContextHit(viewport, world, screen) {
 		portId: port.portId,
 		side: port.side
 	};
-	const node = hitTestNode(viewport, world, world.graph.nodes, screen);
+	const node = hitTestNode(viewport, world, hittableNodes(world.graph), screen);
 	if (node !== void 0) return {
 		kind: "node",
 		nodeId: node.id
@@ -3612,9 +5318,10 @@ function resolveContextHit(viewport, world, screen) {
 /** LinkWorld→PortWorld 投影（端口合成查询面——hitTestPort 消费；reroute.ts
 * 私有同形件的本地副本，两处无共享必要）。 */
 function portWorldOf(world) {
+	const nodes = hittableNodes(world.graph);
 	return {
 		registry: world.registry,
-		nodes: world.graph.nodes,
+		nodes,
 		subgraphs: world.subgraphs
 	};
 }
@@ -3854,25 +5561,6 @@ function defaultSpot(source, graph, size) {
 }
 function rectsOverlap(a, b) {
 	return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-}
-//#endregion
-//#region src/kernel/data-equal.ts
-/** 深比较（data 幂等判定——票 04 自 external.ts 分出守 400 行红线）：对象键序无关
-* 递归、数组保序。external-diff 对账与既有节点写入裁决共用单源。 */
-function dataEquals(a, b) {
-	if (a === b) return true;
-	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-	if (Array.isArray(a) || Array.isArray(b)) return arrayEquals(a, b);
-	return recordEquals(a, b);
-}
-function arrayEquals(a, b) {
-	if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-	return a.every((item, i) => dataEquals(item, b[i]));
-}
-function recordEquals(a, b) {
-	const keys = Object.keys(a);
-	if (keys.length !== Object.keys(b).length) return false;
-	return keys.every((key) => key in b && dataEquals(a[key], b[key]));
 }
 //#endregion
 //#region src/kernel/external-node-patch.ts
@@ -4576,4 +6264,4 @@ function partialEdgePoints(a, b, shape, t) {
 	return prefixPolyline(shapePolyline(a, b, shape, PARTIAL_BEZIER_SAMPLES), t);
 }
 //#endregion
-export { ANIMATION_CONFIG_VERSION, ANIMATION_DEFAULTS, ANIM_EASING, AUTO_LAYOUT_GAP_X, AUTO_LAYOUT_GAP_Y, CLIPBOARD_FORMAT_VERSION, COLLECTION_KEYS, DEFAULT_EDGE_SHAPE, DEFAULT_KEY_BINDINGS, DEFAULT_VIEWPORT_LIMITS, EDGE_CULL_PAD_PX, EDGE_SHAPES, EXTERNAL_PLACE_GAP, FIT_VIEW_MARGIN, GROUP_ID_PREFIX, GROUP_PADDING, INPUT_EVENT_CONTRACT_VERSION, KEYBINDINGS_DOC_VERSION, KEYBOARD_PAN_STEP_PX, LINK_EDGE_ID_PREFIX, LOD_DEFAULT_LOW_BELOW_SCALE, LOD_DEFAULT_MID_BELOW_SCALE, NODE_DEFAULT_HEIGHT, NODE_DEFAULT_WIDTH, NODE_HEADER_HEIGHT, PASTE_OFFSET_PX, PORT_HIT_RADIUS, PORT_ROW_HEIGHT, REROUTE_HIT_RADIUS, SUBGRAPH_ID_PREFIX, SUBGRAPH_INPUT_TYPE_ID, SUBGRAPH_OUTPUT_TYPE_ID, SUBGRAPH_PORT_ROW, SUBGRAPH_TYPE_ID, TAB_TRAVERSAL_CONDITION, TITLE_DATA_KEY, VIEWPORT_MEMORY_CAPACITY, WHEEL_ZOOM_RATE, WIDGET_BLOCK_TAIL, WIDGET_COLLAPSED_HEIGHT, WIDGET_MIN_WIDTH, WIDGET_ROW_HEIGHT, WIDGET_TEXTAREA_ROWS, addEdge, addNode, alignNodes, applyExternalChangeSet, assertChangeSet, assertEdgeChange, assertGroupChange, assertNodeChange, autoLayoutNodes, bezierPointAt, boxRect, centerViewportOn, clampNavPath, clipboardFromSelection, compatiblePortOn, compileEntryTimeline, containerViewAt, convertSelectionToSubgraph, createCommandTable, createGraph, createNodeRegistry, createSnapshotStore, createViewportMemory, dataEquals, deletableIds, diffExternalGraph, displayNodeTitle, distributeNodes, edgeArrowDirection, edgeById, edgeIdOf, edgeShapeOf, edgeWaypoints, effectiveNodeDef, entryCameraViewport, entryOffsetVector, exportBounds, externalNode, firstAllowedPortOn, fitGroupToContents, fitSelectedGroupsToContents, fitView, fromUiFormat, globalEdgeIds, globalNodeIds, graphBounds, graphToScreen, groupById, groupContainingAll, groupIdOf, groupNodes, hasEdgeBetween, hitTestEdgePath, hitTestGroup, hitTestNode, hitTestPort, hitTestReroutePoint, initialLinkMachineState, initialRerouteMachineState, initialSelectionMachineState, initialViewportMachineState, insertReroute, isEdgeFrozen, isEdgeShape, isNodeLocked, isNodeLockedById, isPlainObject, isReservedNode, keyComboFrom, linkControlPoints, linkDropAllowed, linkDropCompatible, moveNode, moveNodes, moveNodesTo, moveReroute, nextEdgeSeq, nextGroupSeq, nodeById, nodeCategoryColor, nodeChrome, nodeContentSize, nodeCustomTitle, nodePorts, nodeRect, nodeRectsOf, nodeSize, nodeWidgets, nodesBounding, nodesIntersectingRect, panBy, parseClipboard, parseKeyBindings, partialEdgePoints, pasteClipboard, pastedAt, portAnchor, portPositions, portRefOf, portRowCount, portRowPairs, pruneBoundaryPorts, pruneSelection, pruneSubgraphCascades, pruneSubgraphs, rectsIntersect, reduceLinkEvent, reduceRerouteEvent, reduceSelectionEvent, reduceViewportEvent, removeEdge, removeNode, removeNodes, removeReroute, resolveAnimationConfig, resolveConnectionRules, resolveContextHit, resolveEdgeShape, resolveLodThresholds, resolveLodTier, resolveNodeLocks, sameMemberSet, samePortRef, screenToGraph, selectedNodes, selectionAnchor, semanticEdge, semanticHash, serializeClipboard, serializeKeyBindings, shapePolyline, stackNodes, stepCorners, subgraphById, subgraphConversionLocked, subgraphDefaultName, subgraphIdOf, toUiFormat, toggleGroup, toggleNodeCollapse, topmostFirst, traverseSelection, tweenViewport, ungroup, updateNodeData, viewportFocus, visibleEdges, visibleGraphRect, visibleGroups, visibleNodes, widgetBlockHeight, widgetRowHeight, withContainer, withoutMembers, zoomAt };
+export { ANIMATION_CONFIG_VERSION, ANIMATION_DEFAULTS, ANIM_EASING, AUTO_LAYOUT_GAP_X, AUTO_LAYOUT_GAP_Y, CLIPBOARD_FORMAT_VERSION, COLLECTION_KEYS, DEFAULT_EDGE_SHAPE, DEFAULT_KEY_BINDINGS, DEFAULT_VIEWPORT_LIMITS, EDGE_CULL_PAD_PX, EDGE_SHAPES, EMPTY_EDGES, EXTERNAL_PLACE_GAP, FIT_VIEW_MARGIN, GROUP_COLLAPSED_HEIGHT, GROUP_COLLAPSED_WIDTH, GROUP_ID_PREFIX, GROUP_PADDING, GROUP_REFLOW_TOLERANCE, INPUT_EVENT_CONTRACT_VERSION, KEYBINDINGS_DOC_VERSION, KEYBOARD_PAN_STEP_PX, LINK_EDGE_ID_PREFIX, LOD_DEFAULT_LOW_BELOW_SCALE, LOD_DEFAULT_MID_BELOW_SCALE, NODE_DEFAULT_HEIGHT, NODE_DEFAULT_WIDTH, NODE_HEADER_HEIGHT, PASTE_OFFSET_PX, PORT_HIT_RADIUS, PORT_ROW_HEIGHT, REROUTE_CLICK_THRESHOLD_PX, REROUTE_HIT_RADIUS, SNAP_DEFAULT_THRESHOLD_PX, SNAP_SPACING_CROSS_TOLERANCE, SNAP_SPACING_MIN_GAP, SUBGRAPH_ID_PREFIX, SUBGRAPH_INPUT_TYPE_ID, SUBGRAPH_OUTPUT_TYPE_ID, SUBGRAPH_PORT_ROW, SUBGRAPH_TYPE_ID, TAB_TRAVERSAL_CONDITION, TITLE_DATA_KEY, VIEWPORT_MEMORY_CAPACITY, WHEEL_ZOOM_RATE, WIDGET_BLOCK_TAIL, WIDGET_COLLAPSED_HEIGHT, WIDGET_MIN_WIDTH, WIDGET_ROW_HEIGHT, WIDGET_TEXTAREA_ROWS, addEdge, addNode, alignNodes, applyExternalChangeSet, assertChangeSet, assertEdgeChange, assertGroupChange, assertNodeChange, autoLayoutNodes, axisExtent, bestSpacing, bezierPointAt, boundsToRect, boxRect, centerViewportOn, clampNavPath, clipboardFromSelection, collapseGroup, collapseGroupLayout, collapsedMemberIds, compatiblePortOn, compileEntryTimeline, computeSnap, connectSelectionTo, containerViewAt, convertSelectionToSubgraph, createCommandTable, createGraph, createNodeRegistry, createSnapshotStore, createViewportMemory, dataEquals, deletableEdgeIds, deletableIds, deleteSelectionObjects, deleteSelectionResult, describeChange, diffExternalGraph, displayNodeTitle, distributeNodes, distributeWithGap, dragGapSegment, duplicateSelection, edgeArrowDirection, edgeById, edgeIdOf, edgeShapeOf, edgeWaypoints, effectiveNodeDef, entryCameraViewport, entryOffsetVector, escapeResult, escapeSelection, expandGroup, exportBounds, externalNode, firstAllowedPortOn, fitGroupToContents, fitSelectedGroupsToContents, fitView, fromUiFormat, gapBetween, gapChain, globalEdgeIds, globalNodeIds, graphBounds, graphToScreen, groupById, groupContainingAll, groupIdOf, groupNodes, hasEdgeBetween, hitTestEdgePath, hitTestGroup, hitTestGroupHeader, hitTestNode, hitTestPort, hitTestReroutePoint, hitTestSelectableEdge, hittableEdges, hittableNodes, initialLinkMachineState, initialRerouteMachineState, initialSelectionMachineState, initialViewportMachineState, insertReroute, isEdgeFrozen, isEdgeShape, isNodeLocked, isNodeLockedById, isPlainObject, isReservedNode, isValidBounds, keyComboFrom, linkControlPoints, linkDropAllowed, linkDropCompatible, moveNode, moveNodes, moveNodesTo, moveReroute, nextEdgeSeq, nextGroupSeq, nodeById, nodeCategoryColor, nodeChrome, nodeContentSize, nodeCustomTitle, nodeLowTier, nodePorts, nodeRect, nodeRectsOf, nodeSize, nodeWidgets, nodesBounding, nodesIntersectingRect, orderedAxisNodes, panBy, parseClipboard, parseKeyBindings, partialEdgePoints, pasteClipboard, pastedAt, portAnchor, portPositions, portRefOf, portRowCount, portRowPairs, pruneBoundaryPorts, pruneSelectedEdges, pruneSelectionState as pruneSelection, pruneSelectionState, pruneSubgraphCascades, pruneSubgraphs, rectToBounds, rectsIntersect, reduceLinkEvent, reduceRerouteEvent, reduceSelectionEvent, reduceViewportEvent, removeEdge, removeNode, removeNodes, removeReroute, resizeGroupToBounds, resolveAnimationConfig, resolveConnectionRules, resolveContextHit, resolveEdgeShape, resolveLodThresholds, resolveLodTier, resolveNodeLocks, resolveSnapOptions, sameMemberSet, samePortRef, screenToGraph, selectEdgeSelection, selectedEdges, selectedNodes, selectionAnchor, semanticEdge, semanticHash, serializeClipboard, serializeKeyBindings, shapePolyline, shiftExpandedBounds, stackNodes, stepCorners, subgraphById, subgraphConversionLocked, subgraphDefaultName, subgraphIdOf, toUiFormat, toggleGroup, toggleGroupCollapse, toggleNodeCollapse, topmostFirst, traverseSelection, tweenViewport, ungroup, unionRect, updateEdgeData, updateNodeData, viewportFocus, visibleEdges, visibleGraphRect, visibleGroups, visibleNodes, widgetBlockHeight, widgetRowHeight, withContainer, withoutCollapsedMembers, withoutMembers, zoomAt, zoomTo };

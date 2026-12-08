@@ -112,13 +112,13 @@ describe('kernel 只读·连线机（票 14）', () => {
 });
 
 describe('kernel 只读·reroute 机（票 14）', () => {
-  it('边路径按压=consumed 无动作：不插点不起拖', () => {
+  it('边路径按压=放行选区机无动作（只读选边=看）：不插点不起拖', () => {
     const r = reduceRerouteEvent(
       initialRerouteMachineState(),
       linkWorld(true),
       pointerDown(235, 34),
     );
-    expect(r.consumed).toBe(true);
+    expect(r.consumed).toBeUndefined(); // 不吞：事件落选区机完成边选中（票 13）
     expect(r.state.gesture.kind).toBe('idle');
     expect(r.graph).toBe(graph);
     expect(r.graph.edges[0]?.reroutes).toBeUndefined();
@@ -127,7 +127,8 @@ describe('kernel 只读·reroute 机（票 14）', () => {
       linkWorld(false),
       pointerDown(235, 34),
     );
-    expect(editable.state.gesture.kind).toBe('drag'); // 基线零变化
+    expect(editable.state.gesture.kind).toBe('pending'); // 可编辑=pending 待定（越阈才插点）
+    expect(editable.graph).toBe(graph);
   });
 
   it('中继点按压=consumed 无动作；节点/端口按压不 consumed（让位语义照旧）', () => {

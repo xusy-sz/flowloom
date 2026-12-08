@@ -15,6 +15,7 @@ import {
   type DefSource,
   type Rect,
 } from './geometry';
+import { GROUP_COLLAPSED_HEIGHT } from './group-collapse';
 
 /** 节点矩形命中：数组后者在上（渲染序=层叠序）。半开区间（含左上、不含右下）。 */
 export function hitTestNode(
@@ -47,7 +48,7 @@ export function nodesIntersectingRect(
   rect: Rect,
 ): CanvasNode[] {
   if (rect.width <= 0 || rect.height <= 0) return [];
-  return nodes.filter((node) => rectsIntersect(nodeRect(source, node), rect));
+  return nodes.filter((node) => strictRectsIntersect(nodeRect(source, node), rect));
 }
 
 /** 组框命中（票 09）：屏幕点落组框矩形即命中，数组后者在上（渲染序=层叠序，
@@ -71,7 +72,22 @@ export function hitTestGroup(
   return undefined;
 }
 
-function rectsIntersect(a: Rect, b: Rect): boolean {
+/** 组头命中（票 10）：命中组框且落顶部条带（条带高=min(折叠卡片高, 组高)——折叠
+ * 卡片整盒都是头，展开组只取顶带）。双击组头=折叠钮同义（placement 双击面消费）。 */
+export function hitTestGroupHeader(
+  viewport: CanvasViewport,
+  groups: readonly CanvasGroup[],
+  screen: Point,
+): CanvasGroup | undefined {
+  const group = hitTestGroup(viewport, groups, screen);
+  if (group === undefined) return undefined;
+  const headerBottom = group.y + Math.min(GROUP_COLLAPSED_HEIGHT, group.height);
+  return screenToGraph(viewport, screen).y < headerBottom ? group : undefined;
+}
+
+/** 严格矩形相交（Rect 形；贴边不算——框选语义，与 geometry.rectsIntersect 的
+ * Bounds 闭区间口径分工：剔除/让位保守含贴边，框选不把零面积贴边算入选）。 */
+function strictRectsIntersect(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 

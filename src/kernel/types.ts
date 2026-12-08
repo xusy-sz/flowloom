@@ -4,7 +4,7 @@
  * - 节点定义=宿主数据：NodeTypeDef 由注册表注入（开放集），内核不枚举任何词表；
  * - 内核 schema 无关：节点语义载荷是泛型自由 data，内核不解释其内容；
  * - 引擎无关：KernelInputEvent 是归一化结构体，零 DOM/渲染器类型。 */
-import type { Point } from './viewport';
+import type { Bounds, Point } from './viewport';
 
 /** 端口引用：节点 id + 注册表项内声明的端口 id。 */
 export interface PortRef {
@@ -43,12 +43,18 @@ export type FlowloomNode<TMap extends Record<string, unknown>> = {
 
 /** 边：两端口之间的连接。reroute 中继点序列（票 11——图坐标有序点列）是连线
  * 视觉路径关注点而非执行语义：内存合并态住边上（删边/删节点级联免费），序列化
- * 投宿布局半边（layout.reroutes）——语义半边投影剥除，semanticHash 恒不含。 */
+ * 投宿布局半边（layout.reroutes）——语义半边投影剥除，semanticHash 恒不含。
+ *
+ * data（票 15，spec §4.6/D2）相反：宿主挂载的边语义载荷（条件、执行态、备注等），
+ * 住**语义半边**——toUiFormat/fromUiFormat 往返、semanticHash 稳定序列化纳入、
+ * 剪贴板随边复制；布局半边不重复存；不参与布局。旧档无此键读为 undefined。 */
 export interface CanvasEdge {
   id: string;
   from: PortRef;
   to: PortRef;
   reroutes?: Point[];
+  /** 宿主边数据（可选加性；内核不解释形状——schema 无关红线）。 */
+  data?: Readonly<Record<string, unknown>>;
 }
 
 /** 组记录（票 09）：成员集+组框几何。成员籍显式且互斥（一节点至多一组——嵌套归
@@ -61,6 +67,19 @@ export interface CanvasGroup {
   y: number;
   width: number;
   height: number;
+  /** 折叠态（票 10）：组框压成固定尺寸文件夹卡片（group-collapse.ts 常量），成员
+   * 节点不挂载。纯布局关注点——序列化投宿布局半边 layout.groups、semanticHash 恒不
+   * 含；展开=无键（不落 false 噪声，票 26 同口径）。旧档无此键读为展开。 */
+  collapsed?: true;
+  /** 折叠前的展开框（图坐标 Bounds，票 10）：展开时原样复原；随整组拖动同步平移
+   * （graph.ts translateGroups——展开不歪）。缺 bounds 的 collapsed 视为坏档读展开。 */
+  expandedBounds?: Bounds;
+  /** 折叠让位位移记录（票 10 预留、票 11 写入）：nodeId→**折叠前位置锚点**（绝对
+   * 坐标，不是原始位移量）。为什么存锚点而非 delta：Point 只有两个数，要同时支持
+   * 「仍在折叠后位置=还原」与「用户已手动移动=保留」，必须能判定当前位置是否仍是
+   * 折叠相位（锚点+两相位尺寸差反解）；只存 delta 无法区分两者。展开仅当节点仍在
+   * 折叠后位置才回退。纯布局半边，不入语义 hash。 */
+  collapseShifts?: Record<string, Point>;
 }
 
 /** 画布图状态。不可变值语义：所有操作返回新状态（快照按引用共享结构，见 snapshot.ts）。
@@ -167,6 +186,10 @@ export interface GroupLayoutEntry {
   y: number;
   width: number;
   height: number;
+  /** 折叠三字段（票 10）：布局半边可选键，v1 加法不升版本；旧档无键读展开。 */
+  collapsed?: true;
+  expandedBounds?: Bounds;
+  collapseShifts?: Record<string, Point>;
 }
 
 /** UI 格式（双格式红线的前半）：语义+布局分键+视口；执行格式投影归消费者适配层。 */
@@ -207,6 +230,10 @@ export type EdgeShape = 'bezier' | 'straight' | 'step' | 'smoothstep';
  * 注册位的内容组件填满，无端口行/widget 行/折叠钮）。纯词表数据，内核只搬运。 */
 export type NodeChrome = 'default' | 'content';
 
+/** 低配档形态（票 17）：block=低配档只渲染占位块（根零子树，1.34.0 行为）；
+ * content=低配档仍挂宿主内容组件并传 `lod:'low'`（宿主可渲染廉价缩略图）。 */
+export type NodeLowTier = 'block' | 'content';
+
 /** 注册表项：节点型描述（宿主数据红线的类型面——词表开放集）。 */
 export interface PortDef {
   portId: string;
@@ -231,6 +258,11 @@ export interface NodeTypeDef {
    * widget 行/折叠钮。内核据此切 nodeSize 精确档与端口锚点（内容区垂直均分），
    * 纯数据、零 Svelte 依赖。 */
   chrome?: NodeChrome;
+  /** 低配档形态（票 17 可选声明面，缺省 'block'）：'content'=低配档仍挂宿主内容
+   * 组件并传 `NodeContentProps.lod:'low'`（廉价缩略图由宿主自决）；仅对
+   * `chrome:'content'` 型生效——default 型声明按 'block'（槽只属于内容档）。
+   * 纯词表数据，内核只搬运，不进图/序列化/semanticHash。 */
+  lowTier?: NodeLowTier;
   /** 基础尺寸（票 04 可选声明面）：节点未显式带 width/height 时的尺寸来源。
    * content 档=精确缺省（高度下限=标题条高）；default 档=派生公式的下限基础
    * （控件最小宽/行高公式仍叠加——未声明此项的存量词表零变化）。 */

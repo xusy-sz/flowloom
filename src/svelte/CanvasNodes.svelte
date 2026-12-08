@@ -32,7 +32,9 @@
    * readOnly（widget 五型 disabled、内容组件加性 prop），DOM/盒契约其余零变化。票 20
    * 增缩放档（19 §3）：实际档位=基准档∪逐节点回全量集；低配根零子树（只去阴影，
    * 视觉全宿主 CSS）、中间档=标题条+内容、全量档逐字如旧；行块抽 NodePortRows/
-   * NodeWidgetRows 守 400 行红线。 */
+   * NodeWidgetRows 守 400 行红线。票 17 增低配档宿主内容槽：词表 lowTier:'content'
+   * 的内容型低配档仍挂 NodeContent 并传 lod:'low'（无标题条，缩略图铺满全盒）；缺省
+   * 'block'/default 型低配档仍零子树（1.34.0 逐字）——纯渲染旁挂。 */
   import type { CanvasController } from './controller';
   import type { CanvasGraphState, CanvasNode, LodTier } from '../kernel/index';
   import {
@@ -40,9 +42,11 @@
     nodeCategoryColor,
     nodeChrome,
     nodeContentSize,
+    nodeLowTier,
     nodeSize,
     nodeWidgets,
     portRowPairs,
+    withoutCollapsedMembers,
   } from '../kernel/index';
   import { hasProgressVar, nodeStateTransport, type NodeState } from './node-states';
   import { flNodeTransition, type NodeTransitionParams } from './animation-props';
@@ -110,6 +114,10 @@
   /** 派生尺寸查询源（registry+记录集——与端口合成同源）。 */
   const source = $derived({ registry: controller.registry, subgraphs: graph.subgraphs });
 
+  /** 实际挂载名单（票 10）：剔除面名单再摘折叠组成员——折叠组只留卡片（成员节点
+   * 不挂载），图/选区/序列化不动；展开即按剔除/缩放档原样恢复。 */
+  const mounted = $derived(withoutCollapsedMembers(nodes, graph.groups));
+
   /** 节点实际档位（票 20，19 §4）：回全量集内的节点恒 full，其余跟随基准档；
    * LOD 关档恒 full（零覆盖计算）。 */
   function nodeTier(node: CanvasNode): LodTier {
@@ -129,7 +137,7 @@
   }
 </script>
 
-{#each nodes as node (node.id)}
+{#each mounted as node (node.id)}
   {@const size = nodeSize(source, node)}
   {@const chrome = nodeChrome(source, node)}
   {@const contentSize = nodeContentSize(source, node)}
@@ -139,6 +147,7 @@
   {@const category = nodeCategoryColor(source, node)}
   {@const state = nodeStates?.[node.id]}
   {@const tier = nodeTier(node)}
+  {@const lowSlot = nodeLowTier(source, node) === 'content' && Content !== undefined}
   {@const showRows = tier === 'full' && chrome === 'default' && node.collapsed !== true}
   <div
     class="fl-node"
@@ -164,7 +173,22 @@
     style:height="{size.height}px"
     style:--fl-node-cat={category}
   >
-    {#if tier !== 'low'}
+    {#if tier === 'low'}
+      {#if lowSlot}
+        <!-- 低配档宿主内容槽（票 17，spec §4.16）：词表 lowTier:'content' 的内容型
+             仍挂宿主内容组件并传 lod:'low'——无标题条，组件收节点全盒尺寸；廉价
+             缩略图/单色块归宿主。未注册组件=不挂（保持块形零子树）。 -->
+        <NodeContent
+          {node}
+          component={Content}
+          selected={selected.has(node.id)}
+          width={size.width}
+          height={size.height}
+          {readOnly}
+          lod="low"
+        />
+      {/if}
+    {:else}
       <!-- 标题条（票 26/33 原样；票 14 抽 NodeHeader）：全量/中间档在，低配档
            根零子树（零 DOM 块——宿主 CSS 画块） -->
       <NodeHeader

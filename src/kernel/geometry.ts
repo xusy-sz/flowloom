@@ -12,11 +12,13 @@ import type {
   CanvasNode,
   CanvasSubgraph,
   NodeChrome,
+  NodeLowTier,
   NodeTypeDef,
   PortDef,
   WidgetDef,
 } from './types';
 import type { NodeRegistry } from './registry';
+import type { Bounds } from './viewport';
 import { effectiveNodeDef } from './subgraph-ports';
 
 export const NODE_DEFAULT_WIDTH = 160;
@@ -164,6 +166,14 @@ export function nodeChrome(source: DefSource, node: CanvasNode): NodeChrome {
     : 'default';
 }
 
+/** 低配档形态解析（票 17，spec §4.16）：仅 chrome:'content' 型可声明
+ * lowTier:'content'——default 型声明按 'block'（槽只属于内容档）；未注册/保留型
+ * 合成 def 缺省 'block'（1.34.0 根零子树零变化）。渲染层低配分支与测试共用单源。 */
+export function nodeLowTier(source: DefSource, node: CanvasNode): NodeLowTier {
+  const def = effectiveNodeDef(source.registry, source.subgraphs ?? [], node);
+  return def?.chrome === 'content' && def.lowTier === 'content' ? 'content' : 'block';
+}
+
 /** 内容区尺寸（票 04）：标题条以下整块——渲染层内容组件 props 与 content 端口锚点
  * 共用。高度下限 0（标题条吃掉全部高度时退化空内容区）。仅在 content 档有意义。 */
 export function nodeContentSize(source: DefSource, node: CanvasNode): Size {
@@ -191,4 +201,56 @@ export function nodesBounding(source: DefSource, nodes: readonly CanvasNode[]): 
     maxY = Math.max(maxY, rect.y + rect.height);
   }
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+/** Rect→Bounds（四边式；票 10/12/13 复核 P1 的规范换算单点——组折叠/组缩放/
+ * 序列化/缩放手势共用，免各写一份 minX/maxX 手算）。 */
+export function rectToBounds(rect: Rect): Bounds {
+  return {
+    minX: rect.x,
+    minY: rect.y,
+    maxX: rect.x + rect.width,
+    maxY: rect.y + rect.height,
+  };
+}
+
+/** Bounds→Rect（左上角+正宽高；调用方负责 min≤max 的形状守卫——本函数不做
+ * 规范化，坏档守卫留在各消费面）。 */
+export function boundsToRect(bounds: Bounds): Rect {
+  return {
+    x: bounds.minX,
+    y: bounds.minY,
+    width: bounds.maxX - bounds.minX,
+    height: bounds.maxY - bounds.minY,
+  };
+}
+
+/** 矩形集并集包围盒（多选/整组拖动按整体吸附、组框+散选混合盒共用单点）：
+ * 输入非空时恒有值；调用方保证非空（空集返回零矩形，不抛）。 */
+export function unionRect(rects: readonly Rect[]): Rect {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const rect of rects) {
+    minX = Math.min(minX, rect.x);
+    minY = Math.min(minY, rect.y);
+    maxX = Math.max(maxX, rect.x + rect.width);
+    maxY = Math.max(maxY, rect.y + rect.height);
+  }
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+/** 闭区间相交（含贴边——剔除/让位/裁剪口径，避免贴边闪一下）。框选的严格相交
+ * （贴边不算）另见 hittest 的框选内联判定：两者语义不同，故不共用一个名字。 */
+export function rectsIntersect(a: Bounds, b: Bounds): boolean {
+  return a.minX <= b.maxX && b.minX <= a.maxX && a.minY <= b.maxY && b.minY <= a.maxY;
+}
+
+/** 展开框形状守卫（宿主管道不设信：四边有限数且 min≤max）。组折叠与序列化回读
+ * 共用单点（票 10/13 复核 P1）。 */
+export function isValidBounds(bounds: Bounds | undefined): bounds is Bounds {
+  if (bounds === undefined) return false;
+  const values = [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY];
+  return values.every(Number.isFinite) && bounds.maxX >= bounds.minX && bounds.maxY >= bounds.minY;
 }

@@ -1,6 +1,7 @@
 /** UI 格式序列化 + 语义 hash（教义红线 4：双格式分离——语义+布局分键；布局不入语义 hash）。
- * 语义 hash 覆盖：节点 id/词表项/自由载荷 + 边连接 + 子图结构（票 10——子图是执行
- * 语义，转换=语义变更；组恒不参与——含子图容器内组）；不覆盖：x/y/宽高/视口/导航。 */
+ * 语义 hash 覆盖：节点 id/词表项/自由载荷 + 边连接 + 边 data（票 15，spec D2 语义
+ * 半边）+ 子图结构（票 10——子图是执行语义，转换=语义变更；组恒不参与——含子图
+ * 容器内组）；不覆盖：x/y/宽高/视口/导航。 */
 import type {
   CanvasEdge,
   CanvasGraphState,
@@ -14,7 +15,8 @@ import type {
   SemanticSubgraph,
 } from './types';
 import { pruneSubgraphCascades } from './subgraph-prune';
-import type { Point } from './viewport';
+import { isValidBounds } from './geometry';
+import type { Bounds, Point } from './viewport';
 
 export function toUiFormat(graph: CanvasGraphState, viewport: CanvasViewport): CanvasUiFormat {
   const layout: CanvasUiFormat['layout'] = {
@@ -52,10 +54,13 @@ function* allEdges(graph: CanvasGraphState): Generator<CanvasEdge> {
   }
 }
 
-/** 语义边投影：剥除 reroutes（视觉路径住布局半边——票 11 双格式分离）。
- * 「语义边=id/from/to」投影形单源（serialize 双向投影与 reroute.ts 末点摘除共用）。 */
+/** 语义边投影：剥除 reroutes（视觉路径住布局半边——票 11 双格式分离），保留
+ * data（票 15 边宿主载荷住语义半边——spec D2）。「语义边=id/from/to/[data]」投影形
+ * 单源（serialize 双向投影与 reroute.ts 末点摘除共用）；无 data 不落键（旧档/缺省
+ * 零形状变化，hash 与布局半边均不受扰动）。 */
 export function semanticEdge(e: CanvasEdge): CanvasEdge {
-  return { id: e.id, from: e.from, to: e.to };
+  const base = { id: e.id, from: e.from, to: e.to };
+  return e.data === undefined ? base : { ...base, data: e.data };
 }
 
 /** 边中继点→布局半边表（非空才入——无空数组噪声；id 全局唯一扁平无歧义）。 */
@@ -123,7 +128,9 @@ function toStateNode(ui: CanvasUiFormat) {
 }
 
 /** 组面复原（票 09）：v1 加法可选键——旧档无 groups 读为空组；宿主数据不设信
- * （票 05 口径）：memberIds 过滤到实存节点、组空即丢（守「memberIds ⊆ 节点集」不变量）。 */
+ * （票 05 口径）：memberIds 过滤到实存节点、组空即丢（守「memberIds ⊆ 节点集」不变量）。
+ * 折叠三字段（票 10）经形状守卫投宿：collapsed 恒需合法 expandedBounds（缺 bounds
+ * 的坏档读展开——展开永远可复原），collapseShifts 过滤到实存节点与有限点。 */
 function reviveGroups(
   entries: CanvasUiFormat['layout']['groups'],
   nodes: CanvasGraphState['nodes'],
@@ -134,9 +141,55 @@ function reviveGroups(
     const memberIds = entry.memberIds.filter((id) => alive.has(id));
     if (memberIds.length === 0) continue;
     const { id, x, y, width, height } = entry;
-    revived.push({ id, memberIds, x, y, width, height });
+    revived.push({ id, memberIds, x, y, width, height, ...reviveGroupCollapse(entry, alive) });
   }
   return revived;
+}
+
+/** 折叠三字段回读（票 10 布局半边可选键）：collapsed 仅当 true 且有合法展开框；
+ * 移位表只留实存节点与有限位移点，空表不落键（噪声规避同票 26）。 */
+function reviveGroupCollapse(
+  entry: GroupLayoutEntry,
+  alive: ReadonlySet<string>,
+): Pick<CanvasGroup, 'collapsed' | 'expandedBounds' | 'collapseShifts'> {
+  const bounds = reviveBounds(entry.expandedBounds);
+  if (entry.collapsed !== true || bounds === undefined) return {};
+  const shifts = reviveCollapseShifts(entry.collapseShifts, alive);
+  return shifts === undefined
+    ? { collapsed: true, expandedBounds: bounds }
+    : { collapsed: true, expandedBounds: bounds, collapseShifts: shifts };
+}
+
+/** 展开框守卫：原始档四边有限数且 min≤max——形状守卫与组折叠单源
+ * geometry.isValidBounds（票 10 复核 P1：Bounds 处理不再两套口径）。 */
+function reviveBounds(raw: unknown): Bounds | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const b = raw as Record<string, unknown>;
+  const { minX, minY, maxX, maxY } = b;
+  if (!isFiniteNumber(minX) || !isFiniteNumber(minY)) return undefined;
+  if (!isFiniteNumber(maxX) || !isFiniteNumber(maxY)) return undefined;
+  const candidate = { minX, minY, maxX, maxY };
+  return isValidBounds(candidate) ? candidate : undefined;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+/** 折叠让位移位表守卫（票 11 写入）：键须实存节点，值须有限 x/y；全坏=不落键。 */
+function reviveCollapseShifts(
+  raw: unknown,
+  alive: ReadonlySet<string>,
+): Record<string, Point> | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const shifts: Record<string, Point> = {};
+  for (const [nodeId, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!alive.has(nodeId) || typeof value !== 'object' || value === null) continue;
+    const p = value as Record<string, unknown>;
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+    shifts[nodeId] = { x: p.x as number, y: p.y as number };
+  }
+  return Object.keys(shifts).length > 0 ? shifts : undefined;
 }
 
 /** 子图面复原（票 10）：v1 加法可选键——旧档无 subgraphs 读为空（不升版本）。
@@ -210,9 +263,7 @@ export function semanticHash(ui: CanvasUiFormat): string {
   const nodes = [...ui.semantic.nodes]
     .sort((a, b) => (a.id < b.id ? -1 : 1))
     .map((n) => [n.id, n.typeId, canonicalize(n.data)]);
-  const edges = [...ui.semantic.edges]
-    .sort((a, b) => (a.id < b.id ? -1 : 1))
-    .map((e) => [e.id, e.from.nodeId, e.from.portId, e.to.nodeId, e.to.portId]);
+  const edges = [...ui.semantic.edges].sort((a, b) => (a.id < b.id ? -1 : 1)).map(hashEdgeTuple);
   const subgraphs = [...(ui.semantic.subgraphs ?? [])]
     .sort((a, b) => (a.id < b.id ? -1 : 1))
     .map((s) => [
@@ -223,9 +274,7 @@ export function semanticHash(ui: CanvasUiFormat): string {
       ...[...s.nodes]
         .sort((a, b) => (a.id < b.id ? -1 : 1))
         .map((n) => [n.id, n.typeId, canonicalize(n.data)]),
-      ...[...s.edges]
-        .sort((a, b) => (a.id < b.id ? -1 : 1))
-        .map((e) => [e.id, e.from.nodeId, e.from.portId, e.to.nodeId, e.to.portId]),
+      ...[...s.edges].sort((a, b) => (a.id < b.id ? -1 : 1)).map(hashEdgeTuple),
     ]);
   return djb2(JSON.stringify({ nodes, edges, subgraphs }));
 }
@@ -234,6 +283,13 @@ function pickLayout(node: CanvasGraphState['nodes'][number]): LayoutEntry {
   const base = { x: node.x, y: node.y, width: node.width, height: node.height };
   // 折叠态投宿（票 26）：非空才入（reroute 噪声规避同款）——展开=无键。
   return node.collapsed === true ? { ...base, collapsed: true } : base;
+}
+
+/** 边 hash 元组（票 15）：连接身份 + 有 data 才附加规范化载荷——无 data 元组与
+ * 1.34.0 逐字相同（旧图 hash 恒定）；键序经 canonicalize 规范化（键序不扰动）。 */
+function hashEdgeTuple(e: CanvasEdge): unknown[] {
+  const base: unknown[] = [e.id, e.from.nodeId, e.from.portId, e.to.nodeId, e.to.portId];
+  return e.data === undefined ? base : [...base, canonicalize(e.data)];
 }
 
 /** 递归规范化 JSON 值：对象键排序（数组保序），使键序不扰动 hash。 */

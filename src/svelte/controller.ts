@@ -3,6 +3,8 @@
 import type {
   AlignAxis,
   AutoLayoutOptions,
+  BatchConnectTarget,
+  Bounds,
   CanvasEdge,
   CanvasGraphState,
   CanvasNode,
@@ -19,6 +21,9 @@ import type {
   NodeRegistry,
   Point,
   PortHit,
+  SnapArena,
+  SnapGuide,
+  SnapOptions,
   SnapshotStore,
   StackNodesOptions,
   ViewportLimits,
@@ -27,12 +32,14 @@ import type {
   AnimationDriver,
   CanvasController,
   CanvasControllerOptions,
+  SetZoomOptions,
 } from './controller-types';
 import type { DispatchLoop } from './dispatch-loop';
 import { createGraphIdSource } from './ids';
 import type { LayoutCommands } from './layout-actions';
 import type { SubgraphCommands } from './subgraph-actions';
 import type { Pasteboard } from './clipboard';
+import type { DuplicateActions } from './duplicate-actions';
 import type { Placement } from './placement';
 import type { ExternalGate } from './external-actions';
 import { CommandActions } from './command-actions';
@@ -44,24 +51,24 @@ import { AnimationFacade } from './animation-gate';
 import { ExportActions, createExportEnvSlot, exportHostOf } from './export-actions';
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
 import type { CanvasInputPointer, ResolvedInputPointer } from './input-props';
-import { SubgraphNavigation, breadcrumbOf, type FitSize } from './subgraph-navigation';
-import { fitViewOf } from './viewport-actions';
+import { SubgraphNavigation, type FitSize } from './subgraph-navigation';
+import { NavigationCommands, navigationHostOf } from './navigation-actions';
+import { convertSelectionToSubgraph } from './subgraph-convert';
+import { HistoryCommands, type HistoryEntry } from './history-actions';
+import type { NodeEdgeCommands } from './node-edge-actions';
+import type { ViewportCommands } from './viewport-actions';
+import { SnapActions } from './snap-actions';
+import { runBatchConnect } from './batch-connect-actions';
+import type { GapActions } from './gap-actions';
 import {
   DEFAULT_VIEWPORT_LIMITS,
-  addEdge,
-  addNode,
   containerViewAt,
   createGraph,
   createSnapshotStore,
-  moveNode,
-  nodeChrome,
   pruneSelection,
   pruneSubgraphCascades,
-  removeNode,
   selectedNodes,
   toUiFormat,
-  toggleNodeCollapse,
-  updateNodeData,
   withContainer,
 } from '../kernel/index';
 
@@ -76,16 +83,28 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   private readonly listeners = new Set<() => void>();
   /** 节点/边/组/子图四类 id 取号单点（计数器住门面——kernel 只持纯函数，见 ids.ts）。 */
   readonly ids = createGraphIdSource();
-  /** 子图导航状态面（路径+回溯栈+视口 LRU——视口域不入 undo）。 */
-  private readonly nav: SubgraphNavigation;
+  /** 子图导航状态面（路径+回溯栈+视口 LRU——视口域不入 undo）。装配面公开
+   * （ControllerInternals 内部缝——类不出模块）。 */
+  readonly nav: SubgraphNavigation;
+  /** 导航命令委托壳（集成期抽件：四导航方法+路径/面包屑查询——零快照域）。 */
+  private readonly navigator: NavigationCommands;
   /** 落位/排布与分组/子图转换/外部摄入命令面——placement/layout-actions/subgraph-actions/external-actions。 */
   private readonly placement: Placement;
   private readonly layout: LayoutCommands;
   private readonly subgraph: SubgraphCommands;
   protected readonly external: ExternalGate;
+  /** 票 01 拆件腾行三协作件：历史还原/节点边直连/视口命令——门面只留委托，
+   * 后续历史时间线（票 05）、边数据（票 15）、缩放控制（票 04）在协作件扩面。 */
+  private readonly history: HistoryCommands;
+  private readonly edits: NodeEdgeCommands;
+  private readonly viewports: ViewportCommands;
+  /** 批量位置预览/收口面（票 07 间距手柄手势路——拖动帧不落快照）。 */
+  private readonly gap: GapActions;
   /** 票 14 起命令注册制面（命令表+绑定表+内建命令执行体——command-actions.ts）。 */
   readonly commands: CommandActions;
   readonly viewSize = createViewSizeSlot();
+  /** 吸附协作者（票 08）：CanvasView.snap 配置槽+参考线+候选场（内部缝）。 */
+  private readonly snapActions = new SnapActions(() => this.viewSize.get());
   /** 只读姿态旁挂槽（票 14）：真源住本槽，派发环与命令面只读镜像。 */
   private readonly readOnlySlot = new ReadOnlySlot(
     () => this.loop,
@@ -102,6 +121,8 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   readonly loop: DispatchLoop;
   /** 票 05 粘贴状态对（票 21 起 Pasteboard 承载——clipboard.ts）。 */
   private readonly pasteboard: Pasteboard;
+  /** 票 03 选区复制协作者（命令/程序化/Alt 拖拽三路共用——duplicate-actions.ts）。 */
+  private readonly duplicate: DuplicateActions;
   /** 导出面（票 56）：exportSVG/exportPNG 实现体+导出环境旁挂槽（export-actions.ts）。 */
   readonly exportEnv = createExportEnvSlot();
   private readonly exports: ExportActions;
@@ -114,9 +135,8 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     super();
     this.registry = options.registry;
     // subgraphs 缺省归一：JS 宿主的 initialGraph 可能缺第四键（TS 面类型必填）
-    const initial = options.initialGraph;
-    this.root =
-      initial === undefined ? createGraph() : { ...initial, subgraphs: initial.subgraphs ?? [] };
+    const initial = options.initialGraph ?? createGraph();
+    this.root = initial.subgraphs ? initial : { ...initial, subgraphs: [] };
     this.limits = options.viewportLimits ?? DEFAULT_VIEWPORT_LIMITS;
     // 子图导航装配（票 10）：返回值装配保 readonly 赋值面
     this.nav = new SubgraphNavigation({
@@ -125,52 +145,58 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
       setViewport: (viewport) => this.loop.setViewportSilent(viewport),
       source: () => this.sizeSource(),
     });
+    this.navigator = new NavigationCommands(navigationHostOf(this));
     const wired = wireController(options.initialViewport, wiringHostOf(this));
     this.loop = wired.loop;
     this.placement = wired.placement;
     this.layout = wired.layout;
     this.subgraph = wired.subgraph;
     this.pasteboard = wired.pasteboard;
+    this.duplicate = wired.duplicate;
     this.external = wired.external;
+    this.edits = wired.edits;
+    this.viewports = wired.viewports;
+    this.gap = wired.gap;
     this.graph = containerViewAt(this.root, []);
     this.snapshots = createSnapshotStore(this.root, options.undoLimit ?? 100);
+    this.history = new HistoryCommands({
+      snapshots: this.snapshots,
+      notify: () => this.notify(),
+      restoreRoot: (state) => {
+        this.root = state;
+        this.nav.clamp();
+        this.refreshView();
+        this.loop.selectionState = pruneSelection(this.loop.selectionState, this.graph);
+      },
+    });
     this.commands = wireCommands(this, wired.keyboard);
     this.exports = new ExportActions(exportHostOf(this));
   }
 
-  getState(): CanvasGraphState {
-    return this.graph;
+  getState = (): CanvasGraphState => this.graph;
+  getViewport = (): CanvasViewport => this.loop.viewport;
+  getViewportMachineState = () => this.loop.machineState;
+  getSelectionState = () => this.loop.selectionState;
+  getSelectedNodes = (): CanvasNode[] =>
+    selectedNodes(this.graph, this.loop.selectionState.selected);
+  /** 选中边对象数组（票 13）：投影与状态单源归派发环（选区态持有者）。 */
+  getSelectedEdges = (): CanvasEdge[] => this.loop.getSelectedEdges();
+  /** 程序化边选中（票 13）：迁移/通知归派发环；零图变零快照（选区是交互态）。 */
+  selectEdge(edgeId: string, options?: { readonly additive?: boolean }): boolean {
+    return this.loop.selectEdge(edgeId, options?.additive === true);
   }
-  getViewport(): CanvasViewport {
-    return this.loop.viewport;
-  }
-  getViewportMachineState() {
-    return this.loop.machineState;
-  }
-  getSelectionState() {
-    return this.loop.selectionState;
-  }
-  getSelectedNodes(): CanvasNode[] {
-    return selectedNodes(this.graph, this.loop.selectionState.selected);
-  }
-  getLinkState() {
-    return this.loop.linkState;
-  }
-  getRerouteState() {
-    return this.loop.rerouteState;
-  }
-  getNavPath = (): readonly string[] => this.nav.current;
-  getBreadcrumb(): { id: string; name: string }[] {
-    return breadcrumbOf(this.root, this.nav.current);
-  }
+  /** 清空边选中（票 14 edgeHidden 进入路）：零图变零快照——见 controller-types。 */
+  clearEdgeSelection = (): boolean => this.loop.clearEdgeSelection();
+  getLinkState = () => this.loop.linkState;
+  getRerouteState = () => this.loop.rerouteState;
+  getNavPath = (): readonly string[] => this.navigator.path();
+  getBreadcrumb = (): { id: string; name: string }[] => this.navigator.breadcrumb();
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
-  addNode(node: CanvasNode): void {
-    this.mutate(addNode(this.graph, node));
-  }
+  addNode = (node: CanvasNode): void => this.edits.addNode(node);
 
   placeNode(typeId: string, x: number, y: number): CanvasNode {
     return this.placement.place(typeId, x, y);
@@ -185,38 +211,39 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     return this.placement.placeConnected(typeId, x, y, origin);
   }
 
-  removeNode(nodeId: string): void {
-    this.mutate(removeNode(this.graph, nodeId));
-  }
+  removeNode = (nodeId: string): void => this.edits.removeNode(nodeId);
 
-  addEdge(edge: CanvasEdge): void {
-    this.mutate(addEdge(this.graph, edge));
-  }
+  addEdge = (edge: CanvasEdge): void => this.edits.addEdge(edge);
 
-  moveNode(nodeId: string, x: number, y: number): void {
-    this.mutate(moveNode(this.graph, nodeId, x, y));
-  }
+  /** 多选批量连线（票 16）：恰一张快照；只读拦命令路，纯内核面恒放行——见接口 JSDoc。 */
+  connectSelectionTo = (target: BatchConnectTarget) => runBatchConnect(wiringHostOf(this), target);
 
-  setNodeData(nodeId: string, patch: Readonly<Record<string, unknown>>): void {
-    const next = updateNodeData(this.graph, nodeId, patch);
-    if (next === this.graph) return;
-    this.mutate(next);
-  }
+  /** 单边删除（票 14 剪断）：恰一张快照/未知 false——语义见 controller-types。 */
+  removeEdge = (edgeId: string): boolean => this.edits.removeEdge(edgeId);
 
-  toggleNodeCollapsed(nodeId: string): boolean {
-    // content 档无折叠档（票 04）：no-op 零快照——存储 collapsed 也由几何忽略。
-    const node = this.graph.nodes.find((n) => n.id === nodeId);
-    if (node !== undefined && nodeChrome(this.sizeSource(), node) === 'content') return false;
-    const next = toggleNodeCollapse(this.graph, nodeId);
-    if (next === this.graph) return false;
-    this.mutate(next);
-    return true;
-  }
+  /** 边冻结查询（票 14 剪断工具内部缝）：与 Delete 同一 isEdgeFrozen——见 controller-types。 */
+  isEdgeLocked = (edgeId: string): boolean => this.edits.isEdgeLocked(edgeId);
+
+  moveNode = (nodeId: string, x: number, y: number): void => this.edits.moveNode(nodeId, x, y);
+  /** 边宿主数据浅合并（票 15）：恰一张快照/未知与空 patch false——见 controller-types。 */
+  setEdgeData = (edgeId: string, patch: Readonly<Record<string, unknown>>): boolean =>
+    this.edits.setEdgeData(edgeId, patch);
+  setNodeData = (nodeId: string, patch: Readonly<Record<string, unknown>>): void =>
+    this.edits.setNodeData(nodeId, patch);
+
+  toggleNodeCollapsed = (nodeId: string): boolean => this.edits.toggleNodeCollapsed(nodeId);
 
   copySelection = (): string | undefined => this.pasteboard.copy();
   paste = (text?: string): ReadonlySet<string> | undefined => this.pasteboard.paste(text);
+  duplicateSelection = (offset?: Point): ReadonlySet<string> | undefined =>
+    this.duplicate.run(offset);
   toggleGroupSelection = (): boolean => this.layout.toggleGroup();
   fitGroupsToContents = (): number => this.layout.fitGroups();
+  /** 分组折叠/展开 toggle（票 10）：程序化恒放行（只读拦手势不拦程序写）；效果归排布件。 */
+  toggleGroupCollapsed = (groupId: string): boolean => this.layout.toggleGroupCollapsed(groupId);
+  /** 组框缩放+成员结算（票 12）：恰一张快照——语义见 controller-types。 */
+  resizeGroup = (groupId: string, bounds: Bounds): boolean =>
+    this.layout.resizeGroup(groupId, bounds);
 
   alignSelection(axis: AlignAxis): boolean {
     return this.layout.align(axis);
@@ -224,6 +251,16 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
 
   distributeSelection(axis: DistributeAxis): boolean {
     return this.layout.distribute(axis);
+  }
+
+  /** 批量位置预览帧（票 07 间距手柄）：写视图不落快照——语义见 controller-types。 */
+  previewNodePositions(positions: ReadonlyMap<string, Point>): void {
+    this.gap.preview(positions);
+  }
+
+  /** 批量位置松手收口（票 07）：有未落账位移恰一张快照——语义见 controller-types。 */
+  commitNodePositions(): boolean {
+    return this.gap.commit();
   }
 
   autoLayout(options?: AutoLayoutOptions): boolean {
@@ -238,54 +275,35 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     return this.layout.stack(ids, options);
   }
 
-  convertSelectionToSubgraph(): boolean {
-    const plan = this.subgraph.plan();
-    if (plan === undefined) return false; // 空选区 no-op：零快照零订阅
-    const written = withContainer(this.root, this.nav.current, plan.container);
-    this.root = pruneSubgraphCascades({
-      ...written,
-      subgraphs: [...written.subgraphs, plan.subgraph],
+  convertSelectionToSubgraph = (): boolean =>
+    convertSelectionToSubgraph(this.subgraph.plan(), {
+      root: () => this.root,
+      setRoot: (root) => (this.root = root),
+      path: () => this.nav.current,
+      refreshView: () => this.refreshView(),
+      setSelection: (state) => (this.loop.selectionState = state),
+      commit: () => this.snapshots.commit(this.root),
+      notify: () => this.notify(),
     });
-    this.refreshView();
-    this.loop.selectionState = { selected: new Set([plan.subgraph.id]), gesture: { kind: 'idle' } };
-    this.snapshots.commit(this.root);
-    this.notify();
-    return true;
-  }
 
-  enterSubgraph(id: string, fitSize?: FitSize): boolean {
-    return this.navigate(() => this.nav.enter(id, fitSize));
-  }
+  enterSubgraph = (id: string, fitSize?: FitSize): boolean => this.navigator.enter(id, fitSize);
 
-  exitSubgraph(fitSize?: FitSize): boolean {
-    return this.navigate(() => this.nav.exit(fitSize));
-  }
+  exitSubgraph = (fitSize?: FitSize): boolean => this.navigator.exit(fitSize);
 
-  navigateTo(path: readonly string[], fitSize?: FitSize): boolean {
-    return this.navigate(() => this.nav.navigateTo(path, fitSize));
-  }
+  navigateTo = (path: readonly string[], fitSize?: FitSize): boolean =>
+    this.navigator.navigateTo(path, fitSize);
 
-  navigateBack(): boolean {
-    return this.navigate(() => this.nav.back());
-  }
+  navigateBack = (): boolean => this.navigator.back();
 
-  /** 导航后收口：视图重取+选区跨容器修剪+一次订阅通知（导航本身零快照）。 */
-  private navigate(attempt: () => boolean): boolean {
-    if (!attempt()) return false;
-    this.refreshView();
-    this.loop.selectionState = pruneSelection(this.loop.selectionState, this.graph);
-    this.notify();
-    return true;
-  }
+  setViewport = (viewport: CanvasViewport): void => this.viewports.set(viewport);
 
-  setViewport(viewport: CanvasViewport): void {
-    this.loop.setViewportSilent(viewport);
-    this.notify();
-  }
+  fitView = (width: number, height: number, margin?: number): boolean =>
+    this.viewports.fit(width, height, margin);
 
-  fitView(width: number, height: number, margin?: number): boolean {
-    return fitViewOf(this, width, height, margin);
-  }
+  setZoom = (scale: number, options?: SetZoomOptions) => this.viewports.setZoom(scale, options);
+  zoomBy = (factor: number): boolean => this.viewports.zoomBy(factor);
+  setZoomLocked = (locked: boolean): void => this.viewports.setZoomLocked(locked);
+  isZoomLocked = (): boolean => this.viewports.isZoomLocked();
 
   dispatchInput(event: KernelInputEvent): void {
     this.loop.dispatch(event);
@@ -295,49 +313,41 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     this.readOnlySlot.set(readOnly);
   }
   isReadOnly = (): boolean => this.readOnlySlot.value;
-  setNodeLocks(locks: NodeLockInput | undefined): void {
-    this.loop.setLocks(locks);
-  }
-  setConnectionRules(rules: ConnectionRules | undefined): void {
-    this.loop.setRules(rules);
-  }
-  setEdgeShape(shape: EdgeShape | undefined): void {
-    this.loop.setEdgeShape(shape);
-  }
-  setInputPointer(pointer: CanvasInputPointer | undefined): void {
+  setNodeLocks = (locks: NodeLockInput | undefined): void => this.loop.setLocks(locks);
+  setConnectionRules = (rules: ConnectionRules | undefined): void => this.loop.setRules(rules);
+  setEdgeShape = (shape: EdgeShape | undefined): void => this.loop.setEdgeShape(shape);
+  setInputPointer = (pointer: CanvasInputPointer | undefined): void =>
     this.loop.setInputPointer(pointer);
-  }
   getInputPointer = (): ResolvedInputPointer => this.loop.inputPointer;
+  /** 吸附配置/参考线/候选场（票 08 渲染层内部缝——宿主只经 CanvasView.snap 配置）。 */
+  setSnapOptions(snap: boolean | SnapOptions | undefined): void {
+    this.snapActions.setOptions(snap);
+  }
+  getSnapGuides(): readonly SnapGuide[] {
+    return this.snapActions.visibleGuides(this.loop.selectionState.gesture.kind === 'drag');
+  }
+  snapArena(movingIds: ReadonlySet<string>): SnapArena | undefined {
+    return this.snapActions.arena(this.graph, this.loop.viewport, this.sizeSource(), movingIds);
+  }
+  setSnapGuides(guides: readonly SnapGuide[]): void {
+    this.snapActions.setGuides(guides);
+  }
   getContextHitAt = (x: number, y: number): ContextHit => this.loop.contextHitAt(x, y);
-  getContextMenuState(): ContextMenuOpen | undefined {
-    return this.loop.contextMenu;
-  }
+  getContextMenuState = (): ContextMenuOpen | undefined => this.loop.contextMenu;
 
-  closeContextMenu(): void {
-    this.loop.closeContextMenu();
-  }
+  closeContextMenu = (): void => this.loop.closeContextMenu();
 
-  canUndo(): boolean {
-    return this.snapshots.canUndo();
-  }
-  canRedo(): boolean {
-    return this.snapshots.canRedo();
-  }
-  undo(): boolean {
-    return this.restore(this.snapshots.undo());
-  }
-  redo(): boolean {
-    return this.restore(this.snapshots.redo());
-  }
-  toUiFormat(): CanvasUiFormat {
-    return toUiFormat(this.root, this.loop.viewport);
-  }
-  exportSVG(options?: ExportImageOptions): string {
-    return this.exports.svg(options);
-  }
-  exportPNG(options?: ExportPngOptions): Promise<Blob> {
-    return this.exports.png(options);
-  }
+  canUndo = (): boolean => this.history.canUndo();
+  canRedo = (): boolean => this.history.canRedo();
+  undo = (): boolean => this.history.undo();
+  redo = (): boolean => this.history.redo();
+  /** 历史时间线条目（票 05）：标签读取时差分，不暴露图快照。 */
+  getHistory = (): readonly HistoryEntry[] => this.history.getHistory();
+  /** 跳转任意历史格（票 05）：与连续 undo/redo 等价；越界 false。 */
+  jumpToHistory = (index: number): boolean => this.history.jumpToHistory(index);
+  toUiFormat = (): CanvasUiFormat => toUiFormat(this.root, this.loop.viewport);
+  exportSVG = (options?: ExportImageOptions): string => this.exports.svg(options);
+  exportPNG = (options?: ExportPngOptions): Promise<Blob> => this.exports.png(options);
 
   /** 命令式变更收口（票 01-10 各命令路）：容器写回+级联 prune+视图重取+选区修剪+恰一张快照+通知。 */
   mutate(next: CanvasGraphState): void {
@@ -368,18 +378,8 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   }
 
   /** 视图缓存重取（路径已钳制——containerViewAt 不抛）。 */
-  private refreshView(): void {
+  refreshView(): void {
     this.graph = containerViewAt(this.root, this.nav.current);
-  }
-
-  private restore(state: CanvasGraphState | undefined): boolean {
-    if (state === undefined) return false;
-    this.root = state;
-    this.nav.clamp();
-    this.refreshView();
-    this.loop.selectionState = pruneSelection(this.loop.selectionState, this.graph);
-    this.notify();
-    return true;
   }
 
   notify(): void {

@@ -168,6 +168,12 @@ export const DEFAULT_KEY_BINDINGS: readonly KeyBinding[] = [
     commandId: 'fl:paste',
     scope: 'canvas',
   },
+  // 复制选区并偏移（票 03）：Mod+D 与 Alt 拖拽走同一复制核；ctrl 位=Ctrl/Cmd 合并。
+  {
+    combo: { key: 'd', ctrl: true, alt: false, shift: false },
+    commandId: 'fl:duplicate',
+    scope: 'canvas',
+  },
   {
     combo: { key: 'z', ctrl: true, alt: false, shift: false },
     commandId: 'fl:undo',
