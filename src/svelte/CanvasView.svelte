@@ -13,6 +13,7 @@
   import { focusActive } from './focus-props';
   import BreadcrumbBar from './BreadcrumbBar.svelte';
   import CanvasBackground from './CanvasBackground.svelte';
+  import CanvasEdgeLayer from './CanvasEdgeLayer.svelte';
   import CanvasGroups from './CanvasGroups.svelte';
   import CanvasLinks from './CanvasLinks.svelte';
   import CanvasNodes from './CanvasNodes.svelte';
@@ -41,6 +42,7 @@
   import { createCanvasPointer } from './canvas-pointer';
   import { createCanvasViewState } from './canvas-state.svelte';
   import { createEdgeView } from './edge-view.svelte';
+  import { createEdgeLayerView } from './edge-layer-view.svelte';
   import { createGroupHoverView } from './group-hover.svelte';
   import { canvasClassOf, worldTransformOf } from './canvas-surface';
   import {
@@ -59,6 +61,7 @@
     widgetComponents = {},
     nodeComponents = {},
     edgeComponent,
+    edgeLayer,
     contextMenuItems,
     nodeStates,
     nodeLocks,
@@ -179,6 +182,10 @@
     graph: () => graph,
     viewport: () => viewport,
   });
+  // 2D 基础边层（票 18，edge-layer-view.svelte.ts）：canvas 只画简单边基础描边。
+  // svelte-ignore state_referenced_locally
+  const edgeCanvas = createEdgeLayerView(controller, () => view, () => edgeView.hover.edgeId,
+    () => ({ edgeLayer, edgeComponent, edgeJump, focus, edgeShape, runEpoch: runEpoch.value }));
   // 输入配置声明式槽（票 02/04，input-view.svelte.ts）：挂载前条件值捕获+变更写入；
   // 指针档同槽声明式绑定（`data-fl-empty-drag` 数据钩与指针路由同读镜像——复核 C）。
   // svelte-ignore state_referenced_locally
@@ -190,11 +197,7 @@
   const pointer = createCanvasPointer(controller, () => root, () => inputView.pointer);
   // 键盘桥（票 50）：隔离守卫→空格平移分流→命令键→机内派发的三道次序单点。
   const keys = createKeyboardBridge({ controller, machine: () => machine });
-  // aria 面（票 50）：词表解析+activedescendant 跟随（图序末位锚点单源）。
   const ariaLabels = $derived(resolveCanvasLabels(labels));
-  const activeDescendant = $derived(
-    activeDescendantId(graph.nodes, selection.selected, idPrefix),
-  );
   $effect(() =>
     view.subscribe(() => {
       readOnlyView.onNotify();
@@ -232,9 +235,6 @@
     root: () => root,
   });
 
-  const worldTransform = $derived(worldTransformOf(viewport));
-  const canvasClass = $derived(canvasClassOf(machine));
-
   /** 面包屑点击：跳到该前缀路径（量自身容器尺寸做适配兜底——无 LRU 记忆时）。 */
   const crumbTarget = createCrumbTarget(controller, () => root);
 
@@ -246,11 +246,11 @@
 
 <div
   bind:this={root}
-  class={canvasClass}
+  class={canvasClassOf(machine)}
   tabindex="0"
   role="application"
   aria-label={ariaLabels.canvas}
-  aria-activedescendant={activeDescendant}
+  aria-activedescendant={activeDescendantId(graph.nodes, selection.selected, idPrefix)}
   data-fl-node-count={graph.nodes.length}
   data-fl-edge-count={graph.edges.length}
   data-fl-mounted-node-count={culler.nodes?.length ?? graph.nodes.length}
@@ -276,7 +276,7 @@
   {#if breadcrumb.length > 1}
     <BreadcrumbBar crumbs={breadcrumb} onNavigate={crumbTarget} />
   {/if}
-  <div class="fl-world" data-fl-world style:transform={worldTransform}>
+  <div class="fl-world" data-fl-world style:transform={worldTransformOf(viewport)}>
     <CanvasBackground {background} {viewport} />
     <CanvasGroups
       groups={culler.groups ?? graph.groups}
@@ -285,6 +285,10 @@
       hoveredGroupId={groupHover.hoveredGroupId} readOnly={readOnlyView.active}
       {viewport} {viewSize}
     />
+    <!-- 2D 基础边层（票 18）：简单边基础描边走位图，层序在组框后、SVG 连线前 -->
+    {#if !edgeHidden && edgeCanvas.mode === 'canvas'}
+      <CanvasEdgeLayer plan={edgeCanvas.plan} {viewport} onFail={edgeCanvas.unavailable} />
+    {/if}
     <!-- 连线渲染（票 15 抽 CanvasLinks：曲线/箭头/端口点/中继点/预览；票 19 选中邻接高亮、票 35 箭头、票 14 edgeHidden 卸载整层） -->
     {#if !edgeHidden}
     <CanvasLinks
@@ -302,6 +306,7 @@
       {focus}
       cull={culler.edgeCull}
       lod={lodView}
+      canvasEdgeIds={edgeCanvas.canvasEdgeIds}
     />
     {/if}
     <!-- 节点渲染（票 21 起抽内部件 CanvasNodes：退化形/三段形两态+widget 供件+

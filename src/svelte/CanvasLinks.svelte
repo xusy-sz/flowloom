@@ -9,7 +9,8 @@
    * path 的 data-fl-focus/data-fl-dim（箭头随边；零内建视觉）。票 15 增剔除面：
    * cull prop 过滤边/端口点/中继点与跨线桥输入集，svg 携挂载边数读数。票 20 增
    * 缩放档：低配档只留骨架路径（无箭头/中继点/桥、端口点只给回全量节点），svg 根
-   * `data-fl-lod`=基准档（不受逐节点覆盖影响）。不出 barrel。 */
+   * `data-fl-lod`=基准档（不受逐节点覆盖影响）。票 18 增 2D 边层撤轨面：canvas 档
+   * 简单边的轨道 path 不挂（箭头仍挂），命中/选中/复杂边归 SVG。不出 barrel。 */
   import type {
     Bounds,
     CanvasGraphState,
@@ -42,6 +43,7 @@
     cull,
     lod,
     edgeComponent,
+    canvasEdgeIds,
   }: {
     registry: NodeRegistry;
     subgraphs: readonly CanvasSubgraph[];
@@ -72,6 +74,9 @@
      * 与选中/悬停 data 钩子。不传=零 DOM 零行为变化；低配档仍挂（槽归宿主自决
      * 内容成本）。 */
     edgeComponent?: EdgeComponent;
+    /** canvas 承担的边 id（票 18，2D 基础边层）：命中时撤掉轨道 path（箭头/端口点/
+     * 复杂边仍由 SVG 负责）；缺省空集=全量 SVG 轨道（1.34.0 行为不变）。 */
+    canvasEdgeIds?: ReadonlySet<string>;
   } = $props();
 
   /** 边侧基准档（票 20，19 §5）：只有 low 退化；关档/中间档与全量逐字相同。 */
@@ -108,17 +113,19 @@
   data-fl-lod={lod?.enabled === true ? lodTier : undefined}
 >
   {#each links.edges as view (view.id)}
-    <path
-      d={view.d}
-      data-fl-edge={view.id}
-      data-fl-focus={focusMark(focus?.edges, view.id)}
-      data-fl-dim={focusMark(focus?.dim?.edges, view.id)}
-      data-fl-edge-selected={edgeSelection?.has(view.id) ? '' : undefined}
-      data-fl-edge-hover={hoveredEdge === view.id ? '' : undefined}
-      class:fl-edge-highlighted={view.highlighted}
-      style:--fl-link-own={typeColorVar('link', view.typeId)}
-      vector-effect="non-scaling-stroke"
-    />
+    {#if canvasEdgeIds?.has(view.id) !== true}
+      <path
+        d={view.d}
+        data-fl-edge={view.id}
+        data-fl-focus={focusMark(focus?.edges, view.id)}
+        data-fl-dim={focusMark(focus?.dim?.edges, view.id)}
+        data-fl-edge-selected={edgeSelection?.has(view.id) ? '' : undefined}
+        data-fl-edge-hover={hoveredEdge === view.id ? '' : undefined}
+        class:fl-edge-highlighted={view.highlighted}
+        style:--fl-link-own={typeColorVar('link', view.typeId)}
+        vector-effect="non-scaling-stroke"
+      />
+    {/if}
   {/each}
   {#if lodTier !== 'low'}
     {#each links.edges as view (view.id)}
