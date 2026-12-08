@@ -19,6 +19,7 @@ import {
   removeEdge as removeEdgeFromGraph,
   removeNode,
   toggleNodeCollapse,
+  updateEdgeData,
   updateNodeData,
 } from '../kernel/index';
 
@@ -76,6 +77,17 @@ export class NodeEdgeCommands {
     const next = updateNodeData(this.host.view(), nodeId, patch);
     if (next === this.host.view()) return;
     this.host.mutate(next);
+  }
+
+  /** 边宿主数据浅合并（票 15，spec §4.6/D2）：同引用 no-op 零快照（未知边/空
+   * patch——kernel updateEdgeData 契约）；否则恰一张快照。只读姿态不拦程序化面
+   * （repo 纪律：只读只拦用户手势），边数据外部写入面 v1 不开放（applyExternal
+   * 不变——宿主经本方法走用户手势快照）。 */
+  setEdgeData(edgeId: string, patch: Readonly<Record<string, unknown>>): boolean {
+    const next = updateEdgeData(this.host.view(), edgeId, patch);
+    if (next === this.host.view()) return false;
+    this.host.mutate(next);
+    return true;
   }
 
   /** 折叠 toggle（票 26）：content 档无折叠档=no-op 零快照 false；未知节点同 false。 */

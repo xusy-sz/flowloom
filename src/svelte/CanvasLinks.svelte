@@ -24,6 +24,7 @@
   import { focusMark, type FocusSet } from './focus-props';
   import { linkRenderModel } from './link-render';
   import type { LodView } from './lod-view.svelte';
+  import type { EdgeComponent } from './edge-components';
 
   let {
     registry,
@@ -40,6 +41,7 @@
     focus,
     cull,
     lod,
+    edgeComponent,
   }: {
     registry: NodeRegistry;
     subgraphs: readonly CanvasSubgraph[];
@@ -65,10 +67,18 @@
     /** 缩放档（票 20，19 §5）：低配档边=骨架（路径保留；无箭头/中继点/桥，
      * 端口点只给回全量节点）；`data-fl-lod` 挂 svg 根=基准档（不受逐节点覆盖）。 */
     lod?: LodView;
+    /** 自定义边内容单槽（票 15，spec §4.6/D2）：宿主返回 SVG 内容，挂在每条边
+     * 路径与箭头之后（`data-fl-edge-content`=边 id 包裹）；库仍负责路径/箭头/命中
+     * 与选中/悬停 data 钩子。不传=零 DOM 零行为变化；低配档仍挂（槽归宿主自决
+     * 内容成本）。 */
+    edgeComponent?: EdgeComponent;
   } = $props();
 
   /** 边侧基准档（票 20，19 §5）：只有 low 退化；关档/中间档与全量逐字相同。 */
   const lodTier = $derived(lod?.enabled === true ? lod.baseTier : 'full');
+
+  /** 边 id→原记录索引（票 15 内容槽）：links 视图只带渲染投影，槽要拿 data 原边。 */
+  const edgeById = $derived(new Map(graph.edges.map((edge) => [edge.id, edge])));
 
   const links = $derived(
     linkRenderModel({ registry, subgraphs }, graph, linkGesture, {
@@ -125,6 +135,22 @@
         d={view.arrow}
         style:--fl-link-own={typeColorVar('link', view.typeId)}
       />
+    {/each}
+  {/if}
+  {#if edgeComponent}
+    {#each links.edges as view (view.id)}
+      {@const EdgeContent = edgeComponent}
+      {@const contentEdge = edgeById.get(view.id)}
+      {#if contentEdge}
+        <g data-fl-edge-content={view.id}>
+          <EdgeContent
+            edge={contentEdge}
+            selected={edgeSelection?.has(view.id) === true}
+            hovered={hoveredEdge === view.id}
+            {scale}
+          />
+        </g>
+      {/if}
     {/each}
   {/if}
   {#each links.ports as dot (dot.key)}

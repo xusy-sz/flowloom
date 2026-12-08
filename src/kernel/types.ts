@@ -43,12 +43,18 @@ export type FlowloomNode<TMap extends Record<string, unknown>> = {
 
 /** 边：两端口之间的连接。reroute 中继点序列（票 11——图坐标有序点列）是连线
  * 视觉路径关注点而非执行语义：内存合并态住边上（删边/删节点级联免费），序列化
- * 投宿布局半边（layout.reroutes）——语义半边投影剥除，semanticHash 恒不含。 */
+ * 投宿布局半边（layout.reroutes）——语义半边投影剥除，semanticHash 恒不含。
+ *
+ * data（票 15，spec §4.6/D2）相反：宿主挂载的边语义载荷（条件、执行态、备注等），
+ * 住**语义半边**——toUiFormat/fromUiFormat 往返、semanticHash 稳定序列化纳入、
+ * 剪贴板随边复制；布局半边不重复存；不参与布局。旧档无此键读为 undefined。 */
 export interface CanvasEdge {
   id: string;
   from: PortRef;
   to: PortRef;
   reroutes?: Point[];
+  /** 宿主边数据（可选加性；内核不解释形状——schema 无关红线）。 */
+  data?: Readonly<Record<string, unknown>>;
 }
 
 /** 组记录（票 09）：成员集+组框几何。成员籍显式且互斥（一节点至多一组——嵌套归

@@ -56,6 +56,7 @@
     controller,
     widgetComponents = {},
     nodeComponents = {},
+    edgeComponent,
     contextMenuItems,
     nodeStates,
     nodeLocks,
@@ -300,6 +301,7 @@
       scale={viewport.scale}
       {edgeShape}
       {edgeJump}
+      {edgeComponent}
       {focus}
       cull={culler.edgeCull}
       lod={lodView}

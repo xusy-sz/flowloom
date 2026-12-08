@@ -48,6 +48,12 @@ export interface CanvasControllerEdit<TNode extends CanvasNode<unknown, string>>
    * （duplicateSelection 同款口径）。 */
   removeEdge(edgeId: string): boolean;
   moveNode(nodeId: string, x: number, y: number): void;
+  /** 边宿主数据浅合并（票 15，spec §4.6/D2）：patch 键覆写、其余键保留，边 data
+   * 住**语义半边**（序列化往返/semanticHash/剪贴板随边走）；恰一张快照可撤销
+   * （updateNodeData 同口径）。未知边/空 patch=no-op 零快照返回 false。只读姿态
+   * 只拦用户手势，本程序化方法恒放行；外部写入面 v1 不变（applyExternal 仍只吃
+   * 节点变化，边数据外部写入另开票）。 */
+  setEdgeData(edgeId: string, patch: Readonly<Record<string, unknown>>): boolean;
   /** widget 编辑回写（票 07）：浅合并 patch 进节点 data（kernel updateNodeData），
    * 恰一张快照可撤销。提交粒度=命令式（票 07 票内定）：控件「值已定」的提交
    * （change 语义）一次一张快照，控件本地键入态不进 undo；未知节点/空 patch

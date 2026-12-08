@@ -1,6 +1,8 @@
 /** 剪贴板纯函数（票 05）：选中集复制/粘贴的计算核——序列化格式=对外契约
- * （语义+布局子集：id/typeId/data + 相对布局 + 集内边，版本化；变更必升版，
- * 未知版本拒绝不炸——剪贴板内容是环境数据，跨标签页/跨应用粘贴的基底）。
+ * （语义+布局子集：id/typeId/data + 相对布局 + 集内边[+边 data，票 15]，版本化；
+ * 变更必升版，未知版本拒绝不炸——剪贴板内容是环境数据，跨标签页/跨应用粘贴的基底）。
+ * 票 15 的边 data 是**可选加性键**：旧载荷无键照读、新载荷旧消费者忽略未知键，
+ * 双向兼容故不升版（v1 内加法是格式版本语义的一部分）。
  * 布局入载荷但为「相对 origin 的偏移」形——粘贴落点一个平移量保集内相对布局。
  * 载荷经 JSON 文本往返：data 的 JSON 可表性是格式边界（内存态非 JSON 载荷
  * 序列化即降——跨标签契约使然，ComfyUI localStorage+HTML 同口径）。
@@ -14,7 +16,7 @@ import { addEdge, addNode, hasEdgeBetween } from './graph';
 import { isReservedNode } from './subgraph-ports';
 import type { Point } from './viewport';
 
-/** 剪贴板格式版本（对外契约——增删字段必升版；解析只认当前版）。 */
+/** 剪贴板格式版本（对外契约——增删字段必升版；可选加性键除外，见头注）。 */
 export const CLIPBOARD_FORMAT_VERSION = 1;
 
 /** 连续粘贴的逐次偏移步长（图坐标 px；首次粘贴即偏移一档，不压原位叠放）。 */
@@ -31,10 +33,13 @@ export interface ClipboardNode {
   data: unknown;
 }
 
-/** 载荷边：集内边（两端点都在载荷节点集内才可能被复制出——集外边不带入）。 */
+/** 载荷边：集内边（两端点都在载荷节点集内才可能被复制出——集外边不带入）。
+ * data（票 15，可选加性）：边宿主载荷随复制/粘贴保留（住语义半边，JSON 文本
+ * 往返即深拷）；旧载荷无此键照读（粘贴结果 data=undefined）。 */
 export interface ClipboardEdge {
   from: { nodeId: string; portId: string };
   to: { nodeId: string; portId: string };
+  data?: Readonly<Record<string, unknown>>;
 }
 
 /** 剪贴板载荷（对外契约形）：origin=复制时选中集包围盒左上角（图坐标）
@@ -91,7 +96,11 @@ export function clipboardFromSelection(
     })),
     edges: graph.edges
       .filter((e) => ids.has(e.from.nodeId) && ids.has(e.to.nodeId))
-      .map((e) => ({ from: { ...e.from }, to: { ...e.to } })),
+      .map((e) => {
+        const edge: ClipboardEdge = { from: { ...e.from }, to: { ...e.to } };
+        if (e.data !== undefined) edge.data = e.data; // 票 15：无 data 不落键（旧形一致）
+        return edge;
+      }),
   };
 }
 
@@ -148,6 +157,7 @@ export function pasteClipboard(
     const toRef = { nodeId: to, portId: ce.to.portId };
     if (hasEdgeBetween(next, fromRef, toRef)) continue;
     const edge: CanvasEdge = { id: alloc.edgeId(next), from: fromRef, to: toRef };
+    if (ce.data !== undefined) edge.data = ce.data; // 票 15：边宿主载荷随粘贴复原
     edges.push(edge);
     next = addEdge(next, edge);
   }
@@ -201,6 +211,7 @@ function isOffset(n: Record<string, unknown>): boolean {
 function isEdge(raw: unknown): raw is ClipboardEdge {
   if (!isRecord(raw)) return false;
   const e = raw as Record<string, unknown>;
+  if (e.data !== undefined && !isRecord(e.data)) return false; // 票 15：可选边数据须对象
   return isRef(e.from) && isRef(e.to);
 }
 

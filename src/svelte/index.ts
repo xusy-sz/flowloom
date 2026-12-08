@@ -38,6 +38,7 @@ export { BUILTIN_COMMANDS, KEYBOARD_ZOOM_FACTOR, TAB_TRAVERSAL_CONDITION } from 
 export type { CanvasInput, CanvasInputKeyboard, CanvasInputPointer } from './input-props';
 export type { WidgetComponent, WidgetComponentProps } from './widgets';
 export type { NodeComponent, NodeContentProps } from './node-components';
+export type { EdgeComponent, EdgeComponentProps } from './edge-components';
 export type { NodeState } from './node-states';
 export type { FocusSet } from './focus-props';
 export type { CanvasLabels } from './labels';
