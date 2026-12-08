@@ -1,6 +1,7 @@
 /** UI 格式序列化 + 语义 hash（教义红线 4：双格式分离——语义+布局分键；布局不入语义 hash）。
- * 语义 hash 覆盖：节点 id/词表项/自由载荷 + 边连接 + 子图结构（票 10——子图是执行
- * 语义，转换=语义变更；组恒不参与——含子图容器内组）；不覆盖：x/y/宽高/视口/导航。 */
+ * 语义 hash 覆盖：节点 id/词表项/自由载荷 + 边连接 + 边 data（票 15，spec D2 语义
+ * 半边）+ 子图结构（票 10——子图是执行语义，转换=语义变更；组恒不参与——含子图
+ * 容器内组）；不覆盖：x/y/宽高/视口/导航。 */
 import type {
   CanvasEdge,
   CanvasGraphState,
@@ -52,10 +53,13 @@ function* allEdges(graph: CanvasGraphState): Generator<CanvasEdge> {
   }
 }
 
-/** 语义边投影：剥除 reroutes（视觉路径住布局半边——票 11 双格式分离）。
- * 「语义边=id/from/to」投影形单源（serialize 双向投影与 reroute.ts 末点摘除共用）。 */
+/** 语义边投影：剥除 reroutes（视觉路径住布局半边——票 11 双格式分离），保留
+ * data（票 15 边宿主载荷住语义半边——spec D2）。「语义边=id/from/to/[data]」投影形
+ * 单源（serialize 双向投影与 reroute.ts 末点摘除共用）；无 data 不落键（旧档/缺省
+ * 零形状变化，hash 与布局半边均不受扰动）。 */
 export function semanticEdge(e: CanvasEdge): CanvasEdge {
-  return { id: e.id, from: e.from, to: e.to };
+  const base = { id: e.id, from: e.from, to: e.to };
+  return e.data === undefined ? base : { ...base, data: e.data };
 }
 
 /** 边中继点→布局半边表（非空才入——无空数组噪声；id 全局唯一扁平无歧义）。 */
@@ -256,9 +260,7 @@ export function semanticHash(ui: CanvasUiFormat): string {
   const nodes = [...ui.semantic.nodes]
     .sort((a, b) => (a.id < b.id ? -1 : 1))
     .map((n) => [n.id, n.typeId, canonicalize(n.data)]);
-  const edges = [...ui.semantic.edges]
-    .sort((a, b) => (a.id < b.id ? -1 : 1))
-    .map((e) => [e.id, e.from.nodeId, e.from.portId, e.to.nodeId, e.to.portId]);
+  const edges = [...ui.semantic.edges].sort((a, b) => (a.id < b.id ? -1 : 1)).map(hashEdgeTuple);
   const subgraphs = [...(ui.semantic.subgraphs ?? [])]
     .sort((a, b) => (a.id < b.id ? -1 : 1))
     .map((s) => [
@@ -269,9 +271,7 @@ export function semanticHash(ui: CanvasUiFormat): string {
       ...[...s.nodes]
         .sort((a, b) => (a.id < b.id ? -1 : 1))
         .map((n) => [n.id, n.typeId, canonicalize(n.data)]),
-      ...[...s.edges]
-        .sort((a, b) => (a.id < b.id ? -1 : 1))
-        .map((e) => [e.id, e.from.nodeId, e.from.portId, e.to.nodeId, e.to.portId]),
+      ...[...s.edges].sort((a, b) => (a.id < b.id ? -1 : 1)).map(hashEdgeTuple),
     ]);
   return djb2(JSON.stringify({ nodes, edges, subgraphs }));
 }
@@ -280,6 +280,13 @@ function pickLayout(node: CanvasGraphState['nodes'][number]): LayoutEntry {
   const base = { x: node.x, y: node.y, width: node.width, height: node.height };
   // 折叠态投宿（票 26）：非空才入（reroute 噪声规避同款）——展开=无键。
   return node.collapsed === true ? { ...base, collapsed: true } : base;
+}
+
+/** 边 hash 元组（票 15）：连接身份 + 有 data 才附加规范化载荷——无 data 元组与
+ * 1.34.0 逐字相同（旧图 hash 恒定）；键序经 canonicalize 规范化（键序不扰动）。 */
+function hashEdgeTuple(e: CanvasEdge): unknown[] {
+  const base: unknown[] = [e.id, e.from.nodeId, e.from.portId, e.to.nodeId, e.to.portId];
+  return e.data === undefined ? base : [...base, canonicalize(e.data)];
 }
 
 /** 递归规范化 JSON 值：对象键排序（数组保序），使键序不扰动 hash。 */

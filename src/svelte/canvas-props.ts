@@ -6,6 +6,7 @@ import type { Snippet } from 'svelte';
 import type { CanvasController } from './controller';
 import type { BackgroundOptions } from './background-props';
 import type { ContextMenuItemsSource } from './context-menu';
+import type { EdgeComponent } from './edge-components';
 import type { FocusSet } from './focus-props';
 import type { CanvasInput } from './input-props';
 import type { CanvasLabels } from './labels';
@@ -32,6 +33,12 @@ export interface CanvasViewProps {
   /** 富内容节点组件注册位（typeId→组件，票 04）：词表 `chrome:'content'` 型的
    * 内容区由该组件填满（标题条仍由库渲染）；未注册=空内容区，不回退三段式。 */
   nodeComponents?: Record<string, NodeComponent>;
+  /** 自定义边内容单槽（票 15，spec §4.6/D2）：宿主返回 SVG 内容（标签/徽章/流动
+   * 画），渲染在每条边路径与箭头之后；路径/箭头/命中区与选中/悬停 data 钩子仍由
+   * 库负责。收 `{edge, selected, hovered, scale}`——单槽全边共用，宿主按
+   * `edge.data.kind` 自行分支（v1 不引入边类型注册表）。不传=零 DOM 零行为变化；
+   * 纯呈现旁挂：槽内容不进图数据/undo/序列化/semanticHash/导出。 */
+  edgeComponent?: EdgeComponent;
   /** 右键菜单 items 注入源（票 31）：getItems 回调为主+静态数组糖，库零预置项；未注入=opt-out 原生菜单。 */
   contextMenuItems?: ContextMenuItemsSource;
   /** 节点状态袋（票 33）：nodeId→{data,vars} 双轨透传落节点根（零 kernel/undo 污染）。 */

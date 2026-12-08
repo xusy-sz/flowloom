@@ -14,6 +14,7 @@ export * from './interaction';
 export * from './selection';
 export * from './selection-utils';
 export * from './edge-selection';
+export * from './edge-data';
 export * from './snap';
 export * from './snap-spacing';
 export * from './link';

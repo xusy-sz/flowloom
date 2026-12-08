@@ -225,7 +225,9 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   isEdgeLocked = (edgeId: string): boolean => this.edits.isEdgeLocked(edgeId);
 
   moveNode = (nodeId: string, x: number, y: number): void => this.edits.moveNode(nodeId, x, y);
-
+  /** 边宿主数据浅合并（票 15）：恰一张快照/未知与空 patch false——见 controller-types。 */
+  setEdgeData = (edgeId: string, patch: Readonly<Record<string, unknown>>): boolean =>
+    this.edits.setEdgeData(edgeId, patch);
   setNodeData = (nodeId: string, patch: Readonly<Record<string, unknown>>): void =>
     this.edits.setNodeData(nodeId, patch);
 
