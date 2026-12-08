@@ -290,6 +290,28 @@ describe('CanvasView 多选批量连线·连接柄（票 16）', () => {
     }
   });
 
+  it('柄不抢画布手势：边选中照常（边路径点击穿过柄层）', () => {
+    const f = mountBatchCanvas();
+    try {
+      f.controller.addEdge({
+        id: 'e1',
+        from: { nodeId: 's3', portId: 'out' },
+        to: { nodeId: 't', portId: 'in' },
+      });
+      flushSync();
+      select(f, ['s1', 's2']);
+      expect(handleOf(f)).not.toBeNull();
+      // s3.out(130,304)→t.in(400,44) 贝塞尔中点 (265,174)：路径命中半径内
+      firePointer(f.canvas, 'pointerdown', { button: 0, clientX: 265, clientY: 174 });
+      firePointer(f.canvas, 'pointerup', { clientX: 265, clientY: 174 });
+      flushSync();
+      expect(f.controller.getSelectedEdges().map((e) => e.id)).toEqual(['e1']);
+      expect(handleOf(f)).toBeNull(); // 节点选区被边选中替换，柄隐
+    } finally {
+      f.teardown();
+    }
+  });
+
   it('只读：柄不出现、拖动不建边', () => {
     const f = mountBatchCanvas({ readOnly: true });
     try {
