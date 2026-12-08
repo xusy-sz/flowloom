@@ -6,7 +6,9 @@
    * 13 focus/dim；50 a11y；51 校验单；52 边形状；53 跨线桥；56 导出环境发布；14 只读
    * 姿态（readOnly prop→controller 旁挂槽，画布根 data-fl-read-only；皆 props 贯入）；
    * 15 视口剔除（cull prop→cull.svelte.ts 派生面；挂载计数属性）；20 缩放档（lod prop→
-   * lod-view.svelte.ts 派生面；基准档+逐节点回全量集贯入节点/边渲染）。 */
+   * lod-view.svelte.ts 派生面；基准档+逐节点回全量集贯入节点/边渲染）。
+   * 19 世界坐标 overlay 槽（overlay/overlayInteractive 原样贯入 CanvasOverlay 内件：
+   * 宿主 Snippet 渲染在 .fl-world、节点之后；缺省零 DOM，纯呈现旁挂零图面影响）。 */
   import type { CanvasViewProps } from './canvas-props';
   import { focusActive } from './focus-props';
   import BreadcrumbBar from './BreadcrumbBar.svelte';
@@ -66,6 +68,8 @@
     cull,
     lod,
     lift,
+    overlay,
+    overlayInteractive,
   }: CanvasViewProps = $props();
   let root: HTMLDivElement | undefined = $state();
   /** 节点 DOM id 前缀（票 50 aria-activedescendant 引用面）：实例随机前缀保多画布文档级唯一。 */
@@ -294,7 +298,7 @@
         style:height="{rect.height}px"
       ></div>
     {/if}
-    <CanvasOverlay />
+    <CanvasOverlay {overlay} interactive={overlayInteractive} />
   </div>
   <LiftOverlay {liftView} prefix={liftPrefix} />
   {#if place.search !== undefined}
