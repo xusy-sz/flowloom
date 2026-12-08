@@ -12,6 +12,7 @@ import type {
   CanvasNode,
   CanvasSubgraph,
   NodeChrome,
+  NodeLowTier,
   NodeTypeDef,
   PortDef,
   WidgetDef,
@@ -162,6 +163,14 @@ export function nodeChrome(source: DefSource, node: CanvasNode): NodeChrome {
   return effectiveNodeDef(source.registry, source.subgraphs ?? [], node)?.chrome === 'content'
     ? 'content'
     : 'default';
+}
+
+/** 低配档形态解析（票 17，spec §4.16）：仅 chrome:'content' 型可声明
+ * lowTier:'content'——default 型声明按 'block'（槽只属于内容档）；未注册/保留型
+ * 合成 def 缺省 'block'（1.34.0 根零子树零变化）。渲染层低配分支与测试共用单源。 */
+export function nodeLowTier(source: DefSource, node: CanvasNode): NodeLowTier {
+  const def = effectiveNodeDef(source.registry, source.subgraphs ?? [], node);
+  return def?.chrome === 'content' && def.lowTier === 'content' ? 'content' : 'block';
 }
 
 /** 内容区尺寸（票 04）：标题条以下整块——渲染层内容组件 props 与 content 端口锚点
