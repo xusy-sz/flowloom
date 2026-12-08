@@ -1,5 +1,7 @@
-/** 选区交互机（票 04）：空白框选多选、Ctrl/Shift 点选增减、选中集整体拖动、
- * 点未选中节点先独选再单拖、Delete 删除选中集、Escape 清空选区。
+/** 选区交互机（票 04；票 13 增边选中）：空白框选多选、Ctrl/Shift 点选增减、选中集
+ * 整体拖动、点未选中节点先独选再单拖、Delete 删除选中集、Escape 清空选区。
+ * 票 13 增边集：点边=替换选中（节点清空）、Ctrl/Shift 点边=增减选且保留节点选区
+ * （共存）、点空白/Esc 同时清节点与边；框选仍只选节点（v1 不含边键盘遍历）。
  * 纯 reducer over 抽象输入事件（引擎无关红线；视口机 interaction.ts 的姊妹机——
  * 交互机族住 kernel，DOM 事件归一化仍只在渲染层一处）。
  * 票 08 增拖动吸附：world.snap 注入渲染层剔除后的候选场，拖动帧在写图前把
@@ -14,26 +16,34 @@
 import type {
   CanvasGraphState,
   CanvasGroup,
-  CanvasNode,
   CanvasSubgraph,
   CanvasViewport,
+  EdgeShape,
   KernelInputEvent,
 } from './types';
 import type { NodeRegistry } from './registry';
 import type { DuplicateResult } from './duplicate';
-import { deletableIds, type NodeLocks } from './locks';
+import type { NodeLocks } from './locks';
 import { hitTestGroup, hitTestNode, hitTestPort, nodesIntersectingRect } from './hittest';
-import { removeNodes } from './graph';
 import { hittableNodes } from './group-collapse';
-import { screenToGraph, type Point } from './viewport';
-import type { Rect } from './geometry';
+import {
+  deleteSelectionResult,
+  escapeResult,
+  hitTestSelectableEdge,
+  selectEdgeSelection,
+} from './edge-selection';
+import { boxRect } from './selection-utils';
 import type { SnapArena, SnapGuide } from './snap';
 import { dragMove, type DragStep } from './selection-drag';
+import { screenToGraph, type Point } from './viewport';
 
 /** DOM button 语义：0=左键（选区手势专用键）。 */
 const LEFT_BUTTON = 0;
 const ESCAPE_KEY = 'Escape';
 const DELETE_KEY = 'Delete';
+
+/** 空边集常量（缺省读面单点；机产出恒带 edges，既有字面量可缺省）。 */
+const EMPTY_EDGES: ReadonlySet<string> = new Set<string>();
 
 /** 活动手势：框选（两点图坐标+增选并集基底）或选区拖动（最近图坐标+拖动 id 集）。
  * drag.duplicate=true=Alt 按下时已克隆起手（票 03）：拖动的是副本、原节点留在原地；
@@ -53,15 +63,18 @@ export type SelectionGesture =
       correction?: Point;
     };
 
-/** 选区机状态：选中节点 id 集（M1 平面集；三层 scope 形留 M2 子图位）+在途手势。 */
+/** 选区机状态：选中节点 id 集（M1 平面集；三层 scope 形留 M2 子图位）+边选中集
+ * （票 13）+在途手势。edges 为机产出恒有字段；既有宿主/测试字面量可缺省（缺省
+ * 读面按空集——加性兼容，getSelectionState 的边集消费方统一用 `?? EMPTY_EDGES`）。 */
 export interface SelectionMachineState {
   selected: ReadonlySet<string>;
+  edges?: ReadonlySet<string>;
   gesture: SelectionGesture;
 }
 
-/** 初始态：空选区、无在途手势。 */
+/** 初始态：空节点/边选区、无在途手势。 */
 export function initialSelectionMachineState(): SelectionMachineState {
-  return { selected: new Set(), gesture: { kind: 'idle' } };
+  return { selected: new Set(), edges: new Set(), gesture: { kind: 'idle' } };
 }
 
 /** reducer 结果：新状态 + 本事件图效果（无效果时与传入同引用）+ 手势完成信号
@@ -87,6 +100,9 @@ export interface SelectionWorld {
   subgraphs?: readonly CanvasSubgraph[];
   locks?: NodeLocks;
   readOnly?: boolean;
+  /** 边形状全局缺省（票 13 增：边路径命中跟形状连带——与 reroute 机同一几何源；
+   * 缺省 undefined='bezier' 零行为变化）。 */
+  edgeShape?: EdgeShape;
   /** Alt 拖拽复制计划（票 03：门面注入零偏移克隆闭包——kernel 仍纯，分配器在门面）。
    * 缺省=不识别 Alt 复制（既有拖动语义零变化）。 */
   duplicate?: (graph: CanvasGraphState, selected: ReadonlySet<string>) => DuplicateResult;
@@ -116,65 +132,13 @@ export function reduceSelectionEvent(
   }
 }
 
-/** 图回退/重做后的选区修剪：剔除已不存在的 id 并终止在途手势（选区恒 ⊆ 图节点集）。 */
-export function pruneSelection(
-  state: SelectionMachineState,
-  graph: CanvasGraphState,
-): SelectionMachineState {
-  const alive = [...state.selected].filter((id) => graph.nodes.some((n) => n.id === id));
-  const selected = alive.length === state.selected.size ? state.selected : new Set<string>(alive);
-  if (selected === state.selected && state.gesture.kind === 'idle') return state;
-  return { selected, gesture: { kind: 'idle' } };
-}
+/** 图回退/重做后的选区修剪：剔除已不存在的节点与边并终止在途手势（选区恒 ⊆ 图）；
+ * 实现体住 edge-selection（票 13 双集，本处保留既有导出面）。 */
+export { pruneSelectionState as pruneSelection } from './edge-selection';
 
-/** 选区 id 集→节点对象投影（票 44 宿主便捷面单源）：图序保形（与点选次序无关）、
- * 节点对象同引用（图不可变值语义——未变节点恒同对象，store 面去抖依据）；空集
- * 空数组。controller.getSelectedNodes 与 selection store 两消费方同实现。 */
-export function selectedNodes(
-  graph: CanvasGraphState,
-  selected: ReadonlySet<string>,
-): CanvasNode[] {
-  return graph.nodes.filter((node) => selected.has(node.id));
-}
-
-/** 图序末位选中锚点（票 50 遍历/aria-activedescendant/Enter 激活面的单源锚）：
- * 选中集在 graph.nodes 序中的最后一个（与点选次序无关）；空选区/空图 undefined。
- * 多选「只指一个」的已知边界以此锚定（票 47 裁 2）。泛型签名：消费面既喂
- * CanvasNode[]（命令/激活）也喂结构面 {id}[]（labels 引用面）。 */
-export function selectionAnchor<T extends { id: string }>(
-  nodes: readonly T[],
-  selected: ReadonlySet<string>,
-): T | undefined {
-  let anchor: T | undefined;
-  for (const node of nodes) if (selected.has(node.id)) anchor = node;
-  return anchor;
-}
-
-/** 键盘遍历改选区（票 50，Tab/Shift+Tab 命令执行体的 kernel 纯函数）：无选区=
- * 图序首（step=1）/末（step=-1）；有选区=自锚点（图序末位选中）步进一位替换单选
- * ——多选收窄为步进落点（锚点语义见 selectionAnchor），图序循环 wrap（末位后回
- * 首位）。空图 undefined（命令 no-op）；图序=graph.nodes 序（确定稳定，票 47 裁 2）。 */
-export function traverseSelection(
-  nodes: readonly CanvasNode[],
-  selected: ReadonlySet<string>,
-  step: 1 | -1,
-): ReadonlySet<string> | undefined {
-  if (nodes.length === 0) return undefined;
-  const anchor = selectionAnchor(nodes, selected);
-  if (anchor === undefined) return new Set([nodes[step === 1 ? 0 : nodes.length - 1]!.id]);
-  const index = (nodes.indexOf(anchor) + step + nodes.length) % nodes.length;
-  return new Set([nodes[index]!.id]);
-}
-
-/** 两点→规范矩形（左上角+正宽高）；与渲染共用同一几何源（单一几何源先例同 nodeSize）。 */
-export function boxRect(gesture: Extract<SelectionGesture, { kind: 'box' }>): Rect {
-  return {
-    x: Math.min(gesture.anchor.x, gesture.current.x),
-    y: Math.min(gesture.anchor.y, gesture.current.y),
-    width: Math.abs(gesture.anchor.x - gesture.current.x),
-    height: Math.abs(gesture.anchor.y - gesture.current.y),
-  };
-}
+/** 选区投影/锚点/遍历/框选矩形工具（票 13 抽件守 400 行，见 selection-utils）——
+ * 既有导出面自本模块再导出，消费方引用不断。 */
+export * from './selection-utils';
 
 /** 无变化返回：state/graph 原引用 + 不 commit（订阅去抖依据）。 */
 function noOp(state: SelectionMachineState, graph: CanvasGraphState): SelectionMachineResult {
@@ -204,16 +168,24 @@ function pointerDown(
     hitId: hitTestNode(viewport, world, hittableNodes(graph), event)?.id,
   };
   if (spot.hitId !== undefined) return downOnNode(state, world, spot, spot.hitId);
-  // 只读（票 14）：端口点外半圈在节点矩形外——按压仍落该节点（连线机不起手势后
-  // 端口按压的选区语义=照常选中节点，不当空白清选区）
-  const port = world.readOnly
-    ? hitTestPort(
-        viewport,
-        { registry: world.registry, nodes: hittableNodes(graph), subgraphs: world.subgraphs },
-        event,
-      )
-    : undefined;
-  if (port !== undefined) return downOnNode(state, world, spot, port.nodeId);
+  // 端口热区（票 13 起恒测，不只只读）：只读=落该节点（票 14 语义）；可编辑但连线
+  // 机未消费（锁定/不可起线）=既有空白面——端口外半圈不落边选中（边从端口锚点起画）。
+  const port = hitTestPort(
+    viewport,
+    { registry: world.registry, nodes: hittableNodes(graph), subgraphs: world.subgraphs },
+    event,
+  );
+  if (port !== undefined) {
+    if (world.readOnly) return downOnNode(state, world, spot, port.nodeId);
+  } else {
+    // 边路径（票 13）：节点/端口之后、组框之前（与 resolveContextHit 层叠序同构）；
+    // 迁移单源=selectEdgeSelection（与宿主 selectEdge 同一函数，已选中=no-op）
+    const edgeId = hitTestSelectableEdge(world, event);
+    if (edgeId !== undefined) {
+      const next = selectEdgeSelection(state, graph, edgeId, spot.additive);
+      return next === undefined ? noOp(state, graph) : { state: next, graph, commit: false };
+    }
+  }
   const group = hitTestGroup(viewport, graph.groups, event);
   if (group !== undefined) return downOnGroup(state, world, spot, group);
   return downOnEmpty(state, graph, spot);
@@ -233,16 +205,28 @@ function downOnGroup(
   if (spot.additive) {
     const next = new Set(state.selected);
     for (const id of group.memberIds) next.add(id);
-    return { state: { selected: next, gesture: { kind: 'idle' } }, graph, commit: false };
+    return {
+      state: { ...state, selected: next, gesture: { kind: 'idle' } },
+      graph,
+      commit: false,
+    };
   }
   const selected = new Set(group.memberIds);
   if (world.readOnly)
-    return { state: { selected, gesture: { kind: 'idle' } }, graph, commit: false };
+    return {
+      state: { selected, edges: EMPTY_EDGES, gesture: { kind: 'idle' } },
+      graph,
+      commit: false,
+    };
   if (group.memberIds.every((id) => state.selected.has(id))) {
     const duplicated = duplicateAtDown(world, state.selected, spot);
     if (duplicated !== undefined) return duplicated;
   }
-  return { state: { selected, gesture: dragAt(spot, selected) }, graph, commit: false };
+  return {
+    state: { selected, edges: EMPTY_EDGES, gesture: dragAt(spot, selected) },
+    graph,
+    commit: false,
+  };
 }
 
 /** 点节点：增选键=切换成员（不起拖）；普通=未选中先独选、已选中保留整集——均起拖动。
@@ -259,16 +243,28 @@ function downOnNode(
     const next = new Set(state.selected);
     if (next.has(nodeId)) next.delete(nodeId);
     else next.add(nodeId);
-    return { state: { selected: next, gesture: { kind: 'idle' } }, graph, commit: false };
+    return {
+      state: { ...state, selected: next, gesture: { kind: 'idle' } },
+      graph,
+      commit: false,
+    };
   }
   const selected = state.selected.has(nodeId) ? state.selected : new Set([nodeId]);
   if (world.readOnly)
-    return { state: { selected, gesture: { kind: 'idle' } }, graph, commit: false };
+    return {
+      state: { selected, edges: EMPTY_EDGES, gesture: { kind: 'idle' } },
+      graph,
+      commit: false,
+    };
   if (state.selected.has(nodeId)) {
     const duplicated = duplicateAtDown(world, state.selected, spot);
     if (duplicated !== undefined) return duplicated;
   }
-  return { state: { selected, gesture: dragAt(spot, selected) }, graph, commit: false };
+  return {
+    state: { selected, edges: EMPTY_EDGES, gesture: dragAt(spot, selected) },
+    graph,
+    commit: false,
+  };
 }
 
 /** Alt 复制起手（票 03）：门面计划零偏移克隆整选区，拖动 id 换成副本 id；
@@ -282,7 +278,11 @@ function duplicateAtDown(
   const result = world.duplicate(world.graph, selected);
   if (result.newIds.size === 0) return undefined;
   return {
-    state: { selected: result.newIds, gesture: dragAt(spot, result.newIds, true) },
+    state: {
+      selected: result.newIds,
+      edges: EMPTY_EDGES,
+      gesture: dragAt(spot, result.newIds, true),
+    },
     graph: result.graph,
     commit: false,
   };
@@ -295,7 +295,8 @@ function dragAt(spot: DownSpot, ids: ReadonlySet<string>, duplicate = false): Se
     : { kind: 'drag', last: spot.point, ids };
 }
 
-/** 点空白：普通=即清现选（单击空白=清场），增选键=现选保留为并集基底；均起框选。 */
+/** 点空白：普通=即清现选（单击空白=清场，节点与边双清），增选键=现选保留为并集
+ * 基底（边集照旧保留——框选只改节点集）；均起框选。 */
 function downOnEmpty(
   state: SelectionMachineState,
   graph: CanvasGraphState,
@@ -305,6 +306,7 @@ function downOnEmpty(
   return {
     state: {
       selected: base,
+      edges: spot.additive ? state.edges : EMPTY_EDGES,
       gesture: { kind: 'box', anchor: spot.point, current: spot.point, base },
     },
     graph,
@@ -347,51 +349,21 @@ function pointerUp(state: SelectionMachineState, world: SelectionWorld): Selecti
     for (const node of nodesIntersectingRect(world, hittableNodes(graph), boxRect(gesture))) {
       selected.add(node.id);
     }
-    return { state: { selected, gesture: { kind: 'idle' } }, graph, commit: false };
+    return { state: { ...state, selected, gesture: { kind: 'idle' } }, graph, commit: false };
   }
   return noOp(state, graph);
 }
 
-/** Delete（票 36 起经结构面锁过滤）：可删者=选中集 ∖ 锁定者 ∖ 冻结边可编辑端
- * （整条冻结含改可编辑端——删端点=改边）。混合选区=过滤删除、存活者保选；
- * 全拦=整单 no-op（状态图零变化零 commit——被拦路径快照根本没有，撤销面自动
- * 消解）。无锁=既有全删语义零迁移。 */
+/** Delete（票 36 起经结构面锁过滤；票 13 同删节点与边）：混合选区一次图改写、
+ * 恰一张 commit，单源住 edge-selection（deleteSelectionResult）；Escape 双清同委托
+ * （escapeResult）。只读：Delete 忽略——选区是交互态，擦除是图写。 */
 function keyDown(
   state: SelectionMachineState,
   world: SelectionWorld,
   key: string,
 ): SelectionMachineResult {
   const graph = world.graph;
-  if (key === ESCAPE_KEY) return escapeGesture(state, graph);
-  if (key === DELETE_KEY && world.readOnly) return noOp(state, graph); // 只读：Delete 忽略
-  if (key === DELETE_KEY && state.selected.size > 0) {
-    const doomed = deletableIds(world.locks, graph, state.selected);
-    if (doomed.size === 0) return noOp(state, graph);
-    const selected = new Set(state.selected);
-    for (const id of doomed) selected.delete(id);
-    return {
-      state: { selected, gesture: { kind: 'idle' } },
-      graph: removeNodes(graph, doomed),
-      commit: true,
-    };
-  }
-  return noOp(state, graph);
-}
-
-/** Escape：终止在途手势（拖动半程位移仍 commit——快照队列 current 停在拖前，
- * 不 commit 会让下一次 undo 跳档）并清空选区（票面语义，含框选中止）。 */
-function escapeGesture(
-  state: SelectionMachineState,
-  graph: CanvasGraphState,
-): SelectionMachineResult {
-  if (state.gesture.kind === 'idle' && state.selected.size === 0) {
-    return noOp(state, graph);
-  }
-  const commit = state.gesture.kind === 'drag';
-  return {
-    state: { selected: new Set<string>(), gesture: { kind: 'idle' } },
-    graph,
-    commit,
-    guides: [],
-  };
+  if (key === ESCAPE_KEY) return escapeResult(state, graph);
+  if (key !== DELETE_KEY || world.readOnly) return noOp(state, graph);
+  return deleteSelectionResult(state, graph, world.locks);
 }

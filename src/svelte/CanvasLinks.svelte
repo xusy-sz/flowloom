@@ -32,6 +32,8 @@
     linkGesture,
     rerouteGesture,
     selected,
+    edgeSelection,
+    hoveredEdge,
     scale = 1,
     edgeShape,
     edgeJump = false,
@@ -45,6 +47,10 @@
     linkGesture: LinkGesture;
     rerouteGesture: RerouteGesture;
     selected: ReadonlySet<string>;
+    /** 边选中集（票 13）：逐边自查落 data-fl-edge-selected（库零内建颜色，token 供色）。 */
+    edgeSelection?: ReadonlySet<string>;
+    /** 悬停边 id（票 13）：pointer-move 内核命中经渲染层内部缝贯入，落 data-fl-edge-hover。 */
+    hoveredEdge?: string;
     /** 镜头缩放（票 35）：箭头屏幕恒定补偿（11/scale 世界长）；缺省 1。 */
     scale?: number;
     /** 边形状全局缺省（票 52）：词表 per-type 覆盖优先；缺省 'bezier'。 */
@@ -97,6 +103,8 @@
       data-fl-edge={view.id}
       data-fl-focus={focusMark(focus?.edges, view.id)}
       data-fl-dim={focusMark(focus?.dim?.edges, view.id)}
+      data-fl-edge-selected={edgeSelection?.has(view.id) ? '' : undefined}
+      data-fl-edge-hover={hoveredEdge === view.id ? '' : undefined}
       class:fl-edge-highlighted={view.highlighted}
       style:--fl-link-own={typeColorVar('link', view.typeId)}
       vector-effect="non-scaling-stroke"
@@ -111,6 +119,8 @@
         data-fl-arrow={view.id}
         data-fl-focus={focusMark(focus?.edges, view.id)}
         data-fl-dim={focusMark(focus?.dim?.edges, view.id)}
+        data-fl-edge-selected={edgeSelection?.has(view.id) ? '' : undefined}
+        data-fl-edge-hover={hoveredEdge === view.id ? '' : undefined}
         class:fl-edge-highlighted={view.highlighted}
         d={view.arrow}
         style:--fl-link-own={typeColorVar('link', view.typeId)}
@@ -167,6 +177,21 @@
   .fl-edges path.fl-edge-highlighted {
     stroke: var(--fl-selection, #2563eb);
     stroke-width: 4;
+  }
+  /* 边悬停/选中（票 13）：零内建颜色——token 带浅色回退、宿主可覆写；选中后置
+   * 压过悬停与邻接高亮（同特异性后行胜），箭头同链跟色。 */
+  .fl-edges path[data-fl-edge-hover] {
+    stroke: var(--fl-edge-hover, #94a3b8);
+  }
+  .fl-edges path[data-fl-edge-selected] {
+    stroke: var(--fl-edge-selected, #2563eb);
+    stroke-width: 4;
+  }
+  .fl-edges path.fl-arrow[data-fl-edge-hover] {
+    fill: var(--fl-edge-hover, #94a3b8);
+  }
+  .fl-edges path.fl-arrow[data-fl-edge-selected] {
+    fill: var(--fl-edge-selected, #2563eb);
   }
   /* to 端箭头（票 35）：实心三角屏恒定 11px（几何面已按镜头 1/scale 补偿）；色走
    * 边的类型色同链（inline 间接同款）——类型色/中性缺省自动跟随；选中邻接随高亮

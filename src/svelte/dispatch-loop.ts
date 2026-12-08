@@ -13,6 +13,7 @@
  * 票 14 增只读姿态：readOnly 镜像喂三机世界（readOnly 纯函数参数），reroute 机
  * consumed 信号阻断下传选区机；翻转收场 settleReadOnly 零自身通知（归 controller）。 */
 import type {
+  CanvasEdge,
   CanvasGraphState,
   CanvasViewport,
   ConnectionRules,
@@ -46,8 +47,11 @@ import {
   resolveConnectionRules,
   resolveContextHit,
   resolveNodeLocks,
+  selectEdgeSelection,
+  selectedEdges,
 } from '../kernel/index';
 import { panOccupied } from './dispatch-guard';
+import { ContextMenuObserver } from './dispatch-context';
 import { applySelectionEvent as dispatchSelection } from './selection-dispatch';
 import {
   resolveInputPointer,
@@ -78,7 +82,7 @@ export interface DispatchHost {
   notify(): void;
 }
 
-const ESCAPE_KEY = 'Escape';
+const EMPTY_EDGES: ReadonlySet<string> = new Set<string>(); // 空边集（票 13 读面缺省）
 
 /** 派发前后对照快照（票 04 自 dispatch 抽出守复杂度红线）：六引用任一变化即通知。 */
 interface DispatchSnapshot {
@@ -96,8 +100,8 @@ export class DispatchLoop {
   linkState: LinkMachineState = initialLinkMachineState();
   rerouteState: RerouteMachineState = initialRerouteMachineState();
   viewport: CanvasViewport;
-  /** 右键菜单开面态（票 31 旁挂位——渲染层经 getContextMenuState 观察）。 */
-  contextMenu: ContextMenuOpen | undefined;
+  /** 右键菜单旁挂观察（票 31；票 13 抽件守 400 行——开面态/旁路路由归 dispatch-context）。 */
+  readonly context: ContextMenuObserver;
   /** 结构面锁单解析形（票 36 旁边声明）：连线/选区机喂机世界与命令面共读；
    * reroute 机不消费（拐点=布局半边照旧）。setNodeLocks 单点写入，零通知零快照。 */
   locks: NodeLocks | undefined;
@@ -125,6 +129,23 @@ export class DispatchLoop {
     private readonly host: DispatchHost,
   ) {
     this.viewport = initialViewport;
+    this.context = new ContextMenuObserver({
+      view: () => this.host.view(),
+      viewport: () => this.viewport,
+      world: (view) => this.machineWorld(view),
+      machine: () => this.machineState,
+      selection: () => this.selectionState,
+      link: () => this.linkState,
+      reroute: () => this.rerouteState,
+      applySelection: (event) =>
+        this.applySelectionEvent(event, this.machineState, this.machineState),
+      notify: () => this.host.notify(),
+    });
+  }
+
+  /** 右键菜单开面态（getContextMenuState 观察读；undefined=未开）。 */
+  get contextMenu(): ContextMenuOpen | undefined {
+    return this.context.state;
   }
 
   /** 锁单写入（两形归一；undefined/空形状=无锁 opt-out——交互零变化基线）。 */
@@ -155,6 +176,20 @@ export class DispatchLoop {
     return resolveContextHit(this.viewport, this.machineWorld(this.host.view()), { x, y });
   }
 
+  /** 边选中查询（票 13）：图序投影（图序非点选序、边对象同引用；空集空数组）。 */
+  getSelectedEdges(): CanvasEdge[] {
+    return selectedEdges(this.host.view(), this.selectionState.edges ?? EMPTY_EDGES);
+  }
+
+  /** 程序化边选中（票 13）：迁移单源 selectEdgeSelection——未知/无变化 false（零通知）；恒零图变零快照。 */
+  selectEdge(edgeId: string, additive = false): boolean {
+    const next = selectEdgeSelection(this.selectionState, this.host.view(), edgeId, additive);
+    if (next === undefined) return false;
+    this.selectionState = next;
+    this.host.notify();
+    return true;
+  }
+
   /** 静默落镜头（导航复原/适配路——通知归导航收口一次发）。 */
   setViewportSilent(viewport: CanvasViewport): void {
     this.viewport = viewport;
@@ -173,11 +208,11 @@ export class DispatchLoop {
     } else if (selection.gesture.kind === 'box') {
       this.selectionState = { ...selection, gesture: { kind: 'idle' } };
     }
-    if (this.rerouteState.gesture.kind === 'drag') this.settleReroute();
+    if (this.rerouteState.gesture.kind !== 'idle') this.settleReroute();
     if (this.linkState.gesture.kind === 'drag') {
       this.linkState = { ...this.linkState, gesture: { kind: 'idle' } };
     }
-    this.contextMenu = undefined;
+    this.context.state = undefined;
   }
 
   /** reroute 收场（松手语义单源=既有 pointer-up 分支：新插留点/抓点未动删点/
@@ -200,7 +235,7 @@ export class DispatchLoop {
    * 菜单开着时后者归关菜单（不清选区）。缩放锁定（票 04）在旁路后拦 wheel：滚轮/
    * 捏合不进视口机（零视口变化零通知），平移/框选/节点定位照旧。 */
   dispatch(event: KernelInputEvent): void {
-    if (this.routeBypass(event)) return;
+    if (this.context.route(event)) return;
     if (this.zoomBlocked(event)) return;
     const before = this.snapshot();
     const viewResult = reduceViewportEvent(
@@ -252,14 +287,26 @@ export class DispatchLoop {
     prevMachine: ViewportMachineState,
     nextMachine: ViewportMachineState,
   ): boolean {
-    const active = this.rerouteState.gesture.kind === 'drag';
-    if (panOccupied(event, prevMachine, nextMachine)) return active;
+    const before = this.rerouteState.gesture.kind;
+    if (panOccupied(event, prevMachine, nextMachine)) return before !== 'idle';
     const view = this.host.view();
     const result = reduceRerouteEvent(this.rerouteState, this.machineWorld(view), event);
+    const after = result.state.gesture.kind;
     this.rerouteState = result.state;
     if (result.graph !== view) this.host.writeView(result.graph);
     if (result.commit) this.host.commit();
-    return active || result.consumed === true || this.rerouteState.gesture.kind === 'drag';
+    if (before === 'pending' && after === 'drag') this.cancelBoxSelection();
+    // pending 的按下/未越阈移动/松开不消费——选区机需同一下完成边选中/收场（票 13）；
+    // pending 期 Escape 仍归本机（清手势，零图变）。
+    if (before === 'pending' && event.type === 'key-down') return true;
+    return result.consumed === true || after === 'drag' || before === 'drag';
+  }
+
+  /** pending 越阈转 drag：选区机若因未注册回退边按压起了框选，立即收场（拖点期间
+   * 不滞留框选手势；可选中边的选区机手势本就 idle——票 13）。 */
+  private cancelBoxSelection(): void {
+    if (this.selectionState.gesture.kind !== 'box') return;
+    this.selectionState = { ...this.selectionState, gesture: { kind: 'idle' } };
   }
 
   /** 喂机世界（连线机/reroute 机共用的容器视图投影——同形单点；类型标注
@@ -302,6 +349,8 @@ export class DispatchLoop {
     return active || this.linkState.gesture.kind === 'drag';
   }
 
+  // ---------- 选区机派发与 pending 收场（票 13） ----------
+
   /** 选区机派发（票 08 委托 selection-dispatch.ts——世界装配/参考线写入同批落账）：
    * 镜头手势占用指针时不喂；图效果按手势级快照粒度（容器写回逐帧、commit 一张）。 */
   private applySelectionEvent(
@@ -310,12 +359,18 @@ export class DispatchLoop {
     nextMachine: ViewportMachineState,
   ): void {
     this.selectionState = dispatchSelection(
-      { host: this.host, viewport: this.viewport, locks: this.locks, readOnly: this.readOnly },
+      {
+        host: this.host,
+        viewport: this.viewport,
+        locks: this.locks,
+        readOnly: this.readOnly,
+        edgeShape: this.edgeShape,
+      },
       { state: this.selectionState, event, prevMachine, nextMachine },
     );
   }
 
-  // ---------- 缩放锁定 / 右键菜单旁挂位（票 04/31——四机之外，环持有的观察消费） ----------
+  // ---------- 缩放锁定（票 04——四机之外的观察消费） ----------
 
   /** 缩放锁定拦截（票 04）：wheel（含触控板捏合的 ctrl+wheel）不进视口机；其余
    * 事件不受锁定影响（平移/框选/节点定位不经 wheel）。 */
@@ -323,69 +378,8 @@ export class DispatchLoop {
     return this.zoomLocked && event.type === 'wheel';
   }
 
-  /** 旁路路由（票 31）：contextmenu 归菜单观察处置；菜单开面期 Escape 归关菜单
-   * （不清选区——Windows 习惯，ComfyUI 缺 Esc 的补位）。返回是否已终局处置。 */
-  private routeBypass(event: KernelInputEvent): boolean {
-    if (event.type === 'contextmenu') {
-      this.handleContextMenu(event);
-      return true;
-    }
-    if (event.type === 'key-down' && event.key === ESCAPE_KEY && this.contextMenu !== undefined) {
-      this.closeContextMenu();
-      return true;
-    }
-    return false;
-  }
-
-  /** 菜单开面收场（渲染层关闭交互的外点/Esc/点项终局都汇此单点；未开 no-op）。 */
+  /** 菜单开面收场（票 31 渲染层汇点——实现归 dispatch-context，未开 no-op）。 */
   closeContextMenu(): void {
-    if (this.contextMenu === undefined) return;
-    this.contextMenu = undefined;
-    this.host.notify();
-  }
-
-  /** contextmenu 观察（让位两吞→命中解析→Windows 改选→开面；不改图零快照）。 */
-  private handleContextMenu(event: Extract<KernelInputEvent, { type: 'contextmenu' }>): void {
-    if (this.menuYielded()) return;
-    const hit = resolveContextHit(this.viewport, this.machineWorld(this.host.view()), event);
-    this.reselectForContext(event, hit);
-    this.contextMenu = { hit, screen: { x: event.x, y: event.y } };
-    this.host.notify();
-  }
-
-  /** 让位两吞（票 31 件 4）：四机手势在途（gesture.kind!=='idle'——对齐 ComfyUI
-   * 拖动不弹）+空格平移态（票 21 panYield 同款姿态）。 */
-  private menuYielded(): boolean {
-    return (
-      this.machineState.panning ||
-      this.machineState.spaceDown ||
-      this.selectionState.gesture.kind !== 'idle' ||
-      this.linkState.gesture.kind !== 'idle' ||
-      this.rerouteState.gesture.kind !== 'idle'
-    );
-  }
-
-  /** 右键改选 Windows 规则（票 31 件 5，票 27 追加裁定）：命中节点/端口且在选区
-   * 外→喂既有 select 面一次左键点选（按下+松开一对——松开收拖动手势；同坐标同
-   * 几何源必中同一节点，端口锚点在节点矩形内）；命中空白/边/reroute/组框不动
-   * 选区（背景菜单形——菜单目标走命中载荷与选区解耦）。无位移零快照（commit 同
-   * 引用被忽略）、零 semanticHash 扰动——选区=交互态。增选修饰随事件（ctrl 右键
-   * =并入，与左键同语义）。 */
-  private reselectForContext(
-    event: Extract<KernelInputEvent, { type: 'contextmenu' }>,
-    hit: ContextHit,
-  ): void {
-    if (hit.kind !== 'node' && hit.kind !== 'port') return;
-    if (this.selectionState.selected.has(hit.nodeId)) return; // 命中在选区内=保选不动
-    this.applySelectionEvent(
-      { type: 'pointer-down', x: event.x, y: event.y, button: 0, modifiers: event.modifiers },
-      this.machineState,
-      this.machineState,
-    );
-    this.applySelectionEvent(
-      { type: 'pointer-up', x: event.x, y: event.y, modifiers: event.modifiers },
-      this.machineState,
-      this.machineState,
-    );
+    this.context.close();
   }
 }

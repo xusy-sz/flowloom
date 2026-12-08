@@ -43,7 +43,9 @@ function hostOwnsPlainEscape(controller: CanvasController): boolean {
  * repeat 只消费不执行（出口键防抖）；返回 true=本层已消费。 */
 function handlePlainEscapeLayer(e: KeyboardEvent, controller: CanvasController): boolean {
   if (canvasGestureActive(controller)) return false;
-  if (controller.getSelectionState().selected.size > 0) return false;
+  // 选区非空（节点或边，票 13 双集）→既有清选区路；都空才向前出口
+  const selection = controller.getSelectionState();
+  if (selection.selected.size > 0 || (selection.edges?.size ?? 0) > 0) return false;
   e.preventDefault();
   if (!e.repeat) controller.commands.executeCommand(BUILTIN_COMMANDS.exitCanvas);
   return true;
