@@ -41,6 +41,7 @@ export type { CanvasLabels } from './labels';
 export type { LodOptions, LodProp } from './lod-props';
 export type { LiftOptions, LiftProp } from './lift-props';
 export type { CullOptions } from './canvas-props';
+export type { SnapGuide, SnapOptions } from '../kernel/index';
 export type { ExportImageOptions, ExportPngOptions, ExportTheme } from './export-image';
 export type {
   AnimatedApplyOptions,

@@ -30,6 +30,8 @@ import type {
   PortHit,
   RerouteMachineState,
   SelectionMachineState,
+  SnapArena,
+  SnapGuide,
   ViewportLimits,
   ViewportMachineState,
 } from '../kernel/index';
@@ -67,6 +69,11 @@ export interface DispatchHost {
   /** Alt 拖拽复制计划（票 03：门面协作者注入零偏移克隆闭包——本环只透传，不改图
    * 不提交；副本图/新集由选区机结果统一写回，快照仍归松手一张）。 */
   duplicate?(graph: CanvasGraphState, selected: ReadonlySet<string>): DuplicateResult;
+  /** 吸附候选场（票 08）：协作者按视口剔除+排除移动 id；关档 undefined。
+   * 只在 pointer-move 拖动帧取（手势 id 已定型——组拖动/多选并集同源）。 */
+  snapArena(movingIds: ReadonlySet<string>): SnapArena | undefined;
+  /** 拖动帧参考线写入（票 08，渲染层内部缝——CanvasView 读取渲染世界坐标线）。 */
+  setSnapGuides(guides: readonly SnapGuide[]): void;
   /** 有变化时的订阅通知（无变化零通知——去抖契约）。 */
   notify(): void;
 }
@@ -144,6 +151,7 @@ export class DispatchLoop {
    * reroute 新插点保留）；连线手势直接中止（全程零写入）；框选取消（选区不变）；
    * 右键菜单静默关闭。通知归 controller.setReadOnly 合并一次发（本方法零通知）。 */
   settleReadOnly(): void {
+    this.host.setSnapGuides([]); // 票 08：收场清参考线（手势随结束一并消）
     const selection = this.selectionState;
     if (selection.gesture.kind === 'drag') {
       this.selectionState = { ...selection, gesture: { kind: 'idle' } };
@@ -265,14 +273,21 @@ export class DispatchLoop {
 
   /** 选区机派发：镜头手势占用指针时不喂（panOccupied 单点守卫——多键交错不串结算，
    * 其余松开照喂防空格中途按下滞留手势）。图效果按手势级快照粒度落账：容器写回
-   * （含级联 prune）逐帧进行；commit=true 恰 commit 一张快照（否则暂存不入队）。 */
+   * （含级联 prune）逐帧进行；commit=true 恰 commit 一张快照（否则暂存不入队）。
+   * 票 08：拖动帧先取候选场喂 world.snap，结果参考线写回协作者槽（与图同批通知）。 */
   private applySelectionEvent(
     event: KernelInputEvent,
     prevMachine: ViewportMachineState,
     nextMachine: ViewportMachineState,
   ): void {
     if (panOccupied(event, prevMachine, nextMachine)) return;
+    if (event.type === 'pointer-down') this.host.setSnapGuides([]); // 新手势清旧线
     const view = this.host.view();
+    const gesture = this.selectionState.gesture;
+    const snap =
+      event.type === 'pointer-move' && gesture.kind === 'drag'
+        ? this.host.snapArena(gesture.ids)
+        : undefined;
     const world = {
       graph: view,
       viewport: this.viewport,
@@ -281,10 +296,12 @@ export class DispatchLoop {
       locks: this.locks,
       readOnly: this.readOnly,
       duplicate: this.host.duplicate,
+      snap,
     };
     const result = reduceSelectionEvent(this.selectionState, world, event);
     this.selectionState = result.state;
     if (result.graph !== view) this.host.writeView(result.graph);
+    if (result.guides !== undefined) this.host.setSnapGuides(result.guides);
     if (result.commit) this.host.commit();
   }
 

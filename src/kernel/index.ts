@@ -11,6 +11,7 @@ export * from './serialize';
 export * from './snapshot';
 export * from './interaction';
 export * from './selection';
+export * from './snap';
 export * from './link';
 export * from './link-rules';
 export * from './edge-shape';

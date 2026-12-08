@@ -13,7 +13,13 @@ import type { LiftProp } from './lift-props';
 import type { NodeComponent } from './node-components';
 import type { NodeState } from './node-states';
 import type { WidgetComponent } from './widgets';
-import type { AnimationConfig, ConnectionRules, EdgeShape, NodeLockInput } from '../kernel/index';
+import type {
+  AnimationConfig,
+  ConnectionRules,
+  EdgeShape,
+  NodeLockInput,
+  SnapOptions,
+} from '../kernel/index';
 
 /** CanvasView 全量 props。 */
 export interface CanvasViewProps {
@@ -86,6 +92,15 @@ export interface CanvasViewProps {
    * 画布手势；true=层 `pointer-events:auto`，命中测试与内部手势全由宿主自理
    * （装饰子件自行设 none；需要画布不接同一事件时自行 stopPropagation）。 */
   overlayInteractive?: boolean;
+  /** 拖拽吸附（票 08，spec §4.2）：不传/false=关（零行为/零 DOM 变化——1.34.0
+   * 缺省）；`true`=全套缺省（阈值 8 屏幕 px、边+中心、参考线开）；对象档见
+   * `SnapOptions`（thresholdPx/align/equalSpacing/multiSelect/resize/guides）。
+   * 单节点/多选包围盒/整组拖动均吸附；Alt 按住拖动临时关闭（与票 03 复制手势
+   * 按事件相位分层：pointer-down 的 Alt=复制、pointer-move 的 Alt=关吸附）；只读
+   * 与程序化移动不吸附。参考线是世界坐标呈现旁挂（`--fl-guide*` token 可覆盖），
+   * `pointer-events:none` 不合成画布事件；不进图/undo/序列化/semanticHash。
+   * 等间距（票 09）与组框缩放（票 12）是 SnapOptions 预置扩展位。 */
+  snap?: boolean | SnapOptions;
 }
 
 /** 视口剔除选项（票 15，09 §1）。 */

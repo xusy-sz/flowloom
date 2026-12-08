@@ -1,0 +1,66 @@
+/** 吸附协作者（票 08，spec §4.2）：`CanvasView.snap` prop 配置槽 + 拖动候选场 +
+ * 当前参考线三件。控制器持实例，派发环与渲染层各经内部缝读写——宿主 API 只有
+ * `CanvasView.snap`（本类不出 barrel）。
+ *
+ * 候选场在渲染层先剔除：视口图矩形（含 overscan，屏幕 px 折图单位）∩可见节点，
+ * 再排除本次拖动的 id——内核 computeSnap 只做锚点最近对齐，不做全图扫描。视图
+ * 尺寸未发布/0×0（jsdom/首帧）回退全量节点：候选构建仍是 O(N) 线性，语义不打折。
+ * 配置与参考线均零通知零快照：参考线是侧车呈现态（不进图/undo/序列化）。 */
+import { nodeRect, resolveSnapOptions, visibleGraphRect, visibleNodes } from '../kernel/index';
+import type {
+  CanvasGraphState,
+  CanvasViewport,
+  DefSource,
+  ResolvedSnapOptions,
+  Size,
+  SnapArena,
+  SnapGuide,
+  SnapOptions,
+  SnapRect,
+} from '../kernel/index';
+
+/** 候选保留圈（屏幕 px——与剔除缺省同档；只影响吸附候选，不影响 DOM 挂载）。 */
+export const SNAP_CANDIDATE_OVERSCAN_PX = 200;
+
+/** 空参考线稳定引用（清空路径不分配）。 */
+export const EMPTY_SNAP_GUIDES: readonly SnapGuide[] = [];
+
+export class SnapActions {
+  private options: ResolvedSnapOptions | undefined;
+  /** 当前参考线（拖动帧写入；手势结束由选区机空数组清空）。 */
+  guides: readonly SnapGuide[] = EMPTY_SNAP_GUIDES;
+
+  constructor(private readonly viewSize: () => Size | undefined) {}
+
+  /** 配置写入（CanvasView.snap 声明式绑定）：归一后关档清参考线；零通知零快照。 */
+  setOptions(snap: boolean | SnapOptions | undefined): void {
+    this.options = resolveSnapOptions(snap);
+    if (this.options === undefined) this.guides = EMPTY_SNAP_GUIDES;
+  }
+
+  /** 参考线写入（派发环选区结果单点）。 */
+  setGuides(guides: readonly SnapGuide[]): void {
+    this.guides = guides;
+  }
+
+  /** 拖动候选场：视口剔除→排除移动 id→矩形表；关档 undefined（拖动零变化）。 */
+  arena(
+    graph: CanvasGraphState,
+    viewport: CanvasViewport,
+    source: DefSource,
+    movingIds: ReadonlySet<string>,
+  ): SnapArena | undefined {
+    const options = this.options;
+    if (options === undefined) return undefined;
+    const size = this.viewSize();
+    const rect =
+      size === undefined ? undefined : visibleGraphRect(viewport, size, SNAP_CANDIDATE_OVERSCAN_PX);
+    const visible = rect === undefined ? graph.nodes : visibleNodes(source, graph.nodes, rect);
+    const candidates: SnapRect[] = [];
+    for (const node of visible) {
+      if (movingIds.has(node.id)) continue;
+      candidates.push({ id: node.id, ...nodeRect(source, node) });
+    }
+    return { options, candidates };
+  }
+}

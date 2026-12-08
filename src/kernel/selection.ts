@@ -2,6 +2,9 @@
  * 点未选中节点先独选再单拖、Delete 删除选中集、Escape 清空选区。
  * 纯 reducer over 抽象输入事件（引擎无关红线；视口机 interaction.ts 的姊妹机——
  * 交互机族住 kernel，DOM 事件归一化仍只在渲染层一处）。
+ * 票 08 增拖动吸附：world.snap 注入渲染层剔除后的候选场，拖动帧在写图前把
+ * computeSnap 的 dx/dy 并入位移；gesture.correction 记住本帧已并入的修正量，
+ * 离开阈值/Alt 关闭/手势结束时释放（节点回到原始拖距，不累积吸附偏移）。
  *
  * 手势级快照粒度策略（本票立策，后续一切拖拽类交互照此）：拖动中每次 pointer-move
  * 产出图效果但 commit=false（门面暂存渲染、不入快照队列）；手势完成事件 commit=true
@@ -20,9 +23,11 @@ import type { NodeRegistry } from './registry';
 import type { DuplicateResult } from './duplicate';
 import { deletableIds, type NodeLocks } from './locks';
 import { hitTestGroup, hitTestNode, hitTestPort, nodesIntersectingRect } from './hittest';
-import { moveNodes, removeNodes } from './graph';
+import { removeNodes } from './graph';
 import { screenToGraph, type Point } from './viewport';
 import type { Rect } from './geometry';
+import type { SnapArena, SnapGuide } from './snap';
+import { dragMove, type DragStep } from './selection-drag';
 
 /** DOM button 语义：0=左键（选区手势专用键）。 */
 const LEFT_BUTTON = 0;
@@ -37,7 +42,15 @@ const DELETE_KEY = 'Delete';
 export type SelectionGesture =
   | { kind: 'idle' }
   | { kind: 'box'; anchor: Point; current: Point; base: ReadonlySet<string> }
-  | { kind: 'drag'; last: Point; ids: ReadonlySet<string>; duplicate?: true };
+  | {
+      kind: 'drag';
+      last: Point;
+      ids: ReadonlySet<string>;
+      duplicate?: true;
+      /** 已并入当前帧的吸附修正量（票 08）：下一帧先从位移里扣除再重算，
+       * 离开阈值/Alt 关闭即归零释放——不产生累积偏移。 */
+      correction?: Point;
+    };
 
 /** 选区机状态：选中节点 id 集（M1 平面集；三层 scope 形留 M2 子图位）+在途手势。 */
 export interface SelectionMachineState {
@@ -56,6 +69,9 @@ export interface SelectionMachineResult {
   state: SelectionMachineState;
   graph: CanvasGraphState;
   commit: boolean;
+  /** 拖动帧吸附参考线（票 08）：仅 pointer-move 拖动帧给出（无吸附=空数组，显式
+   * 清旧线）；手势结束帧给空数组；其余事件 undefined=不动渲染层当前值。 */
+  guides?: readonly SnapGuide[];
 }
 
 /** 选区机的图面环境（一包传递——票 21 增 registry/subgraphs：命中矩形=派生尺寸
@@ -73,6 +89,9 @@ export interface SelectionWorld {
   /** Alt 拖拽复制计划（票 03：门面注入零偏移克隆闭包——kernel 仍纯，分配器在门面）。
    * 缺省=不识别 Alt 复制（既有拖动语义零变化）。 */
   duplicate?: (graph: CanvasGraphState, selected: ReadonlySet<string>) => DuplicateResult;
+  /** 吸附候选场（票 08）：渲染层按视口剔除并排除移动节点后注入；缺省=不吸附
+   * （既有拖动语义零变化）。pointer-move 帧含 Alt=临时关闭（复制手势同相位）。 */
+  snap?: SnapArena;
 }
 
 /** 派发一个抽象输入事件：迁移手势/选区状态，产出图效果与 commit 信号；纯函数。 */
@@ -310,11 +329,8 @@ function pointerMove(
   const dx = p.x - gesture.last.x;
   const dy = p.y - gesture.last.y;
   if (dx === 0 && dy === 0) return noOp(state, graph);
-  return {
-    state: { ...state, gesture: { ...gesture, last: p } },
-    graph: moveNodes(graph, gesture.ids, dx, dy),
-    commit: false,
-  };
+  const step: DragStep = { point: p, dx, dy, alt: event.modifiers.includes('alt') };
+  return dragMove(state, world, gesture, step);
 }
 
 /** 松开不读坐标（取消路 pointercancel 视同本事件，同型安全）：拖动=手势完成 commit；
@@ -323,7 +339,7 @@ function pointerUp(state: SelectionMachineState, world: SelectionWorld): Selecti
   const graph = world.graph;
   const gesture = state.gesture;
   if (gesture.kind === 'drag') {
-    return { state: { ...state, gesture: { kind: 'idle' } }, graph, commit: true };
+    return { state: { ...state, gesture: { kind: 'idle' } }, graph, commit: true, guides: [] };
   }
   if (gesture.kind === 'box') {
     const selected = new Set(gesture.base);
@@ -375,5 +391,6 @@ function escapeGesture(
     state: { selected: new Set<string>(), gesture: { kind: 'idle' } },
     graph,
     commit,
+    guides: [],
   };
 }
