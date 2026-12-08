@@ -6,6 +6,7 @@
 import type {
   CanvasGraphState,
   CanvasViewport,
+  ConnectionRules,
   DefSource,
   NodeLocks,
   NodeRegistry,
@@ -50,6 +51,12 @@ export interface WiringHost {
   ids(): GraphIdSource;
   /** 结构面锁单解析形（票 36——loop.setLocks 单点写入，命令面只读）。 */
   locks(): NodeLocks | undefined;
+  /** 连接校验单（票 16 批量连线命令面——loop.setRules 单点写入，命令面只读）。 */
+  rules(): ConnectionRules | undefined;
+  /** 只读姿态镜像（票 16 批量连线的用户命令路拦截；程序化内核面不归此判）。 */
+  readOnly(): boolean;
+  /** 边 id 全局查重取号（票 16 批量连线——批内累积图续查重）。 */
+  allocEdge(graph: CanvasGraphState): string;
   /** 视图尺寸旁挂缓存槽（票 45——键盘面 zoomBy 供锚消费）。 */
   readonly viewSize: ViewSizeSlot;
   /** 吸附候选场（票 08——派发环 pointer-move 拖动帧取；关档 undefined）。 */
@@ -120,6 +127,9 @@ export function wiringHostOf(impl: ControllerInternals): WiringHost {
     onLinkEmptyDrop: () => impl.onLinkEmptyDrop,
     ids: () => impl.ids,
     locks: () => impl.loop.locks,
+    rules: () => impl.loop.rules,
+    readOnly: () => impl.loop.readOnly,
+    allocEdge: (graph) => impl.ids.edge(impl.root, graph),
     viewSize: impl.viewSize,
     snapArena: (movingIds) => impl.snapArena(movingIds),
     setSnapGuides: (guides) => impl.setSnapGuides(guides),

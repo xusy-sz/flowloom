@@ -18,6 +18,7 @@ export * from './snap';
 export * from './snap-spacing';
 export * from './link';
 export * from './link-rules';
+export * from './batch-connect';
 export * from './edge-shape';
 export * from './clipboard';
 export * from './duplicate';

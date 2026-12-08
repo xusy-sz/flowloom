@@ -5,6 +5,8 @@
 import type {
   AlignAxis,
   AutoLayoutOptions,
+  BatchConnectResult,
+  BatchConnectTarget,
   Bounds,
   CanvasEdge,
   CanvasNode,
@@ -42,6 +44,16 @@ export interface CanvasControllerEdit<TNode extends CanvasNode<unknown, string>>
   onNodeDoubleClick: ((node: CanvasNode, screen: Point) => boolean | void) | undefined;
   removeNode(nodeId: string): void;
   addEdge(edge: CanvasEdge): void;
+  /** 多选批量连线（票 16，spec §4.13）：当前选中节点为源、target=目标节点体或
+   * 指定端口，逐源在自身输出口声明序里找首个兼容口并走既有连接校验（锁单/词表
+   * 矩阵/宿主谓词三面同源）——全部通过者建边、其余（含重复线/未知源）跳过，
+   * 返回 `{graph, created, skipped}`。恰一张快照可撤销（一次 undo 撤掉全部新建
+   * 边）；created===0 时 no-op 零快照零通知（同图引用）。**目标端口是否接受多条
+   * 边仍由宿主 ConnectionRules 决定，不新增基数规则**；target 为节点体时目标口=
+   * 该节点首个输入口。只读姿态拦截本命令路（零结果零快照）；纯内核
+   * `connectSelectionTo` 是程序化面，恒不受只读管辖。选区不变；拖到空白不走本
+   * 方法（渲染层转既有搜索落位单连路径，v1 不做空白批量落位）。 */
+  connectSelectionTo(target: BatchConnectTarget): BatchConnectResult;
   /** 删除单条边（票 14 悬停剪断的公共命令面）：恰一张快照可撤销；未知边 no-op
    * 返回 false（零快照零通知）。选区经图改写修剪（被删边的选中项一并剔出）。
    * 只读姿态只拦用户手势（渲染层隐藏剪断钮），本程序化方法恒放行
