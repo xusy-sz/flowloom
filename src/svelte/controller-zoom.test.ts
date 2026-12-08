@@ -82,6 +82,22 @@ describe('controller 缩放（票 04 setZoom/zoomBy）', () => {
     expect(zoomed.getViewport().scale).toBe(0.1);
   });
 
+  it('构造期 viewportLimits 钉死所有缩放入口（setZoom/zoomBy/滚轮同限）', () => {
+    const controller = createCanvasController({
+      registry,
+      initialGraph: baseGraph(),
+      initialViewport: VIEWPORT,
+      viewportLimits: { minScale: 0.5, maxScale: 2 },
+    });
+    expect(controller.setZoom(9)).toBe(true);
+    expect(controller.getViewport().scale).toBe(2);
+    expect(controller.zoomBy(2)).toBe(false); // 贴上限 no-op
+    expect(controller.setZoom(0.1)).toBe(true);
+    expect(controller.getViewport().scale).toBe(0.5);
+    controller.dispatchInput({ type: 'wheel', x: 0, y: 0, deltaY: -4000, modifiers: [] });
+    expect(controller.getViewport().scale).toBe(2);
+  });
+
   it('setZoom 同值/无效入参 no-op：false、同引用、零通知', () => {
     const controller = makeController();
     let fired = 0;
