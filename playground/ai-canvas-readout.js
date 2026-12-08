@@ -73,12 +73,26 @@ function collectSatelliteDom(container) {
   };
 }
 
+/** 票 20 复核补面读数（DOM 钩子）：间距手柄/边选中/剪断钮/隐藏态/低配内容槽。 */
+function collectDemoDom(container) {
+  const canvas = container.querySelector('.fl-canvas');
+  return {
+    gapHandlesRoot: count(container, '[data-fl-gap-handles]'),
+    gapHandles: count(container, '[data-fl-gap-handle]'),
+    edgeSelected: count(container, '[data-fl-edge-selected]'),
+    edgeCut: count(container, '[data-fl-edge-cut]'),
+    edgeHidden: canvas?.getAttribute('data-fl-edge-hidden') === 'true',
+    lowContent: count(container, '[data-ai-content-tier="LOW"]'),
+  };
+}
+
 /** DOM 读数汇总。 */
 function collectDom(container) {
   return {
     ...collectNodeDom(container),
     ...collectEdgeDom(container),
     ...collectSatelliteDom(container),
+    ...collectDemoDom(container),
   };
 }
 
@@ -194,6 +208,24 @@ function canvasReadout(controller, state, dom) {
   };
 }
 
+/** 票 20 复核补面读数（间距手柄/复制/批量连线/边选中/悬停剪断/隐藏/低配内容）。 */
+function demoReadout(input) {
+  const { controller, state, dom, memo } = input;
+  return {
+    gapHandles: { on: state.gapHandles, mounted: dom.gapHandlesRoot, handles: dom.gapHandles },
+    duplicate: { last: memo.duplicate ?? null },
+    batchConnect: { last: memo.batchConnect ?? null },
+    edgeSelection: {
+      selected: controller.getSelectedEdges().length,
+      marks: dom.edgeSelected,
+      last: memo.edgeSelection ?? null,
+    },
+    edgeTools: { on: state.edgeTools, cut: dom.edgeCut, last: memo.edgeCut ?? null },
+    edgeHidden: { on: state.edgeHidden, attr: dom.edgeHidden, svgEdges: dom.svgEdges },
+    lowTier: { on: state.lowLod, content: dom.lowContent },
+  };
+}
+
 /** 汇总读数（memo 存最近一次探针/动画结果）。 */
 export function collectReadout({ controller, state, container, memo }) {
   const dom = collectDom(container());
@@ -202,5 +234,6 @@ export function collectReadout({ controller, state, container, memo }) {
     ...mediaReadout(controller, state, dom, memo),
     ...interactionReadout({ controller, state, dom, graph, memo }),
     ...canvasReadout(controller, state, dom),
+    ...demoReadout({ controller, state, dom, memo }),
   };
 }

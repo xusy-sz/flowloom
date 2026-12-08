@@ -5,7 +5,13 @@
  * `window.flDemo` 是浏览器验收读数面（observation 页同款）。素材全本地零网络。 */
 import { mount, unmount } from 'svelte';
 import 'flowloom/tokens.css';
-import { HistoryTimeline, Minimap, ZoomControl, createCanvasController } from 'flowloom/svelte';
+import {
+  GapHandles,
+  HistoryTimeline,
+  Minimap,
+  ZoomControl,
+  createCanvasController,
+} from 'flowloom/svelte';
 import AiStage from './ai-canvas-stage.svelte';
 import { wireControls } from './ai-canvas-controls.js';
 import { createProbes } from './ai-canvas-probes.js';
@@ -36,6 +42,7 @@ const stage = mount(AiStage, {
 let minimapView;
 let historyView;
 let zoomView;
+let gapHandlesView;
 
 function remountMinimap() {
   if (minimapView !== undefined) unmount(minimapView);
@@ -44,6 +51,16 @@ function remountMinimap() {
   minimapView = mount(Minimap, {
     target: document.getElementById('fl-mini'),
     props: { controller, renderMode: state.minimapMode, stats: state.minimapStats },
+  });
+}
+
+function remountGapHandles() {
+  if (gapHandlesView !== undefined) unmount(gapHandlesView);
+  gapHandlesView = undefined;
+  if (!state.gapHandles) return;
+  gapHandlesView = mount(GapHandles, {
+    target: document.getElementById('fl-gap'),
+    props: { controller },
   });
 }
 
@@ -98,12 +115,14 @@ const controls = wireControls({
   remountMinimap,
   remountHistory,
   remountZoom,
+  remountGapHandles,
 });
 
 /* ============ 启动顺序：卫星件挂载→首次适配→读数 ============ */
 remountMinimap();
 remountHistory();
 remountZoom();
+remountGapHandles();
 controller.subscribe(scheduleRefresh);
 
 function bootFit(retries) {
@@ -126,6 +145,7 @@ function dispose() {
   if (minimapView !== undefined) unmount(minimapView);
   if (historyView !== undefined) unmount(historyView);
   if (zoomView !== undefined) unmount(zoomView);
+  if (gapHandlesView !== undefined) unmount(gapHandlesView);
 }
 
 const intervalId = setInterval(refresh, 500);
@@ -160,6 +180,7 @@ window.flDemo = {
     if (key === 'history') remountHistory();
     if (key === 'minimapStats') remountMinimap();
     if (key === 'zoom') remountZoom();
+    if (key === 'gapHandles') remountGapHandles();
     controls.paint();
     refresh();
     return readoutNow();
@@ -175,6 +196,7 @@ window.flDemo = {
   remountMinimap,
   remountHistory,
   remountZoom,
+  remountGapHandles,
   /** 小地图悬浮统计（stats 是 hovered 派生，等一帧再读）。 */
   async hoverMinimap() {
     probes.hoverMinimap();

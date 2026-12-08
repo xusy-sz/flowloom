@@ -227,6 +227,99 @@ function layerLines(r) {
   ];
 }
 
+/** 坐标短文本。 */
+function coordsOf(point) {
+  if (point === undefined || point === null) return '—';
+  return `${Math.round(point.x)},${Math.round(point.y)}`;
+}
+
+/** 复制探针文本（Alt 单击/Alt 拖拽/Mod+D 三种口径）。 */
+function duplicateText(last) {
+  if (last === undefined || last === null) return '待演示';
+  if (last.mode === 'alt-click') {
+    return row(
+      'Alt 单击 · 节点 ',
+      last.before,
+      '→',
+      last.after,
+      ' · 快照 ',
+      last.snapshot ? '有' : '无',
+    );
+  }
+  return row(last.mode, ' · 节点 ', last.before, '→', last.after, ' · 副本 ', coordsOf(last.copy));
+}
+
+/** 批量连线探针文本。 */
+function batchText(last) {
+  if (last === undefined || last === null) return '待演示';
+  return row(
+    '目标 ',
+    last.target,
+    ' · 建 ',
+    last.created,
+    ' 条 · 跳过 ',
+    last.skipped,
+    ' · 源 ',
+    last.sources,
+  );
+}
+
+/** 边选中/Delete 探针文本。 */
+function edgeSelectText(last) {
+  if (last === undefined || last === null) return '待演示';
+  if (last.edgesBefore !== undefined) {
+    return row('Delete · 边 ', last.edgesBefore, '→', last.edgesAfter);
+  }
+  return row('selectEdge ', last.edgeId, ' · ok=', last.ok);
+}
+
+/** 悬停剪断探针文本。 */
+function cutText(last) {
+  if (last === undefined || last === null) return '待演示';
+  return row(last.edgeId, ' · 悬停 ', last.hovering ? '是' : '否', ' · 钮 ', last.cut);
+}
+
+/** 票 20 复核补面行：间距手柄/复制/批量连线/边选中/剪断/隐藏/低配内容。 */
+function demoLines(r) {
+  return [
+    row(
+      '间距手柄：',
+      onOff(r.gapHandles.on),
+      ' · 根 ',
+      r.gapHandles.mounted,
+      ' · 手柄 ',
+      r.gapHandles.handles,
+    ),
+    row('复制：', duplicateText(r.duplicate.last)),
+    row('批量连线：', batchText(r.batchConnect.last)),
+    row(
+      '边选中：',
+      r.edgeSelection.selected,
+      ' 条 · 钩子 ',
+      r.edgeSelection.marks,
+      ' · 最近 ',
+      edgeSelectText(r.edgeSelection.last),
+    ),
+    row(
+      '悬停剪断：',
+      onOff(r.edgeTools.on),
+      ' · 剪断钮 ',
+      r.edgeTools.cut,
+      ' · 最近 ',
+      cutText(r.edgeTools.last),
+    ),
+    row(
+      '隐藏连线：',
+      onOff(r.edgeHidden.on),
+      ' · 根属性 ',
+      r.edgeHidden.attr ? '有' : '无',
+      ' · SVG 轨道 ',
+      r.edgeHidden.svgEdges,
+    ),
+    row('低配档内容：', onOff(r.lowTier.on), ' · lod:low 内容槽 ', r.lowTier.content),
+  ];
+}
+
 /** 卡片式排版：能力行（开启态/关闭态都有一行）。 */
 function capabilityLines(r) {
   return [
@@ -236,6 +329,7 @@ function capabilityLines(r) {
     ...edgeHistoryLines(r),
     ...satelliteLines(r),
     ...layerLines(r),
+    ...demoLines(r),
   ];
 }
 
