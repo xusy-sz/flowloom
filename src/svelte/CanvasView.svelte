@@ -17,8 +17,8 @@
   import CanvasLinks from './CanvasLinks.svelte';
   import CanvasNodes from './CanvasNodes.svelte';
   import CanvasOverlay from './CanvasOverlay.svelte';
+  import CanvasOverlays from './CanvasOverlays.svelte';
   import CanvasSelectionBox from './CanvasSelectionBox.svelte';
-  import ContextMenu from './ContextMenu.svelte';
   import { createContextMenuDom } from './context-menu';
   import { attachWheelGuard } from './input-normalize';
   import { createKeyboardBridge } from './keyboard';
@@ -27,18 +27,14 @@
   import { attachExportEnvPublish } from './export-actions';
   import { createReadOnlyView } from './read-only-view.svelte';
   import { createInputView } from './input-view.svelte';
-  import NodeSearchBox from './NodeSearchBox.svelte';
   import SnapGuides from './SnapGuides.svelte';
   import { createSnapView } from './snap-view.svelte';
-  import TitleEditor from './TitleEditor.svelte';
-  import Tooltip from './Tooltip.svelte';
   import { createNodePlacement } from './placement.svelte';
   import { createHoverTooltip } from './hover-tooltip.svelte';
   import { createTitleEdit } from './title-edit.svelte';
   import { createCullView } from './cull.svelte';
   import { createLodView } from './lod-view.svelte';
   import { createLiftView } from './lift-view.svelte';
-  import LiftOverlay from './LiftOverlay.svelte';
   import { createCanvasPointer } from './canvas-pointer';
   import { createCanvasViewState } from './canvas-state.svelte';
   import { createEdgeHover } from './edge-hover.svelte';
@@ -318,33 +314,15 @@
     {/if}
     <CanvasOverlay {overlay} interactive={overlayInteractive} />
   </div>
-  <LiftOverlay {liftView} prefix={liftPrefix} />
-  {#if place.search !== undefined}
-    <NodeSearchBox
-      controller={controller}
-      graphPoint={place.search.graph}
-      screenPoint={place.search.screen}
-      linkOrigin={place.search.linkOrigin}
-      onClose={place.closeSearch}
-    />
-  {/if}
-  {#if titleEdit.open !== undefined}
-    <TitleEditor
-      controller={controller}
-      nodeId={titleEdit.open.nodeId}
-      initial={titleEdit.open.initial}
-      screen={titleEdit.open.screen}
-      width={titleEdit.open.width}
-      onCommit={titleEdit.commit}
-      onCancel={titleEdit.cancel}
-    />
-  {/if}
-  {#if contextMenuItems !== undefined}
-    <ContextMenu {controller} items={contextMenuItems} />
-  {/if}
-  {#if tooltip !== undefined}
-    <Tooltip title={tooltip.title} typeId={tooltip.typeId} x={tooltip.x} y={tooltip.y} />
-  {/if}
+  <CanvasOverlays
+    {controller}
+    {liftView}
+    {liftPrefix}
+    {place}
+    {titleEdit}
+    {contextMenuItems}
+    {tooltip}
+  />
 </div>
 
 <style>
