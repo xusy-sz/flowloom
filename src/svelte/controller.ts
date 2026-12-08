@@ -215,6 +215,9 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     this.duplicate.run(offset);
   toggleGroupSelection = (): boolean => this.layout.toggleGroup();
   fitGroupsToContents = (): number => this.layout.fitGroups();
+  /** 分组折叠/展开 toggle（票 10）：只读拦截（false 零快照）；图效果归排布协作件。 */
+  toggleGroupCollapsed = (groupId: string): boolean =>
+    !this.readOnlySlot.value && this.layout.toggleGroupCollapsed(groupId);
 
   alignSelection(axis: AlignAxis): boolean {
     return this.layout.align(axis);

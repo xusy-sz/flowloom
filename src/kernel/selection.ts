@@ -21,6 +21,7 @@ import type { DuplicateResult } from './duplicate';
 import { deletableIds, type NodeLocks } from './locks';
 import { hitTestGroup, hitTestNode, hitTestPort, nodesIntersectingRect } from './hittest';
 import { moveNodes, removeNodes } from './graph';
+import { hittableNodes } from './group-collapse';
 import { screenToGraph, type Point } from './viewport';
 import type { Rect } from './geometry';
 
@@ -181,7 +182,7 @@ function pointerDown(
     point: screenToGraph(viewport, event),
     additive: event.modifiers.includes('ctrl') || event.modifiers.includes('shift'),
     alt: event.modifiers.includes('alt'),
-    hitId: hitTestNode(viewport, world, graph.nodes, event)?.id,
+    hitId: hitTestNode(viewport, world, hittableNodes(graph), event)?.id,
   };
   if (spot.hitId !== undefined) return downOnNode(state, world, spot, spot.hitId);
   // 只读（票 14）：端口点外半圈在节点矩形外——按压仍落该节点（连线机不起手势后
@@ -189,7 +190,7 @@ function pointerDown(
   const port = world.readOnly
     ? hitTestPort(
         viewport,
-        { registry: world.registry, nodes: graph.nodes, subgraphs: world.subgraphs },
+        { registry: world.registry, nodes: hittableNodes(graph), subgraphs: world.subgraphs },
         event,
       )
     : undefined;
@@ -327,7 +328,7 @@ function pointerUp(state: SelectionMachineState, world: SelectionWorld): Selecti
   }
   if (gesture.kind === 'box') {
     const selected = new Set(gesture.base);
-    for (const node of nodesIntersectingRect(world, graph.nodes, boxRect(gesture))) {
+    for (const node of nodesIntersectingRect(world, hittableNodes(graph), boxRect(gesture))) {
       selected.add(node.id);
     }
     return { state: { selected, gesture: { kind: 'idle' } }, graph, commit: false };

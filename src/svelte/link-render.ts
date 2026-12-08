@@ -23,6 +23,7 @@ import type {
 } from '../kernel/index';
 import {
   DEFAULT_EDGE_SHAPE,
+  collapsedMemberIds,
   edgeShapeOf,
   edgeWaypoints,
   nodeRect,
@@ -134,6 +135,8 @@ export function linkRenderModel(
   // 节点索引一遍建（票 15 裁定 B）：逐边锚点 O(1)，粗筛与 portAnchor 共用。
   const nodeIndex = new Map(graph.nodes.map((node) => [node.id, node]));
   const world: PortWorld = { ...source, nodes: graph.nodes, nodeIndex };
+  // 折叠组成员隐藏集（票 10）：成员节点上的边与端口点不挂载（图数据不动）。
+  const hiddenNodes = collapsedMemberIds(graph.groups);
   const scale = extras.scale ?? 1;
   const shapes: ShapeWorld = { ...world, edgeShape: extras.edgeShape };
   const radius = SMOOTHSTEP_RADIUS_PX / (scale > 0 ? scale : 1);
@@ -153,12 +156,13 @@ export function linkRenderModel(
     edgeJump: extras.edgeJump === true,
     cull: extras.cull,
     low: extras.lod === 'low',
+    hiddenNodes,
   });
   return {
     edges,
     reroutes,
     preview: previewView(world, gesture, previewShape(shapes, gesture), radius),
-    ports: portDotViews(world, graph, extras),
+    ports: portDotViews(world, graph, extras, hiddenNodes),
   };
 }
 
@@ -176,6 +180,8 @@ interface EdgeViewFilters {
   cull: (EdgeCullOptions & { rect: Bounds }) | undefined;
   /** 低配档骨架（票 20）：无箭头/中继点/桥（`detectEdgeJumps` 不执行）。 */
   low: boolean;
+  /** 折叠组成员隐藏集（票 10）：任一端点在组的边不挂载。 */
+  hiddenNodes: ReadonlySet<string>;
 }
 
 /** 既有边分段曲线+箭头+中继点 dots（形状分派：每边生效形状=from 侧词表>全局缺省；
@@ -217,7 +223,7 @@ function edgeViews(
 }
 
 /** 候选边：剔除粗筛先行（bbox 相交，**先于**锚点/路径串），再摘改连在途的隐藏边
- * （曲线与中继点一并隐藏）。 */
+ * （曲线与中继点一并隐藏）与折叠组相关边（票 10）。 */
 function candidateEdges(
   world: PortWorld,
   graph: CanvasGraphState,
@@ -227,7 +233,12 @@ function candidateEdges(
     filters.cull === undefined
       ? graph.edges
       : visibleEdges(world, graph.edges, filters.cull.rect, filters.cull);
-  return culled.filter((edge) => edge.id !== filters.movedEdgeId);
+  return culled.filter(
+    (edge) =>
+      edge.id !== filters.movedEdgeId &&
+      !filters.hiddenNodes.has(edge.from.nodeId) &&
+      !filters.hiddenNodes.has(edge.to.nodeId),
+  );
 }
 
 /** 候选边 → waypoints/生效形状（唯一的几何展开点——剔除后只对候选边调用）。 */
@@ -303,11 +314,13 @@ function portDotViews(
   world: PortWorld,
   graph: CanvasGraphState,
   extras: LinkRenderExtras,
+  hiddenNodes: ReadonlySet<string>,
 ): PortDotView[] {
   const ports: PortDotView[] = [];
   // 低配档无回全量节点=零端口点：省掉全图 portPositions 展开（19 §5）
   if (extras.lod === 'low' && (extras.lodFullNodeIds?.size ?? 0) === 0) return ports;
   for (const node of graph.nodes) {
+    if (hiddenNodes.has(node.id)) continue; // 折叠组成员端口点不挂载（票 10）
     if (!portNodeVisible(world, node, extras)) continue;
     for (const port of portPositions(world, node)) {
       ports.push({

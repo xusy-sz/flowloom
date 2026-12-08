@@ -4,7 +4,7 @@
  * - 节点定义=宿主数据：NodeTypeDef 由注册表注入（开放集），内核不枚举任何词表；
  * - 内核 schema 无关：节点语义载荷是泛型自由 data，内核不解释其内容；
  * - 引擎无关：KernelInputEvent 是归一化结构体，零 DOM/渲染器类型。 */
-import type { Point } from './viewport';
+import type { Bounds, Point } from './viewport';
 
 /** 端口引用：节点 id + 注册表项内声明的端口 id。 */
 export interface PortRef {
@@ -61,6 +61,16 @@ export interface CanvasGroup {
   y: number;
   width: number;
   height: number;
+  /** 折叠态（票 10）：组框压成固定尺寸文件夹卡片（group-collapse.ts 常量），成员
+   * 节点不挂载。纯布局关注点——序列化投宿布局半边 layout.groups、semanticHash 恒不
+   * 含；展开=无键（不落 false 噪声，票 26 同口径）。旧档无此键读为展开。 */
+  collapsed?: true;
+  /** 折叠前的展开框（图坐标 Bounds，票 10）：展开时原样复原；随整组拖动同步平移
+   * （graph.ts translateGroups——展开不歪）。缺 bounds 的 collapsed 视为坏档读展开。 */
+  expandedBounds?: Bounds;
+  /** 折叠让位位移记录（票 10 预留、票 11 写入）：nodeId→折叠时被推动的位移；展开时
+   * 仅当节点仍在折叠后位置才回退（手动移动保留新位置）。纯布局半边，不入语义 hash。 */
+  collapseShifts?: Record<string, Point>;
 }
 
 /** 画布图状态。不可变值语义：所有操作返回新状态（快照按引用共享结构，见 snapshot.ts）。
@@ -167,6 +177,10 @@ export interface GroupLayoutEntry {
   y: number;
   width: number;
   height: number;
+  /** 折叠三字段（票 10）：布局半边可选键，v1 加法不升版本；旧档无键读展开。 */
+  collapsed?: true;
+  expandedBounds?: Bounds;
+  collapseShifts?: Record<string, Point>;
 }
 
 /** UI 格式（双格式红线的前半）：语义+布局分键+视口；执行格式投影归消费者适配层。 */

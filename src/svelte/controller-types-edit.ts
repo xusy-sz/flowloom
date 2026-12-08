@@ -82,6 +82,12 @@ export interface CanvasControllerEdit<TNode extends CanvasNode<unknown, string>>
   /** 组框适配内容（票 09）：对选中集涉及的组重算组框回包围盒+padding；恰一张
    * 快照可撤销；全贴合或无涉及组=零快照。返回实际适配组数。 */
   fitGroupsToContents(): number;
+  /** 分组折叠/展开 toggle（票 10，折叠钮单击与双击组头两入口共用）：折叠=组框存
+   * expandedBounds 并压成固定卡片盒（memberIds/节点/边全不动），展开=原框复原并
+   * 清空折叠字段。折叠态=纯布局关注点（序列化住 layout.groups、semanticHash 恒
+   * 不含）；恰一张快照可撤销（折叠/展开各一张）。只读姿态拦截（false 零快照）；
+   * 未知组 no-op 零快照零订阅返回 false。 */
+  toggleGroupCollapsed(groupId: string): boolean;
   /** 选中集对齐（票 13）：六轴按选区包围盒对齐（kernel alignNodes——Figma 同构）；
    * 恰一张快照可撤销；排布只动 x/y，选区不丢（票内裁定）。无位移 no-op 零快照
    * 返回 false。命令式动作（剪贴板同款口径不进内核输入契约），入口归宿主工具条/

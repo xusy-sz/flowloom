@@ -11,6 +11,7 @@ import type { PortSide } from './hittest';
 import type { LinkWorld } from './link';
 import { hitTestGroup, hitTestNode, hitTestPort } from './hittest';
 import { hitTestEdgePath, hitTestReroutePoint } from './reroute';
+import { hittableNodes } from './group-collapse';
 
 /** 右键命中判别载荷（菜单目标与选区语义解耦——票 31 件 4：菜单目标恒走
  * 本载荷的命中 id，node/port 恒携 nodeId，不吃选区投影）。 */
@@ -39,7 +40,7 @@ export function resolveContextHit(
   if (port !== undefined) {
     return { kind: 'port', nodeId: port.nodeId, portId: port.portId, side: port.side };
   }
-  const node = hitTestNode(viewport, world, world.graph.nodes, screen);
+  const node = hitTestNode(viewport, world, hittableNodes(world.graph), screen);
   if (node !== undefined) return { kind: 'node', nodeId: node.id };
   const dot = hitTestReroutePoint(viewport, world, screen);
   if (dot !== undefined) return { kind: 'reroute', edgeId: dot.edgeId, index: dot.index };
@@ -53,5 +54,6 @@ export function resolveContextHit(
 /** LinkWorld→PortWorld 投影（端口合成查询面——hitTestPort 消费；reroute.ts
  * 私有同形件的本地副本，两处无共享必要）。 */
 function portWorldOf(world: LinkWorld) {
-  return { registry: world.registry, nodes: world.graph.nodes, subgraphs: world.subgraphs };
+  const nodes = hittableNodes(world.graph);
+  return { registry: world.registry, nodes, subgraphs: world.subgraphs };
 }

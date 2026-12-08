@@ -65,14 +65,15 @@ export function ungroup(graph: CanvasGraphState, groupId: string): CanvasGraphSt
 }
 
 /** 组框适配内容（FitGroupToContents）：重算回成员包围盒+padding；组框已贴合或
- * 组不存在返回同引用（no-op——门面零快照）。 */
+ * 组不存在返回同引用（no-op——门面零快照）。折叠组不参与（票 10）：其几何是固定
+ * 卡片盒，重算会撑破折叠态——展开后再 fit 才有效。 */
 export function fitGroupToContents(
   source: DefSource,
   graph: CanvasGraphState,
   groupId: string,
 ): CanvasGraphState {
   const group = groupById(graph, groupId);
-  if (group === undefined) return graph;
+  if (group === undefined || group.collapsed === true) return graph;
   const members = graph.nodes.filter((n) => group.memberIds.includes(n.id));
   if (members.length === 0) return graph;
   const fitted = padRect(nodesBounding(source, members));
