@@ -16,6 +16,7 @@ import type { NodeState } from './node-states';
 import type { WidgetComponent } from './widgets';
 import type {
   AnimationConfig,
+  BatchConnectResult,
   ConnectionRules,
   EdgeShape,
   NodeLockInput,
@@ -110,6 +111,11 @@ export interface CanvasViewProps {
    * `equalSpacing:false` 回到纯对齐。整组拖动按组框吸附（成员随框刚性平移）；
    * 组框缩放（票 12）是 `resize` 预置扩展位。 */
   snap?: boolean | SnapOptions;
+  /** 多选批量连线结果回调（票 16，spec §4.13）：≥2 普通节点选中时选区包围盒右边
+   * 出现连接柄，拖到目标节点/端口后报告内核结果 `{created, skipped}`（零条也报
+   * ——宿主可提示「无可连源」；拖到空白的搜索落位路不报）。一次手势一张快照、
+   * 选区不变；只读姿态不出柄不建边。纯呈现旁挂：回调不进图/undo/序列化。 */
+  onBatchConnect?: (result: BatchConnectResult) => void;
 }
 
 /** 视口剔除选项（票 15，09 §1）。 */
