@@ -6,6 +6,7 @@
  * 寸锚点（边手柄取边中点、角手柄取角点），computeSnap 的 align 强制 'edges'（不对
  * 中心）；SnapOptions.resize=false 时整段跳过（开关归 CanvasView.snap 对象档）。 */
 import { computeSnap } from '../kernel/index';
+import { boundsToRect, rectToBounds } from '../kernel/index';
 import type {
   Bounds,
   CanvasGroup,
@@ -34,29 +35,19 @@ export const GROUP_RESIZE_MIN_SIZE = 24;
 
 const EMPTY_GUIDES: readonly SnapGuide[] = [];
 
-/** 组框→Bounds（拖动起点快照）。 */
+/** 组框→Bounds（拖动起点快照；规范换算住 kernel geometry）。 */
 export function groupBounds(group: Pick<CanvasGroup, 'x' | 'y' | 'width' | 'height'>): Bounds {
-  return {
-    minX: group.x,
-    minY: group.y,
-    maxX: group.x + group.width,
-    maxY: group.y + group.height,
-  };
+  return rectToBounds(group);
 }
 
-/** Bounds→渲染矩形（预览帧套组框样式用）。 */
+/** Bounds→渲染矩形（预览帧套组框样式用；规范换算住 kernel geometry）。 */
 export function boundsRect(bounds: Bounds): {
   x: number;
   y: number;
   width: number;
   height: number;
 } {
-  return {
-    x: bounds.minX,
-    y: bounds.minY,
-    width: bounds.maxX - bounds.minX,
-    height: bounds.maxY - bounds.minY,
-  };
+  return boundsToRect(bounds);
 }
 
 /** 拖动帧：起框+屏幕位移折图单位→新框（只动被拖的边/角，最小尺寸夹取）。 */

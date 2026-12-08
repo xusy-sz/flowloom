@@ -27,6 +27,11 @@ import type {
 import { rectsIntersect, visibleGraphRect } from '../kernel/index';
 import type { EdgeCanvasPath, EdgeCanvasPathCache } from './edge-layer-paths';
 import { canRenderCanvas } from './minimap-canvas';
+import {
+  CANVAS_BITMAP_MAX_PIXELS,
+  canvasBitmapMetrics,
+  canvasDevicePixelRatio,
+} from './canvas-bitmap';
 
 export { EdgeCanvasPathCache } from './edge-layer-paths';
 export type { EdgeCanvasPath } from './edge-layer-paths';
@@ -42,9 +47,9 @@ export type EdgeCanvasMode = 'svg' | 'canvas';
  * 选择；1000 起切 canvas（5000 边验收目标一侧），宿主可显式 'canvas'/'svg' 覆盖。 */
 export const EDGE_LAYER_AUTO_THRESHOLD = 1000;
 
-/** 位图像素上限（票 18，spec §4.15 建议 8M——与 minimap 同值）：CSS 面积 × DPR²
- * 超限即回退 SVG。 */
-export const EDGE_CANVAS_BITMAP_MAX_PIXELS = 8_000_000;
+/** 位图像素上限（票 18，spec §4.15 建议 8M）：实现体住 canvas-bitmap（与小地图
+ * 同口径）；本名称保留给既有引用面。 */
+export const EDGE_CANVAS_BITMAP_MAX_PIXELS = CANVAS_BITMAP_MAX_PIXELS;
 
 /** 基础描边屏幕宽度（px，票 18）：与 SVG `.fl-edges path` 的 3px 同值——canvas
  * 侧按镜头折算世界单位保持屏幕恒定。 */
@@ -115,7 +120,8 @@ export function resolveEdgeLayerMode(
 }
 
 /** 位图指标（票 18）：CSS 尺寸 × DPR 的设备像素产物；零/非有限尺寸或超 8M 像素
- * → `ok:false`（调用方回退 SVG——不做降采样，规格 §4.15 的「超限回退」口径）。 */
+ * → `ok:false`（调用方回退 SVG——与 minimap 共用 canvas-bitmap 的 DPR/上限口径，
+ * 只是超限姿态取回退而非降采样）。 */
 export interface EdgeCanvasBitmap {
   ok: boolean;
   width: number;
@@ -124,15 +130,19 @@ export interface EdgeCanvasBitmap {
 }
 
 export function edgeCanvasBitmap(css: Size, dpr = 1): EdgeCanvasBitmap {
-  const pixelRatio = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
   const cssWidth = Number.isFinite(css.width) && css.width > 0 ? css.width : 0;
   const cssHeight = Number.isFinite(css.height) && css.height > 0 ? css.height : 0;
   if (cssWidth === 0 || cssHeight === 0) {
-    return { ok: false, width: 1, height: 1, pixelRatio };
+    return { ok: false, width: 1, height: 1, pixelRatio: safeDpr };
   }
-  const width = Math.max(1, Math.round(cssWidth * pixelRatio));
-  const height = Math.max(1, Math.round(cssHeight * pixelRatio));
-  return { ok: width * height <= EDGE_CANVAS_BITMAP_MAX_PIXELS, width, height, pixelRatio };
+  const metrics = canvasBitmapMetrics({ width: cssWidth, height: cssHeight }, safeDpr);
+  return {
+    ok: metrics.capped !== true,
+    width: metrics.width,
+    height: metrics.height,
+    pixelRatio: metrics.pixelRatio,
+  };
 }
 
 /** 当前环境 2D 边层可用性（票 18）：Path2D 与 2D 上下文缺一不可（jsdom 无
@@ -143,9 +153,10 @@ export function canUseEdgeCanvas(): boolean {
   return canRenderCanvas();
 }
 
-/** 当前 devicePixelRatio（票 18）：无 window（node/SSR）回退 1；绘制时点读取。 */
+/** 当前 devicePixelRatio（票 18）：无 window（node/SSR）回退 1；绘制时点读取。
+ * 实现体住 canvas-bitmap（与 minimap 共用单点）。 */
 export function edgeCanvasDevicePixelRatio(): number {
-  return typeof window === 'undefined' ? 1 : window.devicePixelRatio;
+  return canvasDevicePixelRatio();
 }
 
 /** 场景输入（票 18）：渲染层接线把响应式面归一成这一包——planEdgeCanvas 纯函数

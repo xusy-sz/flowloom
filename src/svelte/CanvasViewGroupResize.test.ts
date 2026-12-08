@@ -74,11 +74,17 @@ function handle(f: Mounted, which: string): HTMLElement {
 }
 
 /** 起拖→移到→松手（pointer 事件全落在手柄上——捕获容错后 jsdom 照冒泡）。 */
-function drag(f: Mounted, which: string, dx: number, release = true): void {
+function drag(
+  f: Mounted,
+  which: string,
+  dx: number,
+  options: { release?: boolean; alt?: boolean } = {},
+): void {
+  const { release = true, alt = false } = options;
   const el = handle(f, which);
   fire(el, 'pointerdown', { clientX: 380, clientY: 24, button: 0 });
-  fire(el, 'pointermove', { clientX: 380 + dx, clientY: 24 });
-  if (release) fire(el, 'pointerup', { clientX: 380 + dx, clientY: 24 });
+  fire(el, 'pointermove', { clientX: 380 + dx, clientY: 24, altKey: alt });
+  if (release) fire(el, 'pointerup', { clientX: 380 + dx, clientY: 24, altKey: alt });
 }
 
 function groupOf(f: Mounted) {
@@ -116,7 +122,7 @@ describe('CanvasView 组框缩放（票 12 手势）', () => {
     const f = mountView();
     try {
       selectGroup(f);
-      drag(f, 'e', 320, false); // 右缘 380→700：c 中心 680 入框
+      drag(f, 'e', 320, { release: false }); // 右缘 380→700：c 中心 680 入框
       const preview = f.groupBox()!;
       expect(preview.style.width).toBe(`${700 + 20}px`); // 预览 = 新框
       expect(groupOf(f)).toMatchObject({ width: 400 }); // 图未落
@@ -155,11 +161,11 @@ describe('CanvasView 组框缩放（票 12 手势）', () => {
     const f = mountView({ snap: true });
     try {
       selectGroup(f);
-      drag(f, 'e', 215, false); // 原始右缘 595 → 吸附 c 边 600
+      drag(f, 'e', 215, { release: false }); // 原始右缘 595 → 吸附 c 边 600
       expect(f.groupBox()!.style.width).toBe(`${600 + 20}px`);
       expect(f.target.querySelector('[data-fl-snap-guide="vertical"]')).not.toBeNull();
       fire(handle(f, 'e'), 'pointercancel');
-      drag(f, 'e', 296, false); // 原始右缘 676：距 c 中心 680 仅 4，但只认边=不吸
+      drag(f, 'e', 296, { release: false }); // 原始右缘 676：距 c 中心 680 仅 4，但只认边=不吸
       expect(f.groupBox()!.style.width).toBe(`${676 + 20}px`);
       fire(handle(f, 'e'), 'pointercancel');
     } finally {
@@ -168,11 +174,27 @@ describe('CanvasView 组框缩放（票 12 手势）', () => {
     const off = mountView({ snap: { resize: false } });
     try {
       selectGroup(off);
-      drag(off, 'e', 215, false); // resize 关档：595 不吸到 600
+      drag(off, 'e', 215, { release: false }); // resize 关档：595 不吸到 600
       expect(off.groupBox()!.style.width).toBe(`${595 + 20}px`);
       fire(handle(off, 'e'), 'pointercancel');
     } finally {
       off.teardown();
+    }
+  });
+
+  it('Alt 临时关吸附（spec §4.2）：同一拖动不吸到 c 边、零参考线；松开后下一帧恢复', () => {
+    const f = mountView({ snap: true });
+    try {
+      selectGroup(f);
+      drag(f, 'e', 215, { release: false, alt: true }); // 原始右缘 595 → 吸附边 600；Alt 按住=精确 595
+      expect(f.groupBox()!.style.width).toBe(`${595 + 20}px`);
+      expect(f.target.querySelector('[data-fl-snap-guide="vertical"]')).toBeNull();
+      fire(handle(f, 'e'), 'pointermove', { clientX: 380 + 215, clientY: 24 }); // 松开 Alt
+      expect(f.groupBox()!.style.width).toBe(`${600 + 20}px`);
+      expect(f.target.querySelector('[data-fl-snap-guide="vertical"]')).not.toBeNull();
+      fire(handle(f, 'e'), 'pointercancel');
+    } finally {
+      f.teardown();
     }
   });
 });

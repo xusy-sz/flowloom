@@ -48,7 +48,7 @@ export function nodesIntersectingRect(
   rect: Rect,
 ): CanvasNode[] {
   if (rect.width <= 0 || rect.height <= 0) return [];
-  return nodes.filter((node) => rectsIntersect(nodeRect(source, node), rect));
+  return nodes.filter((node) => strictRectsIntersect(nodeRect(source, node), rect));
 }
 
 /** 组框命中（票 09）：屏幕点落组框矩形即命中，数组后者在上（渲染序=层叠序，
@@ -85,7 +85,9 @@ export function hitTestGroupHeader(
   return screenToGraph(viewport, screen).y < headerBottom ? group : undefined;
 }
 
-function rectsIntersect(a: Rect, b: Rect): boolean {
+/** 严格矩形相交（Rect 形；贴边不算——框选语义，与 geometry.rectsIntersect 的
+ * Bounds 闭区间口径分工：剔除/让位保守含贴边，框选不把零面积贴边算入选）。 */
+function strictRectsIntersect(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 

@@ -74,8 +74,11 @@ export interface CanvasGroup {
   /** 折叠前的展开框（图坐标 Bounds，票 10）：展开时原样复原；随整组拖动同步平移
    * （graph.ts translateGroups——展开不歪）。缺 bounds 的 collapsed 视为坏档读展开。 */
   expandedBounds?: Bounds;
-  /** 折叠让位位移记录（票 10 预留、票 11 写入）：nodeId→折叠时被推动的位移；展开时
-   * 仅当节点仍在折叠后位置才回退（手动移动保留新位置）。纯布局半边，不入语义 hash。 */
+  /** 折叠让位位移记录（票 10 预留、票 11 写入）：nodeId→**折叠前位置锚点**（绝对
+   * 坐标，不是原始位移量）。为什么存锚点而非 delta：Point 只有两个数，要同时支持
+   * 「仍在折叠后位置=还原」与「用户已手动移动=保留」，必须能判定当前位置是否仍是
+   * 折叠相位（锚点+两相位尺寸差反解）；只存 delta 无法区分两者。展开仅当节点仍在
+   * 折叠后位置才回退。纯布局半边，不入语义 hash。 */
   collapseShifts?: Record<string, Point>;
 }
 

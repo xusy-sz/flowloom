@@ -175,16 +175,20 @@ describe('Alt 与票 03 复制手势的相位分层（票 08）', () => {
     }
   });
 
-  it('Alt pointer-down 起复制：副本跟手并在 Alt 松开后吸附，原节点不动、松手一张快照', () => {
+  it('Alt 拖拽越阈才克隆：副本跟手并在越阈帧吸附，原节点不动、松手一张快照', () => {
     const m = mountGraph(abGraph(), { snap: true });
     try {
       down(m, 10, 10); // 先选中 a（票 03 复制起手要求节点已在选区内）
       up(m, 10, 10);
       down(m, 10, 10, { altKey: true });
+      expect(m.controller.getSelectionState().gesture.kind).toBe('duplicate-pending');
+      expect(m.controller.getState().nodes).toHaveLength(2); // 单击/起手不克隆（复核 P0）
+      move(m, 12, 10, { altKey: true }); // 死区内仍不克隆
+      expect(m.controller.getState().nodes).toHaveLength(2);
+      move(m, 242, 10);
       expect(m.controller.getState().nodes).toHaveLength(3);
       const copy = m.controller.getState().nodes.find((node) => node.id !== 'a' && node.id !== 'b');
       expect(copy).toBeDefined();
-      move(m, 242, 10);
       const moved = m.controller.getState().nodes.find((node) => node.id === copy!.id);
       expect(moved).toMatchObject({ x: 240, y: 0 });
       expect(nodeX(m, 'a')).toBe(0);
@@ -192,6 +196,22 @@ describe('Alt 与票 03 复制手势的相位分层（票 08）', () => {
       up(m, 242, 10);
       expect(m.controller.undo()).toBe(true);
       expect(m.controller.getState().nodes).toHaveLength(2);
+    } finally {
+      m.teardown();
+    }
+  });
+
+  it('Alt 单击（未越阈）只选中：无副本、无参考线、零快照', () => {
+    const m = mountGraph(abGraph(), { snap: true });
+    try {
+      down(m, 10, 10);
+      up(m, 10, 10);
+      down(m, 10, 10, { altKey: true });
+      up(m, 10, 10);
+      expect(m.controller.getState().nodes).toHaveLength(2);
+      expect(guidesRoot(m)).toBeNull();
+      expect(m.controller.canUndo()).toBe(false);
+      expect(m.controller.getSelectionState().selected).toEqual(new Set(['a']));
     } finally {
       m.teardown();
     }

@@ -7,6 +7,7 @@
  * 联动，票 10 票内裁定）。 */
 import type { Bounds } from './viewport';
 import type { CanvasEdge, CanvasGraphState, CanvasGroup, CanvasNode } from './types';
+import { boundsToRect, isValidBounds, rectToBounds } from './geometry';
 
 /** 折叠态组框固定宽（图坐标 px——spec §4.3 建议值；宿主 CSS 只改视觉不改几何）。 */
 export const GROUP_COLLAPSED_WIDTH = 220;
@@ -15,19 +16,7 @@ export const GROUP_COLLAPSED_HEIGHT = 64;
 
 /** 组框当前矩形→图坐标 Bounds（展开框记录形）。 */
 function boundsOf(group: CanvasGroup): Bounds {
-  return {
-    minX: group.x,
-    minY: group.y,
-    maxX: group.x + group.width,
-    maxY: group.y + group.height,
-  };
-}
-
-/** 展开框形状守卫（宿主数据不设信：有限数且 min≤max）。 */
-function isValidBounds(bounds: Bounds | undefined): bounds is Bounds {
-  if (bounds === undefined) return false;
-  const values = [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY];
-  return values.every(Number.isFinite) && bounds.maxX >= bounds.minX && bounds.maxY >= bounds.minY;
+  return rectToBounds(group);
 }
 
 function groupOf(
@@ -62,15 +51,7 @@ export function expandGroup(graph: CanvasGraphState, groupId: string): CanvasGra
   delete base.expandedBounds;
   delete base.collapseShifts;
   const bounds = group.expandedBounds;
-  const restored: CanvasGroup = isValidBounds(bounds)
-    ? {
-        ...base,
-        x: bounds.minX,
-        y: bounds.minY,
-        width: bounds.maxX - bounds.minX,
-        height: bounds.maxY - bounds.minY,
-      }
-    : base;
+  const restored: CanvasGroup = isValidBounds(bounds) ? { ...base, ...boundsToRect(bounds) } : base;
   return { ...graph, groups: graph.groups.map((g) => (g.id === groupId ? restored : g)) };
 }
 

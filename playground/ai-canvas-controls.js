@@ -17,6 +17,10 @@ const TOGGLES = {
   zoom: '缩放控件',
   overlay: 'overlay',
   overlayInteractive: 'overlay 指针',
+  gapHandles: '间距手柄',
+  edgeTools: '悬停剪断',
+  edgeHidden: '隐藏连线',
+  lowLod: '低配档内容',
 };
 
 /** 循环词表：key→值序列与文案（背景/小地图渲染档/2D 边层）。 */
@@ -32,12 +36,13 @@ const CYCLES = {
   edgeLayer: { values: ['svg', 'canvas'], labels: { svg: 'svg', canvas: 'canvas' } },
 };
 
-/** 布尔开关的挂载类副作用。 */
+/** 布尔开关的挂载类副作用（卫星件/低配档靠 props 或在挂载期求值的态）。 */
 function hooksOf(context) {
   return {
     history: context.remountHistory,
     minimapStats: context.remountMinimap,
     zoom: context.remountZoom,
+    gapHandles: context.remountGapHandles,
   };
 }
 
@@ -126,6 +131,18 @@ function bumpEdgeData(context) {
   memo.edgeData = `${target.id} ${JSON.stringify(patch)}`;
 }
 
+/** 悬停剪断探针：悬停边中点，400ms 后读剪断钮 DOM（edgeTools 关时恒 0）。 */
+function hoverCut(context, edgeId) {
+  const hovering = context.probes.hoverEdge(edgeId);
+  const snapshot = () => {
+    const count = document.querySelectorAll('[data-fl-edge-cut]').length;
+    context.memo.edgeCut = { edgeId, hovering, cut: count };
+    context.refresh();
+  };
+  context.memo.edgeCut = { edgeId, hovering, cut: 0 };
+  setTimeout(snapshot, 480);
+}
+
 /** 动作表（data-ai-action 值→执行体）；每项动作后统一 refresh。 */
 function actionsOf(context) {
   const { controller, state, probes, memo } = context;
@@ -144,6 +161,15 @@ function actionsOf(context) {
       ensureSnapBaseline(controller);
       memo.snap = probes.snapProbe('prompt', 'image');
     },
+    'duplicate-alt-click': () => (memo.duplicate = probes.altClick('router')),
+    'duplicate-alt-drag': () => (memo.duplicate = probes.altDrag('router', 90, 60)),
+    'duplicate-command': () => (memo.duplicate = probes.duplicateCommand('router')),
+    'gap-handles-demo': () => (memo.gapDemo = probes.selectNodes(['log', 'review'])),
+    'batch-connect': () => (memo.batchConnect = probes.batchConnect('router')),
+    'edge-select': () => (memo.edgeSelection = probes.selectEdge('e-image-router')),
+    'edge-delete': () =>
+      (memo.edgeSelection = { edgeId: 'e-image-router', ...probes.deleteSelection() }),
+    'edge-cut-hover': () => hoverCut(context, 'e-prompt-router'),
     'readonly-probe': () => (memo.readOnly = probes.readOnlyProbe('prompt')),
     fit: () => probes.fit(),
     undo: () => controller.undo(),

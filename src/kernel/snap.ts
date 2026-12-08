@@ -17,6 +17,7 @@
  *   不依赖对象键序或浮点噪声。
  */
 import type { Rect } from './geometry';
+import { unionRect } from './geometry';
 import { bestSpacing } from './snap-spacing';
 import type { SpacingPick, SpacingSnapGuide } from './snap-spacing';
 
@@ -277,19 +278,4 @@ function anchorsOf(rect: Rect, axis: SnapAxis, align: SnapAlign): number[] {
   const start = axis === 'vertical' ? rect.x : rect.y;
   const end = start + (axis === 'vertical' ? rect.width : rect.height);
   return align === 'edges' ? [start, end] : [start, start + (end - start) / 2, end];
-}
-
-/** 移动矩形集并集包围盒（多选/整组按整体吸附；单矩形原样）。 */
-function unionRect(rects: readonly SnapRect[]): Rect {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const rect of rects) {
-    minX = Math.min(minX, rect.x);
-    minY = Math.min(minY, rect.y);
-    maxX = Math.max(maxX, rect.x + rect.width);
-    maxY = Math.max(maxY, rect.y + rect.height);
-  }
-  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }

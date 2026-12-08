@@ -57,7 +57,10 @@ export interface CanvasViewProps {
    * true=悬停边约 400ms 在边中点显示剪断钮（`data-fl-edge-cut`=边 id），点击删边
    * 恰一张快照可撤销；指针离开/Esc 收起；触屏与只读姿态（readOnly）不启用。
    * 剪断钮只吃自身命中面（不抢画布手势），颜色走 `--fl-edge-cut-bg/-border/-fg`
-   * token（带浅色回退）。纯呈现旁挂：不进图数据/undo/序列化/semanticHash。 */
+   * token（带浅色回退）。纯呈现旁挂：不进图数据/undo/序列化/semanticHash。
+   * **冻结边不出钮（有意为之，不静默放宽）**：任一端节点锁定即整条边冻结——全局
+   * 锁契约「锁定节点不可拆线」优先于悬停工具便捷性（与 Delete 的 deletableEdgeIds
+   * 同一 isEdgeFrozen 单点）；宿主若要剪冻结边，先解锁或走显式改连。 */
   edgeTools?: boolean;
   /** 隐藏全部连线（票 14，spec §4.5）：不传/false=关（DOM 与今天一致）；true=
    * 卸载连线视觉层及其几何派生订阅，保留图、连接关系/索引与素材引用——不影响

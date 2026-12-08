@@ -8,7 +8,13 @@
  * 票 09：候选场同时携带组框表（组数远小于节点数，全量搬运）——选区侧据此识别
  * 整组拖动并按组框吸附；组框不是候选（候选仍只认节点矩形）。
  * 配置与参考线均零通知零快照：参考线是侧车呈现态（不进图/undo/序列化）。 */
-import { nodeRect, resolveSnapOptions, visibleGraphRect, visibleNodes } from '../kernel/index';
+import {
+  hittableNodes,
+  nodeRect,
+  resolveSnapOptions,
+  visibleGraphRect,
+  visibleNodes,
+} from '../kernel/index';
 import type {
   CanvasGraphState,
   CanvasGroup,
@@ -53,7 +59,9 @@ export class SnapActions {
     return dragging ? this.guides : EMPTY_SNAP_GUIDES;
   }
 
-  /** 拖动候选场：视口剔除→排除移动 id→矩形表；关档 undefined（拖动零变化）。 */
+  /** 拖动候选场：视口剔除→排除移动 id→矩形表；关档 undefined（拖动零变化）。
+   * 候选只取 hittableNodes（票 10 复核 P0）：折叠组的隐藏成员不吸引吸附——它们
+   * 没有挂载面，吸附到看不见的边会让拖动「凭空跳」。 */
   arena(
     graph: CanvasGraphState,
     viewport: CanvasViewport,
@@ -65,7 +73,8 @@ export class SnapActions {
     const size = this.viewSize();
     const rect =
       size === undefined ? undefined : visibleGraphRect(viewport, size, SNAP_CANDIDATE_OVERSCAN_PX);
-    const visible = rect === undefined ? graph.nodes : visibleNodes(source, graph.nodes, rect);
+    const nodes = hittableNodes(graph);
+    const visible = rect === undefined ? nodes : visibleNodes(source, nodes, rect);
     const candidates: SnapRect[] = [];
     for (const node of visible) {
       if (movingIds.has(node.id)) continue;

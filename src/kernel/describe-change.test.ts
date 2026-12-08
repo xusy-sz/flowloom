@@ -15,6 +15,7 @@ import {
   updateNodeData,
 } from './graph';
 import { groupNodes, ungroup } from './group';
+import { collapseGroupLayout } from './group-reflow';
 import { describeChange } from './describe-change';
 
 /** 派生尺寸源（组几何/去重落位不读词表也能跑——组测试同款空词表）。 */
@@ -162,6 +163,43 @@ describe('describeChange 历史 diff 描述（票 05）', () => {
       kind: 'collapse',
       count: 1,
       expanded: true,
+    });
+  });
+
+  it('group collapse：折叠/展开报 collapse——组框压缩不升级为 resize/mixed', () => {
+    const grouped = groupNodes(src, graphOf(node('a'), node('b', 'step', 200, 0)), 'g1', [
+      'a',
+      'b',
+    ]);
+    const folded = collapseGroupLayout(grouped, 'g1', { source: src }).graph;
+    expect(folded.groups[0]?.collapsed).toBe(true);
+    expect(describeChange(grouped, folded)).toEqual({
+      kind: 'collapse',
+      count: 1,
+      expanded: false,
+    });
+    const unfolded = collapseGroupLayout(folded, 'g1', { source: src }).graph;
+    expect(unfolded.groups[0]?.collapsed).toBeUndefined();
+    expect(describeChange(folded, unfolded)).toEqual({
+      kind: 'collapse',
+      count: 1,
+      expanded: true,
+    });
+  });
+
+  it('group collapse 让位：位移从属于折叠手势，仍报 collapse（非 mixed move/resize）', () => {
+    const grouped = groupNodes(src, graphOf(node('a'), node('b', 'step', 200, 0)), 'g1', [
+      'a',
+      'b',
+    ]);
+    const withPeer = addNode(grouped, node('c', 'step', 600, 0));
+    const folded = collapseGroupLayout(withPeer, 'g1', { source: src }).graph;
+    // 让位真实发生：c 左移到压缩盒外保持原间距（600 → 420）
+    expect(folded.nodes.find((n) => n.id === 'c')?.x).toBe(420);
+    expect(describeChange(withPeer, folded)).toEqual({
+      kind: 'collapse',
+      count: 1,
+      expanded: false,
     });
   });
 

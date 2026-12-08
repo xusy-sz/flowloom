@@ -21,6 +21,10 @@ export function createAiCanvasState(initial = {}) {
     overlay: true,
     overlayInteractive: false,
     edgeLayer: 'svg',
+    gapHandles: false,
+    edgeTools: false,
+    edgeHidden: false,
+    lowLod: false,
     ...initial,
   });
   return state;

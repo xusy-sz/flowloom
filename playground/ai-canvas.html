@@ -84,6 +84,13 @@
         bottom: 12px;
         z-index: 6;
       }
+      /* 间距手柄卫星容器（票 07）：与画布可视区同几何；根铺满不拦截指针。 */
+      #fl-gap {
+        position: absolute;
+        inset: 0 360px 0 0;
+        z-index: 5;
+        pointer-events: none;
+      }
       /* 右侧读数栏：说明/历史/缩放/逐项读数（可滚动，卫星件容器自带定位） */
       .fl-demo-side {
         position: absolute;
@@ -221,6 +228,10 @@
           <button type="button" data-ai-cycle="background">背景：dot</button>
           <button type="button" data-ai-toggle="overlay">overlay：开</button>
           <button type="button" data-ai-toggle="overlayInteractive">overlay 指针：关</button>
+          <button type="button" data-ai-toggle="gapHandles">间距手柄：关</button>
+          <button type="button" data-ai-toggle="edgeTools">悬停剪断：关</button>
+          <button type="button" data-ai-toggle="edgeHidden">隐藏连线：关</button>
+          <button type="button" data-ai-toggle="lowLod">低配档内容：关</button>
         </div>
         <div class="fl-demo-bar">
           <button type="button" data-ai-action="external">外部新增节点</button>
@@ -234,9 +245,21 @@
           <button type="button" data-ai-action="reset">重置页面</button>
           <span class="fl-hint">拖节点/拖边试手感；吸附开时靠近对齐会出参考线</span>
         </div>
+        <div class="fl-demo-bar">
+          <button type="button" data-ai-action="duplicate-alt-click">Alt 单击（不复制）</button>
+          <button type="button" data-ai-action="duplicate-alt-drag">Alt 拖拽复制</button>
+          <button type="button" data-ai-action="duplicate-command">Mod+D 复制</button>
+          <button type="button" data-ai-action="gap-handles-demo">选中同列两节点</button>
+          <button type="button" data-ai-action="batch-connect">批量连线</button>
+          <button type="button" data-ai-action="edge-select">选中边</button>
+          <button type="button" data-ai-action="edge-delete">Delete 删边</button>
+          <button type="button" data-ai-action="edge-cut-hover">悬停剪断探针</button>
+          <span class="fl-hint">复制/连线/边操作逐项读数见右侧</span>
+        </div>
       </div>
 
       <div id="fl-mini"></div>
+      <div id="fl-gap"></div>
 
       <aside class="fl-demo-side">
         <h3>AI canvas 组合验收（票 20 · spec §4.17）</h3>
@@ -258,7 +281,7 @@
         <pre id="fl-readout">载入中…</pre>
 
         <details class="fl-checklist">
-          <summary>验收清单（15 项，逐条可操作）</summary>
+          <summary>验收清单（22 项，逐条可操作）</summary>
           <ul>
             <li>富内容节点：文本/图片/视频占位三角同图（内容节点开关）</li>
             <li>nodeStates：状态袋 + 进度条（节点状态开关 + 进度按钮）</li>
@@ -275,6 +298,13 @@
             <li>点阵/网格/十字背景（背景循环）</li>
             <li>world overlay（overlay 开关 + overlay 指针）</li>
             <li>2D 基础边层 DOM 路径下降（2D 边层循环；边标签关时对照最清晰）</li>
+            <li>间距手柄（间距手柄开关 + 「选中同列两节点」后拖手柄/双击均分）</li>
+            <li>Alt 单击只选中、Alt 拖拽复制与 Mod+D（三个复制按钮 + 复制读数）</li>
+            <li>多选批量连线（批量连线按钮 + 建/跳过读数）</li>
+            <li>边选中 + Delete 删边（选中边/Delete 删边按钮 + 边选中读数）</li>
+            <li>悬停剪断（悬停剪断开关 + 悬停剪断探针）</li>
+            <li>隐藏连线（隐藏连线开关：SVG 轨道归零、图边数不变）</li>
+            <li>低配档内容槽（低配档内容开关：其他节点变块、lowTier 节点仍出 lod:low 缩略）</li>
           </ul>
         </details>
       </aside>

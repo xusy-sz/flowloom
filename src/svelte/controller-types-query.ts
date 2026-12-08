@@ -144,6 +144,10 @@ export interface CanvasControllerQuery<TNode extends CanvasNode<unknown, string>
    * 已按视口剔除并排除 movingIds（组框缩放传成员 id——框边只吸附其他节点）。宿主
    * 正常只经 CanvasView.snap 配置，无需调用本方法。 */
   snapArena(movingIds: ReadonlySet<string>): SnapArena | undefined;
+  /** 拖动帧参考线写入（票 08 **渲染层内部缝**）：派发环把选区机结果（含票 03 复核
+   * 的 Alt 复制越阈帧）写进侧车槽，渲染层经 getSnapGuides 读；手势结束写空数组。
+   * 参考线是呈现旁挂（不进图/undo/序列化），宿主正常只经 `CanvasView.snap` 配置。 */
+  setSnapGuides(guides: readonly SnapGuide[]): void;
   /** CanvasView.snap prop 的声明式写入缝（票 08 **渲染层内部面**——非宿主 API；
    * 与 animationDriver 同档：CanvasView 挂载/变更写槽、卸载复位关闭）。 */
   setSnapOptions(snap: boolean | SnapOptions | undefined): void;

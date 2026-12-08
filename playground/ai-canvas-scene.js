@@ -37,7 +37,21 @@ export const VIDEO_SRC = svgDataUri(
     'video placeholder · 00:06</text></svg>',
 );
 
-/** 三型富内容词表（chrome:'content'=标题条以下交宿主内容组件）。 */
+/** 低配内容档词表项（票 17）：`lowTier:'content'` 在低配档仍挂内容槽收 lod:'low'。 */
+function lowTierDef() {
+  return {
+    typeId: 'thumb',
+    label: '低配缩略',
+    chrome: 'content',
+    lowTier: 'content',
+    color: '#0f766e',
+    defaultSize: { width: 240, height: 150 },
+    inputs: [{ portId: 'image', label: '图', typeId: 'image' }],
+    outputs: [],
+  };
+}
+
+/** 三型富内容词表（chrome:'content'=标题条以下交宿主内容组件）+ 低配内容档。 */
 function contentDefs() {
   return [
     {
@@ -67,6 +81,7 @@ function contentDefs() {
       inputs: [{ portId: 'image', label: '帧', typeId: 'image' }],
       outputs: [{ portId: 'out', label: '片', typeId: 'video' }],
     },
+    lowTierDef(),
   ];
 }
 
@@ -130,6 +145,22 @@ function promptNode() {
   };
 }
 
+/** 低配内容档节点（低配档仍出缩略图——与其它内容节点的占位块对照）。 */
+function thumbNode() {
+  return {
+    id: 'thumb',
+    typeId: 'thumb',
+    x: 900,
+    y: 640,
+    data: {
+      'fl:title': '低配缩略',
+      kind: 'image',
+      src: IMAGE_SRC,
+      caption: 'lowTier:content · lod:low',
+    },
+  };
+}
+
 /** 三个富内容节点（坐标=图坐标左上角；content 档尺寸由词表 defaultSize 决定）。 */
 function contentNodes() {
   return [
@@ -159,6 +190,7 @@ function contentNodes() {
         caption: '24fps · 预览',
       },
     },
+    thumbNode(),
   ];
 }
 

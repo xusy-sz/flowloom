@@ -16,6 +16,7 @@
   import type { CanvasController } from './controller';
   import { centerViewportOn } from '../kernel/index';
   import { satelliteIsolation } from './satellite';
+  import { capturePointer as captureRootPointer } from './pointer-capture';
   import {
     MINIMAP_DEFAULT_HEIGHT,
     MINIMAP_DEFAULT_WIDTH,
@@ -185,13 +186,9 @@
     frozen = undefined; // SVG 档松手重投影（Canvas 档底图待图变化再重画）
   }
 
-  /** 拖拽期间捕获指针（jsdom 无实现，容错跳过——CanvasView 同法）。 */
+  /** 拖拽期间捕获指针（jsdom 无实现，容错跳过——共享 pointer-capture helper）。 */
   function capturePointer(e: PointerEvent) {
-    try {
-      root?.setPointerCapture(e.pointerId);
-    } catch {
-      /* 指针已失效或环境无指针捕获（jsdom） */
-    }
+    captureRootPointer(root, e.pointerId);
   }
 
   /** 位图落笔（票 06）：DPR 尺寸/像素上限→取 context→key 去抖→一批 paint。 */

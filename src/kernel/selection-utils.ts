@@ -6,6 +6,10 @@ import type { CanvasGraphState, CanvasNode } from './types';
 import type { SelectionGesture } from './selection';
 import type { Rect } from './geometry';
 
+/** 空边集哨兵（单一共享常量，票 13 复核）：选区机 `edges` 为加性可选字段，读面
+ * 统一 `state.edges ?? EMPTY_EDGES`；空集只读不改写——所有缺省读面同引用。 */
+export const EMPTY_EDGES: ReadonlySet<string> = new Set<string>();
+
 /** 选区 id 集→节点对象投影（票 44 宿主便捷面单源）：图序保形（与点选次序无关）、
  * 节点对象同引用（图不可变值语义——未变节点恒同对象，store 面去抖依据）；空集
  * 空数组。controller.getSelectedNodes 与 selection store 两消费方同实现。 */

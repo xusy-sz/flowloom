@@ -20,6 +20,7 @@
 <figure
   class="ai-content ai-content-{kind}"
   class:ai-content-selected={selected}
+  class:ai-content-low={lod === 'low'}
   data-ai-content={kind}
   data-ai-content-node={id}
   data-ai-content-tier={tier}
@@ -129,5 +130,13 @@
   .ai-content-selected {
     outline: 2px solid var(--fl-selection, #2563eb);
     outline-offset: -2px;
+  }
+  /* 低配档廉价缩略（票 17 宿主姿势）：去饱和 + 去掉字幕条，证明宿主可用低成本
+   * 视觉维持可辨识度；几何/挂载仍由库的 lowTier:'content' 槽决定。 */
+  .ai-content-low .ai-content-media {
+    filter: saturate(0.35) contrast(0.9);
+  }
+  .ai-content-low .ai-content-chip {
+    display: none;
   }
 </style>

@@ -128,7 +128,9 @@
     capturePointer((event.currentTarget as HTMLElement | null) ?? undefined, event.pointerId);
   }
 
-  /** 拖动帧（票 12）：屏幕位移折图→新框→仅边吸附；只写预览/参考线，零图零快照。 */
+  /** 拖动帧（票 12）：屏幕位移折图→新框→仅边吸附；只写预览/参考线，零图零快照。
+   * Alt（spec §4.2 复核 P0）：按住 Alt 临时关吸附——预览框精确跟手、零参考线，
+   * 与节点拖动同一语义（松开后下一帧恢复吸附）。 */
   function moveResize(event: PointerEvent): void {
     const current = drag;
     if (current === null) return;
@@ -137,12 +139,8 @@
     const dx = (event.clientX - current.originX) / current.scale;
     const dy = (event.clientY - current.originY) / current.scale;
     const raw = resizeBounds(current.start, current.handle, dx, dy);
-    const snapped = snapResizeBounds(
-      controller.snapArena(current.memberIds),
-      raw,
-      current.handle,
-      current.scale,
-    );
+    const arena = event.altKey ? undefined : controller.snapArena(current.memberIds);
+    const snapped = snapResizeBounds(arena, raw, current.handle, current.scale);
     drag = { ...current, current: snapped.bounds };
     guides = snapped.guides;
   }

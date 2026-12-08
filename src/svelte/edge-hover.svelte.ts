@@ -7,10 +7,10 @@
  * 票 14 增 hidden 读面：`CanvasView.edgeHidden` 时跳过边命中并清 hovered——隐藏态
  * 不跑 hitTestSelectableEdge（正常态保留 data-fl-edge-hover 钩子）。 */
 import type { CanvasGraphState, EdgeShape, Point } from '../kernel/index';
-import { hitTestNode, hitTestSelectableEdge } from '../kernel/index';
+import { hitTestNode, hitTestSelectableEdge, hittableNodes } from '../kernel/index';
 import type { CanvasController } from './controller';
 import { pointerGestureActive } from './canvas-gesture';
-import { elementRect } from './input-normalize';
+import { bindRootPointer } from './root-pointer';
 
 export interface EdgeHoverView {
   readonly edgeId: string | undefined;
@@ -51,28 +51,18 @@ export function createEdgeHover(
   };
 }
 
-/** 根监听挂载/重挂（$effect 收口）：pointermove 换算画布局部点，leave 清空。 */
+/** 根监听挂载/重挂（$effect 收口；绑定体=共享 bindRootPointer）。 */
 function bindHover(
   root: () => HTMLElement | undefined,
   move: (point: Point, pointerType: string | undefined) => void,
   clear: () => void,
 ): () => void {
-  const el = root();
-  if (el === undefined) return () => {};
-  const onMove = (e: PointerEvent): void => {
-    const rect = elementRect(el);
-    move({ x: e.clientX - rect.left, y: e.clientY - rect.top }, e.pointerType);
-  };
-  const onLeave = (): void => clear();
-  el.addEventListener('pointermove', onMove);
-  el.addEventListener('pointerleave', onLeave);
-  return () => {
-    el.removeEventListener('pointermove', onMove);
-    el.removeEventListener('pointerleave', onLeave);
-  };
+  return bindRootPointer(root(), (point, event) => move(point, event.pointerType), clear);
 }
 
-/** 悬停命中（手势在途/节点占位=无；否则可选中边路径）。 */
+/** 悬停命中（手势在途/节点占位=无；否则可选中边路径）。节点让位只认 hittableNodes
+ * （票 10 复核 P0）：折叠组的隐藏成员不遮住其旧矩形下方的可见边；隐藏边本身由
+ * hitTestEdgePath 的可命中边集（hittableEdges）剔除。 */
 function hitEdge(
   controller: CanvasController,
   edgeShape: EdgeShape | undefined,
@@ -82,6 +72,6 @@ function hitEdge(
   const graph: CanvasGraphState = controller.getState();
   const viewport = controller.getViewport();
   const source = { registry: controller.registry, subgraphs: graph.subgraphs };
-  if (hitTestNode(viewport, source, graph.nodes, point) !== undefined) return undefined;
+  if (hitTestNode(viewport, source, hittableNodes(graph), point) !== undefined) return undefined;
   return hitTestSelectableEdge({ graph, viewport, ...source, edgeShape }, point);
 }

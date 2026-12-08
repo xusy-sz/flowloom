@@ -64,7 +64,30 @@ describe('controller.duplicateSelection（程序化面——票 03）', () => {
 });
 
 describe('Alt 拖拽复制手势（票 03）', () => {
-  it('按下即克隆全选、副本跟手、原节点不动；中途松开 Alt 不取消；松手一张快照', () => {
+  it('Alt 单击只选中：不克隆、零图变、零快照（未越 3px 死区）', () => {
+    const controller = singleNodeController();
+    selectA(controller);
+    const graph = controller.getState();
+    controller.dispatchInput({
+      type: 'pointer-down',
+      x: 80,
+      y: 24,
+      button: 0,
+      modifiers: ['alt'],
+    });
+    expect(controller.getSelectionState().gesture.kind).toBe('duplicate-pending');
+    expect(controller.getSelectionState().selected).toEqual(new Set(['a']));
+    expect(controller.getState()).toBe(graph); // 待定=图零写入
+    controller.dispatchInput({ type: 'pointer-move', x: 82, y: 25, modifiers: ['alt'] });
+    expect(controller.getState()).toBe(graph); // 死区内仍不克隆
+    controller.dispatchInput({ type: 'pointer-up', x: 82, y: 25, modifiers: noMod });
+    expect(controller.getState().nodes).toHaveLength(1);
+    expect(controller.getSelectionState().gesture.kind).toBe('idle');
+    expect(controller.getSelectionState().selected).toEqual(new Set(['a']));
+    expect(controller.canUndo()).toBe(false); // 单击零快照
+  });
+
+  it('越阈才克隆全选、副本按总位移跟手、原节点不动；中途松开 Alt 不取消；松手一张快照', () => {
     const controller = singleNodeController();
     selectA(controller);
     controller.dispatchInput({
@@ -75,13 +98,15 @@ describe('Alt 拖拽复制手势（票 03）', () => {
       modifiers: ['alt'],
     });
     const down = controller.getSelectionState();
-    expect(down.gesture).toMatchObject({ kind: 'drag', duplicate: true });
-    expect(controller.getState().nodes).toHaveLength(2);
-    const copyId = [...down.selected][0]!;
-    expect(copyId).not.toBe('a');
-    expect(controller.getState().nodes.find((n) => n.id === copyId)).toMatchObject({ x: 0, y: 0 });
+    expect(down.gesture.kind).toBe('duplicate-pending');
+    expect(controller.getState().nodes).toHaveLength(1); // 起手不克隆
     // 拖动中松开 Alt（modifiers 无 alt）——副本照旧跟手
     controller.dispatchInput({ type: 'pointer-move', x: 120, y: 64, modifiers: noMod });
+    const afterMove = controller.getSelectionState();
+    expect(afterMove.gesture).toMatchObject({ kind: 'drag', duplicate: true });
+    expect(controller.getState().nodes).toHaveLength(2);
+    const copyId = [...afterMove.selected][0]!;
+    expect(copyId).not.toBe('a');
     expect(controller.getState().nodes.find((n) => n.id === copyId)).toMatchObject({
       x: 40,
       y: 40,
@@ -93,7 +118,7 @@ describe('Alt 拖拽复制手势（票 03）', () => {
     expect(controller.getState().nodes).toEqual([expect.objectContaining({ id: 'a', x: 0, y: 0 })]);
   });
 
-  it('完整组随 Alt 拖拽复制：组框与成员一起跟手，原组不动', () => {
+  it('完整组随 Alt 拖拽复制：越阈后组框与成员一起跟手，原组不动', () => {
     const initial: CanvasGraphState = {
       nodes: [
         { id: 'a', typeId: 'step', x: 0, y: 0, data: {} },
@@ -122,9 +147,12 @@ describe('Alt 拖拽复制手势（票 03）', () => {
       button: 0,
       modifiers: ['alt'],
     });
+    expect(controller.getState().nodes).toHaveLength(2); // 待定：未克隆
+    expect(controller.getState().groups).toHaveLength(1);
+    expect(controller.getSelectionState().gesture.kind).toBe('duplicate-pending');
+    controller.dispatchInput({ type: 'pointer-move', x: 20, y: 20, modifiers: noMod });
     expect(controller.getState().nodes).toHaveLength(4);
     expect(controller.getState().groups).toHaveLength(2);
-    controller.dispatchInput({ type: 'pointer-move', x: 20, y: 20, modifiers: noMod });
     const [originalGroup, copiedGroup] = controller.getState().groups;
     expect(originalGroup).toMatchObject({ id: 'g1', memberIds: ['a', 'b'], x: -20, y: -20 });
     expect(copiedGroup?.id).not.toBe('g1');

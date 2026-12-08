@@ -201,7 +201,7 @@ describe('CanvasView 分组折叠渲染（票 10）', () => {
     }
   });
 
-  it('只读姿态：折叠钮不渲染、双击组头不折叠（门面拦截零快照）', () => {
+  it('只读姿态：折叠钮不渲染、双击组头不折叠（UI 拦手势）；程序化 toggle 恒放行', () => {
     const f = mountView(true);
     try {
       fire(f.canvas, 'pointermove', ON_BOX_GAP);
@@ -211,6 +211,11 @@ describe('CanvasView 分组折叠渲染（票 10）', () => {
       flushSync();
       expect(f.controller.getState().groups[0]?.collapsed).toBeUndefined();
       expect(f.controller.canUndo()).toBe(false);
+      // 程序化面与其它布局命令同姿态：只读拦用户手势，不拦程序写。
+      expect(f.controller.toggleGroupCollapsed('g1')).toBe(true);
+      flushSync();
+      expect(f.controller.getState().groups[0]?.collapsed).toBe(true);
+      expect(f.controller.canUndo()).toBe(true);
     } finally {
       f.teardown();
     }

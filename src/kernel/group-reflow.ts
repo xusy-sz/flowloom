@@ -1,16 +1,20 @@
 /** 分组折叠让位（票 11）：折叠相位按压缩后的固定卡片盒重算同排/同列后继的位移，
  * 展开相位从压缩相位双轴反解。几何契约（spec §4.3）：
- * - 收缩时同排右侧后继左移、同列下方后继上移——节点到展开框右/下缘的间距与到压缩盒
- *   右/下缘的间距相等，收起的空间真正被利用；压缩盒反而更大时 signed 位移为正
- *   （右移/下移避让，不遮挡邻居）。票面「右移/下移」描述的是展开方向的还原，折叠方向
- *   以「保持原间距」为准（reference 行为契约：折叠=后续内容自动靠近）。
+ * - **方向偏差（票 11 明示，不静默翻转）**：spec §4.3 字面写「折叠后同排右侧节点
+ *   右移、下方节点下移」，但同一节又说「收起的空间真正被利用」——两句互相矛盾：
+ *   组框从 400 压到 220 时，右侧邻居若**右移**反而远离压缩盒，空间没有被利用。
+ *   本实现按「利用空间」的意图取**左移/上移**（向压缩卡片靠拢）：节点到展开框
+ *   右/下缘的间距与到压缩盒右/下缘的间距相等。票面「右移/下移」描述的是展开方向
+ *   的还原（reference 行为契约：折叠=后续内容自动靠近）。
+ * - 压缩盒反而更大时 signed 位移为正（右移/下移避让，不遮挡邻居）。
  * - 同排/同列按 28px 容差判定（顶层坐标），只用压缩前的组框行/列带，不以整个展开框
  *   吞并其它行列；锁定外部节点不作候选并作同轴屏障（其后继也停）。
  * - 终点若与任一节点制造新重叠（原已重叠不算）则放弃该轴整段，另一轴仍可移动。
- * - 让位记录住 `CanvasGroup.collapseShifts`（布局半边、不进 semanticHash）：值为被推动
- *   节点的**折叠前位置锚点**——仅存位移无法区分「仍在折叠后位置」与「用户已手动移动」
- *   （Point 只有两数，不扩 schema 就需绝对锚点）；位移本身由两相位尺寸差反解。
- * - 展开仅当节点仍在折叠后位置（原锚点 + 轴位移组合）才还原，手动移动保留新位置。
+ * - 让位记录住 `CanvasGroup.collapseShifts`（布局半边、不进 semanticHash）：值是
+ *   **折叠前位置锚点**而非原始位移——仅存位移无法区分「仍在折叠后位置」与「用户已
+ *   手动移动」（Point 只有两数，不扩 schema 就需绝对锚点）；位移本身由两相位尺寸差
+ *   反解。展开仅当节点仍在折叠后位置（原锚点 + 轴位移组合）才还原，手动移动保留
+ *   新位置。
  * 本模块是纯内核函数：零 DOM/Svelte，节点尺寸走 DefSource 单源，no-op 同引用。 */
 import type { DefSource, Rect } from './geometry';
 import type { NodeLocks } from './locks';
@@ -22,7 +26,7 @@ import {
   collapseGroup,
   expandGroup,
 } from './group-collapse';
-import { nodeRect } from './geometry';
+import { nodeRect, rectToBounds, rectsIntersect } from './geometry';
 import { isNodeLocked } from './locks';
 
 /** 同排/同列容差（图坐标 px；票 11 spec §4.3——reference ROW_TOLERANCE 同值）。 */
@@ -177,9 +181,10 @@ function shiftedRect(node: CanvasNode, ctx: CollisionContext): Rect {
   };
 }
 
-/** 严格矩形相交（贴边不算重叠——与既有命中/包围盒口径一致）。 */
+/** 矩形相交（票 13 复核 P1：几何单点=geometry.rectsIntersect 的 Bounds 闭区间
+ * 口径——贴边也算相交，让位判定更保守，不给邻居留零间隙贴边）。 */
 function overlaps(a: Rect, b: Rect): boolean {
-  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+  return rectsIntersect(rectToBounds(a), rectToBounds(b));
 }
 
 /** 位移落图：逐节点写目标坐标并记录折叠前锚点（图节点顺序= movedIds 顺序）。 */

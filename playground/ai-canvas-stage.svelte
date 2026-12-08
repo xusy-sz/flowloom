@@ -11,7 +11,12 @@
 
   let { controller, state } = $props();
 
-  const nodeComponents = { prompt: AiContent, image: AiContent, video: AiContent };
+  const nodeComponents = {
+    prompt: AiContent,
+    image: AiContent,
+    video: AiContent,
+    thumb: AiContent,
+  };
 
   /** 状态袋（nodeStates）：进度值走宿主 $state，推进按钮改它即活图更新（零 undo）。 */
   function buildStates(progress) {
@@ -30,6 +35,10 @@
   const background = $derived(
     state.background === 'off' ? undefined : { variant: state.background, gap: 24 },
   );
+  /** 强制低配档（票 17 验收）：阈值设到视口上限之上=常驻 low；关=1.34.0 缺省档位。
+   * 低配档下普通内容节点只剩占位块，`lowTier:'content'` 的 thumb 仍挂内容槽收
+   * lod:'low'（宿主画廉价缩略图）。 */
+  const lod = $derived(state.lowLod ? { lowBelowScale: 2, midBelowScale: false } : undefined);
 </script>
 
 {#snippet worldOverlay()}
@@ -53,6 +62,9 @@
     overlay={state.overlay ? worldOverlay : undefined}
     overlayInteractive={state.overlayInteractive}
     edgeLayer={state.edgeLayer}
+    edgeTools={state.edgeTools}
+    edgeHidden={state.edgeHidden}
+    {lod}
   />
 </div>
 

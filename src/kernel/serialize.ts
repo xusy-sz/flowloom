@@ -15,6 +15,7 @@ import type {
   SemanticSubgraph,
 } from './types';
 import { pruneSubgraphCascades } from './subgraph-prune';
+import { isValidBounds } from './geometry';
 import type { Bounds, Point } from './viewport';
 
 export function toUiFormat(graph: CanvasGraphState, viewport: CanvasViewport): CanvasUiFormat {
@@ -159,14 +160,16 @@ function reviveGroupCollapse(
     : { collapsed: true, expandedBounds: bounds, collapseShifts: shifts };
 }
 
-/** 展开框守卫：四边有限数且 min≤max。 */
+/** 展开框守卫：原始档四边有限数且 min≤max——形状守卫与组折叠单源
+ * geometry.isValidBounds（票 10 复核 P1：Bounds 处理不再两套口径）。 */
 function reviveBounds(raw: unknown): Bounds | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined;
   const b = raw as Record<string, unknown>;
   const { minX, minY, maxX, maxY } = b;
   if (!isFiniteNumber(minX) || !isFiniteNumber(minY)) return undefined;
   if (!isFiniteNumber(maxX) || !isFiniteNumber(maxY)) return undefined;
-  return maxX >= minX && maxY >= minY ? { minX, minY, maxX, maxY } : undefined;
+  const candidate = { minX, minY, maxX, maxY };
+  return isValidBounds(candidate) ? candidate : undefined;
 }
 
 function isFiniteNumber(value: unknown): value is number {

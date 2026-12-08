@@ -1,7 +1,7 @@
 // controller 分组折叠命令（票 10）：toggleGroupCollapsed 折叠/展开各恰一张快照（undo
-// 回相位、redo 再折）；未知组 no-op 零快照零订阅；只读姿态拦截（false 零快照）；折叠
-// 布局住 UI 格式 layout.groups、semanticHash 恒不变；选区/图数据保持原样（选中成员
-// 折叠后仍选中，仅挂载面隐藏——渲染层负责）。
+// 回相位、redo 再折）；未知组 no-op 零快照零订阅；只读姿态只拦用户手势、程序化恒放行
+// （复核 P0 统一）；折叠布局住 UI 格式 layout.groups、semanticHash 恒不变；选区/图数据
+// 保持原样（选中成员折叠后仍选中，仅挂载面隐藏——渲染层负责）。
 import { describe, expect, it } from 'vitest';
 import { groupNodes } from '../kernel/index';
 import { GROUP_COLLAPSED_HEIGHT, GROUP_COLLAPSED_WIDTH } from '../kernel/index';
@@ -81,7 +81,7 @@ describe('controller.toggleGroupCollapsed（票 10 命令式恰一张快照）',
     }
   });
 
-  it('未知组 no-op：false 零快照零订阅；只读拦截 false 零快照（图不变）', () => {
+  it('未知组 no-op：false 零快照零订阅；只读下程序化恒放行（恰一张快照）', () => {
     const c = demo();
     let notified = 0;
     const off = c.subscribe(() => {
@@ -90,12 +90,13 @@ describe('controller.toggleGroupCollapsed（票 10 命令式恰一张快照）',
     try {
       expect(c.toggleGroupCollapsed('ghost')).toBe(false);
       expect(notified).toBe(0);
+      // 只读姿态拦用户手势，不拦程序写（与 toggleNodeCollapsed/resizeGroup/
+      // duplicateSelection 同姿态；渲染层折叠钮/双击组头各自判只读）。
       c.setReadOnly(true);
-      const readOnlyNotify = notified;
-      expect(c.toggleGroupCollapsed('g1')).toBe(false);
-      expect(groupOf(c)).not.toHaveProperty('collapsed');
-      expect(notified).toBe(readOnlyNotify); // 只读拦截零通知
-      expect(c.canUndo()).toBe(false);
+      expect(c.toggleGroupCollapsed('g1')).toBe(true);
+      expect(groupOf(c)?.collapsed).toBe(true);
+      expect(notified).toBeGreaterThan(0);
+      expect(c.canUndo()).toBe(true);
     } finally {
       off();
     }
