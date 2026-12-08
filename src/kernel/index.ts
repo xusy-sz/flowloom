@@ -20,6 +20,7 @@ export * from './clipboard';
 export * from './duplicate';
 export * from './group';
 export * from './group-collapse';
+export * from './group-resize';
 export * from './reroute';
 export * from './subgraph';
 export * from './subgraph-ports';

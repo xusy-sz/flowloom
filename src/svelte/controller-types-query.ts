@@ -12,6 +12,7 @@ import type {
   NodeRegistry,
   RerouteMachineState,
   SelectionMachineState,
+  SnapArena,
   SnapGuide,
   SnapOptions,
   ViewportMachineState,
@@ -121,6 +122,10 @@ export interface CanvasControllerQuery<TNode extends CanvasNode<unknown, string>
    * 开启时非空；手势结束/空闲恒空数组（侧车态，不进图/undo/序列化）。宿主正常
    * 只经 CanvasView.snap prop 配置，无需调用本方法。 */
   getSnapGuides(): readonly SnapGuide[];
+  /** 吸附候选场（票 08/12 **渲染层内部缝**）：CanvasView.snap 关档时 undefined；候选
+   * 已按视口剔除并排除 movingIds（组框缩放传成员 id——框边只吸附其他节点）。宿主
+   * 正常只经 CanvasView.snap 配置，无需调用本方法。 */
+  snapArena(movingIds: ReadonlySet<string>): SnapArena | undefined;
   /** CanvasView.snap prop 的声明式写入缝（票 08 **渲染层内部面**——非宿主 API；
    * 与 animationDriver 同档：CanvasView 挂载/变更写槽、卸载复位关闭）。 */
   setSnapOptions(snap: boolean | SnapOptions | undefined): void;

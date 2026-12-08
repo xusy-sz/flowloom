@@ -5,6 +5,7 @@
 import type {
   AlignAxis,
   AutoLayoutOptions,
+  Bounds,
   CanvasEdge,
   CanvasNode,
   DistributeAxis,
@@ -88,6 +89,16 @@ export interface CanvasControllerEdit<TNode extends CanvasNode<unknown, string>>
    * 不含）；恰一张快照可撤销（折叠/展开各一张）。只读姿态拦截（false 零快照）；
    * 未知组 no-op 零快照零订阅返回 false。 */
   toggleGroupCollapsed(groupId: string): boolean;
+  /** 组框缩放与成员归属结算（票 12）：bounds=图坐标新框（min/max 反向自动规范化）。
+   * 松手时按节点**中心**判定——中心在框内（四边闭区间，边界算内）且未归组的普通
+   * 节点加入；本组直接成员中心在框外的移出；锁定节点不加入也不移出、他组成员不被
+   * 抢占；子图容器内的组只结算当前容器视图内的节点。成员籍以 id 表示，节点恒持
+   * 绝对坐标、组框也是绝对图坐标（「相对坐标」即成员籍本身，无坐标换算）；连线、
+   * nodeStates（宿主旁挂）、素材身份与选区集不变。框几何+成员籍合并为恰一张快照
+   * 可撤销（undo 同时还原尺寸与归属）。折叠组禁用缩放（false 零快照）；未知组/
+   * 框与成员籍皆无变化=no-op 零快照返回 false；非法 bounds 拒收。只读姿态只拦
+   * 手柄手势，本程序化方法恒放行（alignSelection 同款口径）。 */
+  resizeGroup(groupId: string, bounds: Bounds): boolean;
   /** 选中集对齐（票 13）：六轴按选区包围盒对齐（kernel alignNodes——Figma 同构）；
    * 恰一张快照可撤销；排布只动 x/y，选区不丢（票内裁定）。无位移 no-op 零快照
    * 返回 false。命令式动作（剪贴板同款口径不进内核输入契约），入口归宿主工具条/
