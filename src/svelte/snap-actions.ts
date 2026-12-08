@@ -5,15 +5,19 @@
  * 候选场在渲染层先剔除：视口图矩形（含 overscan，屏幕 px 折图单位）∩可见节点，
  * 再排除本次拖动的 id——内核 computeSnap 只做锚点最近对齐，不做全图扫描。视图
  * 尺寸未发布/0×0（jsdom/首帧）回退全量节点：候选构建仍是 O(N) 线性，语义不打折。
+ * 票 09：候选场同时携带组框表（组数远小于节点数，全量搬运）——选区侧据此识别
+ * 整组拖动并按组框吸附；组框不是候选（候选仍只认节点矩形）。
  * 配置与参考线均零通知零快照：参考线是侧车呈现态（不进图/undo/序列化）。 */
 import { nodeRect, resolveSnapOptions, visibleGraphRect, visibleNodes } from '../kernel/index';
 import type {
   CanvasGraphState,
+  CanvasGroup,
   CanvasViewport,
   DefSource,
   ResolvedSnapOptions,
   Size,
   SnapArena,
+  SnapGroupFrame,
   SnapGuide,
   SnapOptions,
   SnapRect,
@@ -61,6 +65,18 @@ export class SnapActions {
       if (movingIds.has(node.id)) continue;
       candidates.push({ id: node.id, ...nodeRect(source, node) });
     }
-    return { options, candidates };
+    return { options, candidates, groups: graph.groups.map(groupFrameOf) };
   }
+}
+
+/** 组记录→组框吸附代理（成员名单+组框矩形；组框=成员包围盒+padding）。 */
+function groupFrameOf(group: CanvasGroup): SnapGroupFrame {
+  return {
+    id: group.id,
+    memberIds: group.memberIds,
+    x: group.x,
+    y: group.y,
+    width: group.width,
+    height: group.height,
+  };
 }

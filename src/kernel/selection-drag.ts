@@ -2,10 +2,14 @@
  * 已并入的吸附修正得到原始拖距，再求新修正；Alt/未开吸附=修正归零（松开后下帧
  * 恢复）。图位移=原始拖距+修正差，写图前并入——选区机仍是唯一拖动手势写面，
  * 快照仍归松手一张。纯函数零 DOM/零 Svelte；对 selection 只做 type-only 导入
- * （运行时无环）。 */
-import { nodeRect } from './geometry';
+ * （运行时无环）。
+ * 票 09：整组拖动以候选场组框表里的组框为主吸附盒（成员内容并集只作对齐回落）；
+ * 组框来自 arena（渲染层搬运），按原始拖距平移后喂 computeSnap——与成员同位移，
+ * 不另立坐标系。 */
+import { nodeRect, type Rect } from './geometry';
 import { moveNodes } from './graph';
-import { computeSnap, type SnapGuide, type SnapRect } from './snap';
+import { computeSnap } from './snap';
+import type { SnapArena, SnapGroupFrame, SnapGuide, SnapRect } from './snap';
 import type { Point } from './viewport';
 import type { CanvasGraphState } from './types';
 import type {
@@ -39,14 +43,17 @@ export function dragMove(
   const rawDx = step.dx - applied.x;
   const rawDy = step.dy - applied.y;
   const arena = step.alt ? undefined : world.snap;
+  const raw = { x: rawDx, y: rawDy };
+  const moved = movedRects(world, world.graph, gesture.ids, raw);
   const snapped =
     arena === undefined
       ? undefined
       : computeSnap({
-          moving: movedRects(world, world.graph, gesture.ids, { x: rawDx, y: rawDy }),
+          moving: moved,
           candidates: arena.candidates,
           scale: world.viewport.scale,
           options: arena.options,
+          groupFrame: movingFrame(arena, gesture.ids, moved, raw),
         });
   const correction = snapped === undefined ? ZERO_POINT : { x: snapped.dx, y: snapped.dy };
   const graph = moveNodes(
@@ -61,6 +68,48 @@ export function dragMove(
     commit: false,
     guides: snapped?.guides ?? EMPTY_GUIDES,
   };
+}
+
+/** 整组拖动的主吸附盒（票 09）：覆盖移动集的组框按原始拖距平移后取并集；组框外
+ * 的散选节点仍按内容矩形并入（多选含整组=组框 ∪ 散选内容）。未覆盖任何整组或
+ * 候选场无组框表=undefined（多选/单节点仍走内容并集，零变化）。 */
+function movingFrame(
+  arena: SnapArena,
+  ids: ReadonlySet<string>,
+  rects: readonly SnapRect[],
+  delta: Point,
+): Rect | undefined {
+  const covered = (arena.groups ?? []).filter(
+    (group) => group.memberIds.length > 0 && group.memberIds.every((id) => ids.has(id)),
+  );
+  if (covered.length === 0) return undefined;
+  const members = new Set<string>();
+  for (const group of covered) for (const id of group.memberIds) members.add(id);
+  const boxes: Rect[] = covered.map((group) => frameAt(group, delta));
+  for (const rect of rects) {
+    if (rect.id === undefined || !members.has(rect.id)) boxes.push(rect);
+  }
+  return unionOf(boxes);
+}
+
+/** 组框按拖距平移（组框矩形与图内组记录同形）。 */
+function frameAt(group: SnapGroupFrame, delta: Point): Rect {
+  return { x: group.x + delta.x, y: group.y + delta.y, width: group.width, height: group.height };
+}
+
+/** 矩形并集（组框+散选混合盒；boxes 非空——调用方已保证至少一组）。 */
+function unionOf(boxes: readonly Rect[]): Rect {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const box of boxes) {
+    minX = Math.min(minX, box.x);
+    minY = Math.min(minY, box.y);
+    maxX = Math.max(maxX, box.x + box.width);
+    maxY = Math.max(maxY, box.y + box.height);
+  }
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
 /** 移动节点当前占位矩形（票 08）：按原始拖距平移（剔除已并入的吸附修正），

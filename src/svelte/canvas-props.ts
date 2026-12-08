@@ -106,7 +106,9 @@ export interface CanvasViewProps {
    * 按事件相位分层：pointer-down 的 Alt=复制、pointer-move 的 Alt=关吸附）；只读
    * 与程序化移动不吸附。参考线是世界坐标呈现旁挂（`--fl-guide*` token 可覆盖），
    * `pointer-events:none` 不合成画布事件；不进图/undo/序列化/semanticHash。
-   * 等间距（票 09）与组框缩放（票 12）是 SnapOptions 预置扩展位。 */
+   * 等间距（票 09）：同行/同列候选对居中吸附，参考线带 distance/segments 标签；
+   * `equalSpacing:false` 回到纯对齐。整组拖动按组框吸附（成员随框刚性平移）；
+   * 组框缩放（票 12）是 `resize` 预置扩展位。 */
   snap?: boolean | SnapOptions;
 }
 
