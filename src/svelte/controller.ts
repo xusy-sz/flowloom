@@ -46,9 +46,10 @@ import { ExportActions, createExportEnvSlot, exportHostOf } from './export-actio
 import type { ExportImageOptions, ExportPngOptions } from './export-image';
 import type { CanvasInputPointer, ResolvedInputPointer } from './input-props';
 import { SubgraphNavigation, breadcrumbOf, type FitSize } from './subgraph-navigation';
-import { HistoryCommands } from './history-actions';
+import { HistoryCommands, type HistoryEntry } from './history-actions';
 import type { NodeEdgeCommands } from './node-edge-actions';
 import type { ViewportCommands } from './viewport-actions';
+import type { GapActions } from './gap-actions';
 import {
   DEFAULT_VIEWPORT_LIMITS,
   containerViewAt,
@@ -84,6 +85,8 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   private readonly history: HistoryCommands;
   private readonly edits: NodeEdgeCommands;
   private readonly viewports: ViewportCommands;
+  /** 批量位置预览/收口面（票 07 间距手柄手势路——拖动帧不落快照）。 */
+  private readonly gap: GapActions;
   /** 票 14 起命令注册制面（命令表+绑定表+内建命令执行体——command-actions.ts）。 */
   readonly commands: CommandActions;
   readonly viewSize = createViewSizeSlot();
@@ -138,6 +141,7 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
     this.external = wired.external;
     this.edits = wired.edits;
     this.viewports = wired.viewports;
+    this.gap = wired.gap;
     this.graph = containerViewAt(this.root, []);
     this.snapshots = createSnapshotStore(this.root, options.undoLimit ?? 100);
     this.history = new HistoryCommands({
@@ -223,6 +227,16 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
 
   distributeSelection(axis: DistributeAxis): boolean {
     return this.layout.distribute(axis);
+  }
+
+  /** 批量位置预览帧（票 07 间距手柄）：写视图不落快照——语义见 controller-types。 */
+  previewNodePositions(positions: ReadonlyMap<string, Point>): void {
+    this.gap.preview(positions);
+  }
+
+  /** 批量位置松手收口（票 07）：有未落账位移恰一张快照——语义见 controller-types。 */
+  commitNodePositions(): boolean {
+    return this.gap.commit();
   }
 
   autoLayout(options?: AutoLayoutOptions): boolean {
@@ -316,6 +330,10 @@ class CanvasControllerImpl extends AnimationFacade implements CanvasController {
   canRedo = (): boolean => this.history.canRedo();
   undo = (): boolean => this.history.undo();
   redo = (): boolean => this.history.redo();
+  /** 历史时间线条目（票 05）：标签读取时差分，不暴露图快照。 */
+  getHistory = (): readonly HistoryEntry[] => this.history.getHistory();
+  /** 跳转任意历史格（票 05）：与连续 undo/redo 等价；越界 false。 */
+  jumpToHistory = (index: number): boolean => this.history.jumpToHistory(index);
   toUiFormat(): CanvasUiFormat {
     return toUiFormat(this.root, this.loop.viewport);
   }
