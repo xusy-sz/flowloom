@@ -130,12 +130,14 @@ describe('CanvasView 边形状挂载缝（票 52）', () => {
     const c = controller();
     const view = mountCanvas(c, 'step');
     try {
-      // 竖腿 (230,134) 按压 → 插入中继点（手势起拖）
+      // 竖腿 (230,134) 按压 → pending；越 3px 阈值后插入中继点（手势起拖）
       c.dispatchInput({ type: 'pointer-down', x: 230, y: 134, button: 0, modifiers: noMod });
+      expect(c.getRerouteState().gesture.kind).toBe('pending');
+      c.dispatchInput({ type: 'pointer-move', x: 230, y: 140, modifiers: noMod });
       const reroute = c.getRerouteState();
       expect(reroute.gesture.kind).toBe('drag');
       expect(c.getState().edges[0]?.reroutes).toHaveLength(1);
-      c.dispatchInput({ type: 'pointer-up', x: 230, y: 134, modifiers: noMod }); // 留点收场
+      c.dispatchInput({ type: 'pointer-up', x: 230, y: 140, modifiers: noMod }); // 留点收场
     } finally {
       view.teardown();
     }
@@ -155,7 +157,8 @@ describe('CanvasView 边形状挂载缝（票 52）', () => {
     const view3 = mountCanvas(bezierCtl);
     try {
       bezierCtl.dispatchInput({ type: 'pointer-down', x: 202, y: 65, button: 0, modifiers: noMod });
-      bezierCtl.dispatchInput({ type: 'pointer-up', x: 202, y: 65, modifiers: noMod });
+      bezierCtl.dispatchInput({ type: 'pointer-move', x: 202, y: 70, modifiers: noMod }); // 越阈=插点
+      bezierCtl.dispatchInput({ type: 'pointer-up', x: 202, y: 70, modifiers: noMod });
       expect(bezierCtl.getState().edges[0]?.reroutes).toHaveLength(1);
     } finally {
       view3.teardown();

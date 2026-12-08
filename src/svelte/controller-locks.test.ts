@@ -147,9 +147,11 @@ describe('结构面锁·手势与命令拦（票 36）', () => {
     const controller = linkController();
     controller.setNodeLocks({ ids: ['a'] });
     controller.dispatchInput(down(280, 34)); // e1 路径中点（160,34)→(300,34) 间空白带
-    expect(controller.getRerouteState().gesture.kind).toBe('drag'); // 冻结边照常插点
+    expect(controller.getRerouteState().gesture.kind).toBe('pending'); // 点击=选中待定
+    controller.dispatchInput(move(280, 40)); // 越 3px 阈值：冻结边照常插点
+    expect(controller.getRerouteState().gesture.kind).toBe('drag');
     expect(controller.getState().edges[0]?.reroutes).toHaveLength(1);
-    controller.dispatchInput(up(280, 60));
+    controller.dispatchInput(up(280, 40));
     expect(controller.canUndo()).toBe(true); // 恰一张快照
   });
 

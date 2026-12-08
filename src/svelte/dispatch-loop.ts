@@ -47,7 +47,6 @@ import {
   resolveConnectionRules,
   resolveContextHit,
   resolveNodeLocks,
-  hitTestSelectableEdge,
   selectEdgeSelection,
   selectedEdges,
 } from '../kernel/index';
@@ -209,7 +208,7 @@ export class DispatchLoop {
     } else if (selection.gesture.kind === 'box') {
       this.selectionState = { ...selection, gesture: { kind: 'idle' } };
     }
-    if (this.rerouteState.gesture.kind === 'drag') this.settleReroute();
+    if (this.rerouteState.gesture.kind !== 'idle') this.settleReroute();
     if (this.linkState.gesture.kind === 'drag') {
       this.linkState = { ...this.linkState, gesture: { kind: 'idle' } };
     }
@@ -247,15 +246,10 @@ export class DispatchLoop {
     );
     this.machineState = viewResult.state;
     this.viewport = viewResult.viewport;
-    const edgePress = this.edgePressAt(event);
     if (!this.applyRerouteEvent(event, before.machine, viewResult.state)) {
       if (!this.applyLinkEvent(event, before.machine, viewResult.state)) {
         this.applySelectionEvent(event, before.machine, viewResult.state);
       }
-    } else if (edgePress && !this.readOnly) {
-      // 边按压旁路（票 13）：reroute 机插点消费时，选区机仍需同一下完成边选中。
-      // 只读=边选中手势照旧被吞（既有只读语义零改动；选边改走 controller.selectEdge）。
-      this.applySelectionEvent(event, before.machine, viewResult.state);
     }
     if (this.changedSince(before)) this.host.notify();
   }
@@ -293,14 +287,26 @@ export class DispatchLoop {
     prevMachine: ViewportMachineState,
     nextMachine: ViewportMachineState,
   ): boolean {
-    const active = this.rerouteState.gesture.kind === 'drag';
-    if (panOccupied(event, prevMachine, nextMachine)) return active;
+    const before = this.rerouteState.gesture.kind;
+    if (panOccupied(event, prevMachine, nextMachine)) return before !== 'idle';
     const view = this.host.view();
     const result = reduceRerouteEvent(this.rerouteState, this.machineWorld(view), event);
+    const after = result.state.gesture.kind;
     this.rerouteState = result.state;
     if (result.graph !== view) this.host.writeView(result.graph);
     if (result.commit) this.host.commit();
-    return active || result.consumed === true || this.rerouteState.gesture.kind === 'drag';
+    if (before === 'pending' && after === 'drag') this.cancelBoxSelection();
+    // pending 的按下/未越阈移动/松开不消费——选区机需同一下完成边选中/收场（票 13）；
+    // pending 期 Escape 仍归本机（清手势，零图变）。
+    if (before === 'pending' && event.type === 'key-down') return true;
+    return result.consumed === true || after === 'drag' || before === 'drag';
+  }
+
+  /** pending 越阈转 drag：选区机若因未注册回退边按压起了框选，立即收场（拖点期间
+   * 不滞留框选手势；可选中边的选区机手势本就 idle——票 13）。 */
+  private cancelBoxSelection(): void {
+    if (this.selectionState.gesture.kind !== 'box') return;
+    this.selectionState = { ...this.selectionState, gesture: { kind: 'idle' } };
   }
 
   /** 喂机世界（连线机/reroute 机共用的容器视图投影——同形单点；类型标注
@@ -343,17 +349,7 @@ export class DispatchLoop {
     return active || this.linkState.gesture.kind === 'drag';
   }
 
-  // ---------- 选区机与边按压旁路（票 13） ----------
-
-  /** 边按压旁路判定（票 13）：左键按下且组合命中为可选中边（端口/节点/中继点/
-   * 组框优先；端点端口可解析——与选区机同源）。按下时算一次（reroute 插点前）。 */
-  private edgePressAt(event: KernelInputEvent): boolean {
-    if (event.type !== 'pointer-down' || event.button !== 0) return false;
-    const view = this.host.view();
-    const hit = resolveContextHit(this.viewport, this.machineWorld(view), event);
-    if (hit.kind !== 'edge') return false;
-    return hitTestSelectableEdge(this.machineWorld(view), event) !== undefined;
-  }
+  // ---------- 选区机派发与 pending 收场（票 13） ----------
 
   /** 选区机派发（票 08 委托 selection-dispatch.ts——世界装配/参考线写入同批落账）：
    * 镜头手势占用指针时不喂；图效果按手势级快照粒度（容器写回逐帧、commit 一张）。 */

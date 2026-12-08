@@ -225,7 +225,6 @@
   });
 
   const worldTransform = $derived(worldTransformOf(viewport));
-
   const canvasClass = $derived(canvasClassOf(machine));
 
   /** 面包屑点击：跳到该前缀路径（量自身容器尺寸做适配兜底——无 LRU 记忆时）。 */

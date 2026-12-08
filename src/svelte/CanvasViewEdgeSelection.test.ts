@@ -88,15 +88,18 @@ function deleteKey(f: Mounted): void {
 }
 
 describe('CanvasView 边选中（票 13）', () => {
-  it('点边=选中并落 data-fl-edge-selected；节点选区清空', () => {
+  it('点边=选中并落 data-fl-edge-selected；节点清空、图零变化零快照', () => {
     const f = mountCanvas();
     try {
+      const graph = f.controller.getState();
       expect(edgePath(f, 'e1')!.hasAttribute('data-fl-edge-selected')).toBe(false);
       clickAt(f, 180, 34);
       expect([...(f.controller.getSelectionState().edges ?? [])]).toEqual(['e1']);
       expect(f.controller.getSelectedNodes()).toEqual([]);
       expect(edgePath(f, 'e1')!.hasAttribute('data-fl-edge-selected')).toBe(true);
       expect(edgePath(f, 'e2')!.hasAttribute('data-fl-edge-selected')).toBe(false);
+      expect(f.controller.getState()).toBe(graph); // 点击=选中，不插中继点
+      expect(f.controller.canUndo()).toBe(false);
     } finally {
       f.teardown();
     }
@@ -160,19 +163,18 @@ describe('CanvasView 边选中（票 13）', () => {
     }
   });
 
-  it('只读：边选中手势被拦（既有吞路），selectEdge 公共面照常选；Delete 被拦零快照', () => {
+  it('只读：点边照常选中（选=看）且不插点；Delete 被拦零快照', () => {
     const f = mountCanvas(true);
     try {
       expect(f.canvas.getAttribute('data-fl-read-only')).toBe('true');
       clickAt(f, 80, 24); // 先选节点 a（只读点选照常）
       const graph = f.controller.getState();
-      clickAt(f, 180, 34); // 边按压归 reroute 只读吞路：不改选区、不落钩子
-      expect([...(f.controller.getSelectionState().edges ?? [])]).toEqual([]);
-      expect(f.controller.getSelectedNodes().map((n) => n.id)).toEqual(['a']);
-      expect(edgePath(f, 'e1')!.hasAttribute('data-fl-edge-selected')).toBe(false);
-      expect(f.controller.selectEdge('e1', { additive: true })).toBe(true); // 选=看，宿主面允许
-      flushSync();
+      clickAt(f, 180, 34); // 只读边路径按压放行选区机（票 13）：选边、不插点
+      expect([...(f.controller.getSelectionState().edges ?? [])]).toEqual(['e1']);
+      expect(f.controller.getSelectedNodes()).toEqual([]);
       expect(edgePath(f, 'e1')!.hasAttribute('data-fl-edge-selected')).toBe(true);
+      expect(f.controller.getRerouteState().gesture.kind).toBe('idle');
+      expect(f.controller.getState()).toBe(graph); // 不插中继点/不改图
       deleteKey(f);
       expect(f.controller.getState()).toBe(graph);
       expect(f.controller.canUndo()).toBe(false);
