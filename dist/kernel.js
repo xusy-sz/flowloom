@@ -366,11 +366,57 @@ function withoutCollapsedMembers(nodes, groups) {
 function hittableNodes(graph) {
 	return withoutCollapsedMembers(graph.nodes, graph.groups);
 }
-/** 命中/挂载可见边：任一端点落在折叠组内的边剔除（两端都在组外才留）。 */
+/** 命中/挂载可见边（票 21 修正票 10 旧口径）：只隐藏**两端同属同一折叠组**的内部边；
+* 一端在组内、另一端在组外的跨组边保留（两个不同折叠组之间也保留）。跨组边组内端
+* 的锚点由 `collapsedEdgeAnchor` 投到折叠卡片边缘。 */
 function hittableEdges(graph) {
-	const hidden = collapsedMemberIds(graph.groups);
-	if (hidden.size === 0) return graph.edges;
-	return graph.edges.filter((edge) => !hidden.has(edge.from.nodeId) && !hidden.has(edge.to.nodeId));
+	if (!graph.groups.some((group) => group.collapsed === true)) return graph.edges;
+	return graph.edges.filter((edge) => !isInternalCollapsedEdge(edge, graph.groups));
+}
+/** 节点所属折叠组（无=undefined；内部边判定与卡片锚点共用单源）。 */
+function collapsedGroupOfMember(groups, nodeId) {
+	return groups.find((group) => group.collapsed === true && group.memberIds.includes(nodeId));
+}
+/** 折叠内部边：两端同属一个折叠组才隐藏（跨组/组外/两折叠组之间均保留）。 */
+function isInternalCollapsedEdge(edge, groups) {
+	const group = collapsedGroupOfMember(groups, edge.from.nodeId);
+	return group !== void 0 && group.memberIds.includes(edge.to.nodeId);
+}
+/** 折叠端锚点（票 21）：端点节点属于折叠组时，返回卡片矩形上离 toward 最近的边界点；
+* 不属于折叠组=undefined（调用方保留原端口锚点）。toward 落在卡片内时投影到最近边。 */
+function collapsedEdgeAnchor(groups, nodeId, toward) {
+	const group = collapsedGroupOfMember(groups, nodeId);
+	return group === void 0 ? void 0 : nearestPointOnRect(group, toward);
+}
+/** 矩形最近边界点（外点=钳制到矩形；内点=四向最近边，平手按左/右/上/下稳定序）。 */
+function nearestPointOnRect(rect, point) {
+	const x = Math.max(rect.x, Math.min(point.x, rect.x + rect.width));
+	const y = Math.max(rect.y, Math.min(point.y, rect.y + rect.height));
+	if (x !== point.x || y !== point.y) return {
+		x,
+		y
+	};
+	const left = point.x - rect.x;
+	const right = rect.x + rect.width - point.x;
+	const top = point.y - rect.y;
+	const bottom = rect.y + rect.height - point.y;
+	const min = Math.min(left, right, top, bottom);
+	if (min === left) return {
+		x: rect.x,
+		y: point.y
+	};
+	if (min === right) return {
+		x: rect.x + rect.width,
+		y: point.y
+	};
+	if (min === top) return {
+		x: point.x,
+		y: rect.y
+	};
+	return {
+		x: point.x,
+		y: rect.y + rect.height
+	};
 }
 /** 展开框随整组拖动平移（graph.ts 整组拖动与 duplicate 副本共用；无展开框=同引用）。 */
 function shiftExpandedBounds(group, dx, dy) {
@@ -2434,12 +2480,21 @@ var REROUTE_HIT_RADIUS = 8;
 * 约定——跨层同值不通 import）：pending 越阈才插点，未越阈松开=纯选中（票 13）。 */
 var REROUTE_CLICK_THRESHOLD_PX = 3;
 /** 边全程 waypoints：[from 锚点, …中继点（序）, to 锚点]——分段曲线的顶点列。
-* 渲染层分段渲染与本模块命中测试共用的单一几何源。 */
+* 渲染层分段渲染与本模块命中测试共用的单一几何源。票 21：端点节点属于折叠组时，
+* 该端锚定到折叠卡片最近边缘（toward=另一端原锚点）；world.groups 缺省=旧行为。 */
 function edgeWaypoints(world, edge) {
-	return [
-		portAnchor(world, edge.from, "output"),
+	const from = portAnchor(world, edge.from, "output");
+	const to = portAnchor(world, edge.to, "input");
+	const groups = world.groups;
+	if (groups === void 0) return [
+		from,
 		...reroutesOf(edge),
-		portAnchor(world, edge.to, "input")
+		to
+	];
+	return [
+		collapsedEdgeAnchor(groups, edge.from.nodeId, to) ?? from,
+		...reroutesOf(edge),
+		collapsedEdgeAnchor(groups, edge.to.nodeId, from) ?? to
 	];
 }
 function hitTestReroutePoint(viewport, world, screen) {
@@ -2512,13 +2567,15 @@ function noOp$1(state, graph) {
 		commit: false
 	};
 }
-/** LinkWorld→PortWorld 投影（端口合成查询面——hitTestPort 消费）。 */
+/** LinkWorld→PortWorld 投影（端口合成查询面——hitTestPort 消费；票 21 带组表
+* 供跨组边折叠端锚定）。 */
 function portWorldOf$1(world) {
 	const nodes = hittableNodes(world.graph);
 	return {
 		registry: world.registry,
 		nodes,
-		subgraphs: world.subgraphs
+		subgraphs: world.subgraphs,
+		groups: world.graph.groups
 	};
 }
 function pointerDown$1(state, world, event) {
@@ -6264,4 +6321,4 @@ function partialEdgePoints(a, b, shape, t) {
 	return prefixPolyline(shapePolyline(a, b, shape, PARTIAL_BEZIER_SAMPLES), t);
 }
 //#endregion
-export { ANIMATION_CONFIG_VERSION, ANIMATION_DEFAULTS, ANIM_EASING, AUTO_LAYOUT_GAP_X, AUTO_LAYOUT_GAP_Y, CLIPBOARD_FORMAT_VERSION, COLLECTION_KEYS, DEFAULT_EDGE_SHAPE, DEFAULT_KEY_BINDINGS, DEFAULT_VIEWPORT_LIMITS, EDGE_CULL_PAD_PX, EDGE_SHAPES, EMPTY_EDGES, EXTERNAL_PLACE_GAP, FIT_VIEW_MARGIN, GROUP_COLLAPSED_HEIGHT, GROUP_COLLAPSED_WIDTH, GROUP_ID_PREFIX, GROUP_PADDING, GROUP_REFLOW_TOLERANCE, INPUT_EVENT_CONTRACT_VERSION, KEYBINDINGS_DOC_VERSION, KEYBOARD_PAN_STEP_PX, LINK_EDGE_ID_PREFIX, LOD_DEFAULT_LOW_BELOW_SCALE, LOD_DEFAULT_MID_BELOW_SCALE, NODE_DEFAULT_HEIGHT, NODE_DEFAULT_WIDTH, NODE_HEADER_HEIGHT, PASTE_OFFSET_PX, PORT_HIT_RADIUS, PORT_ROW_HEIGHT, REROUTE_CLICK_THRESHOLD_PX, REROUTE_HIT_RADIUS, SNAP_DEFAULT_THRESHOLD_PX, SNAP_SPACING_CROSS_TOLERANCE, SNAP_SPACING_MIN_GAP, SUBGRAPH_ID_PREFIX, SUBGRAPH_INPUT_TYPE_ID, SUBGRAPH_OUTPUT_TYPE_ID, SUBGRAPH_PORT_ROW, SUBGRAPH_TYPE_ID, TAB_TRAVERSAL_CONDITION, TITLE_DATA_KEY, VIEWPORT_MEMORY_CAPACITY, WHEEL_ZOOM_RATE, WIDGET_BLOCK_TAIL, WIDGET_COLLAPSED_HEIGHT, WIDGET_MIN_WIDTH, WIDGET_ROW_HEIGHT, WIDGET_TEXTAREA_ROWS, addEdge, addNode, alignNodes, applyExternalChangeSet, assertChangeSet, assertEdgeChange, assertGroupChange, assertNodeChange, autoLayoutNodes, axisExtent, bestSpacing, bezierPointAt, boundsToRect, boxRect, centerViewportOn, clampNavPath, clipboardFromSelection, collapseGroup, collapseGroupLayout, collapsedMemberIds, compatiblePortOn, compileEntryTimeline, computeSnap, connectSelectionTo, containerViewAt, convertSelectionToSubgraph, createCommandTable, createGraph, createNodeRegistry, createSnapshotStore, createViewportMemory, dataEquals, deletableEdgeIds, deletableIds, deleteSelectionObjects, deleteSelectionResult, describeChange, diffExternalGraph, displayNodeTitle, distributeNodes, distributeWithGap, dragGapSegment, duplicateSelection, edgeArrowDirection, edgeById, edgeIdOf, edgeShapeOf, edgeWaypoints, effectiveNodeDef, entryCameraViewport, entryOffsetVector, escapeResult, escapeSelection, expandGroup, exportBounds, externalNode, firstAllowedPortOn, fitGroupToContents, fitSelectedGroupsToContents, fitView, fromUiFormat, gapBetween, gapChain, globalEdgeIds, globalNodeIds, graphBounds, graphToScreen, groupById, groupContainingAll, groupIdOf, groupNodes, hasEdgeBetween, hitTestEdgePath, hitTestGroup, hitTestGroupHeader, hitTestNode, hitTestPort, hitTestReroutePoint, hitTestSelectableEdge, hittableEdges, hittableNodes, initialLinkMachineState, initialRerouteMachineState, initialSelectionMachineState, initialViewportMachineState, insertReroute, isEdgeFrozen, isEdgeShape, isNodeLocked, isNodeLockedById, isPlainObject, isReservedNode, isValidBounds, keyComboFrom, linkControlPoints, linkDropAllowed, linkDropCompatible, moveNode, moveNodes, moveNodesTo, moveReroute, nextEdgeSeq, nextGroupSeq, nodeById, nodeCategoryColor, nodeChrome, nodeContentSize, nodeCustomTitle, nodeLowTier, nodePorts, nodeRect, nodeRectsOf, nodeSize, nodeWidgets, nodesBounding, nodesIntersectingRect, orderedAxisNodes, panBy, parseClipboard, parseKeyBindings, partialEdgePoints, pasteClipboard, pastedAt, portAnchor, portPositions, portRefOf, portRowCount, portRowPairs, pruneBoundaryPorts, pruneSelectedEdges, pruneSelectionState as pruneSelection, pruneSelectionState, pruneSubgraphCascades, pruneSubgraphs, rectToBounds, rectsIntersect, reduceLinkEvent, reduceRerouteEvent, reduceSelectionEvent, reduceViewportEvent, removeEdge, removeNode, removeNodes, removeReroute, resizeGroupToBounds, resolveAnimationConfig, resolveConnectionRules, resolveContextHit, resolveEdgeShape, resolveLodThresholds, resolveLodTier, resolveNodeLocks, resolveSnapOptions, sameMemberSet, samePortRef, screenToGraph, selectEdgeSelection, selectedEdges, selectedNodes, selectionAnchor, semanticEdge, semanticHash, serializeClipboard, serializeKeyBindings, shapePolyline, shiftExpandedBounds, stackNodes, stepCorners, subgraphById, subgraphConversionLocked, subgraphDefaultName, subgraphIdOf, toUiFormat, toggleGroup, toggleGroupCollapse, toggleNodeCollapse, topmostFirst, traverseSelection, tweenViewport, ungroup, unionRect, updateEdgeData, updateNodeData, viewportFocus, visibleEdges, visibleGraphRect, visibleGroups, visibleNodes, widgetBlockHeight, widgetRowHeight, withContainer, withoutCollapsedMembers, withoutMembers, zoomAt, zoomTo };
+export { ANIMATION_CONFIG_VERSION, ANIMATION_DEFAULTS, ANIM_EASING, AUTO_LAYOUT_GAP_X, AUTO_LAYOUT_GAP_Y, CLIPBOARD_FORMAT_VERSION, COLLECTION_KEYS, DEFAULT_EDGE_SHAPE, DEFAULT_KEY_BINDINGS, DEFAULT_VIEWPORT_LIMITS, EDGE_CULL_PAD_PX, EDGE_SHAPES, EMPTY_EDGES, EXTERNAL_PLACE_GAP, FIT_VIEW_MARGIN, GROUP_COLLAPSED_HEIGHT, GROUP_COLLAPSED_WIDTH, GROUP_ID_PREFIX, GROUP_PADDING, GROUP_REFLOW_TOLERANCE, INPUT_EVENT_CONTRACT_VERSION, KEYBINDINGS_DOC_VERSION, KEYBOARD_PAN_STEP_PX, LINK_EDGE_ID_PREFIX, LOD_DEFAULT_LOW_BELOW_SCALE, LOD_DEFAULT_MID_BELOW_SCALE, NODE_DEFAULT_HEIGHT, NODE_DEFAULT_WIDTH, NODE_HEADER_HEIGHT, PASTE_OFFSET_PX, PORT_HIT_RADIUS, PORT_ROW_HEIGHT, REROUTE_CLICK_THRESHOLD_PX, REROUTE_HIT_RADIUS, SNAP_DEFAULT_THRESHOLD_PX, SNAP_SPACING_CROSS_TOLERANCE, SNAP_SPACING_MIN_GAP, SUBGRAPH_ID_PREFIX, SUBGRAPH_INPUT_TYPE_ID, SUBGRAPH_OUTPUT_TYPE_ID, SUBGRAPH_PORT_ROW, SUBGRAPH_TYPE_ID, TAB_TRAVERSAL_CONDITION, TITLE_DATA_KEY, VIEWPORT_MEMORY_CAPACITY, WHEEL_ZOOM_RATE, WIDGET_BLOCK_TAIL, WIDGET_COLLAPSED_HEIGHT, WIDGET_MIN_WIDTH, WIDGET_ROW_HEIGHT, WIDGET_TEXTAREA_ROWS, addEdge, addNode, alignNodes, applyExternalChangeSet, assertChangeSet, assertEdgeChange, assertGroupChange, assertNodeChange, autoLayoutNodes, axisExtent, bestSpacing, bezierPointAt, boundsToRect, boxRect, centerViewportOn, clampNavPath, clipboardFromSelection, collapseGroup, collapseGroupLayout, collapsedEdgeAnchor, collapsedGroupOfMember, collapsedMemberIds, compatiblePortOn, compileEntryTimeline, computeSnap, connectSelectionTo, containerViewAt, convertSelectionToSubgraph, createCommandTable, createGraph, createNodeRegistry, createSnapshotStore, createViewportMemory, dataEquals, deletableEdgeIds, deletableIds, deleteSelectionObjects, deleteSelectionResult, describeChange, diffExternalGraph, displayNodeTitle, distributeNodes, distributeWithGap, dragGapSegment, duplicateSelection, edgeArrowDirection, edgeById, edgeIdOf, edgeShapeOf, edgeWaypoints, effectiveNodeDef, entryCameraViewport, entryOffsetVector, escapeResult, escapeSelection, expandGroup, exportBounds, externalNode, firstAllowedPortOn, fitGroupToContents, fitSelectedGroupsToContents, fitView, fromUiFormat, gapBetween, gapChain, globalEdgeIds, globalNodeIds, graphBounds, graphToScreen, groupById, groupContainingAll, groupIdOf, groupNodes, hasEdgeBetween, hitTestEdgePath, hitTestGroup, hitTestGroupHeader, hitTestNode, hitTestPort, hitTestReroutePoint, hitTestSelectableEdge, hittableEdges, hittableNodes, initialLinkMachineState, initialRerouteMachineState, initialSelectionMachineState, initialViewportMachineState, insertReroute, isEdgeFrozen, isEdgeShape, isInternalCollapsedEdge, isNodeLocked, isNodeLockedById, isPlainObject, isReservedNode, isValidBounds, keyComboFrom, linkControlPoints, linkDropAllowed, linkDropCompatible, moveNode, moveNodes, moveNodesTo, moveReroute, nextEdgeSeq, nextGroupSeq, nodeById, nodeCategoryColor, nodeChrome, nodeContentSize, nodeCustomTitle, nodeLowTier, nodePorts, nodeRect, nodeRectsOf, nodeSize, nodeWidgets, nodesBounding, nodesIntersectingRect, orderedAxisNodes, panBy, parseClipboard, parseKeyBindings, partialEdgePoints, pasteClipboard, pastedAt, portAnchor, portPositions, portRefOf, portRowCount, portRowPairs, pruneBoundaryPorts, pruneSelectedEdges, pruneSelectionState as pruneSelection, pruneSelectionState, pruneSubgraphCascades, pruneSubgraphs, rectToBounds, rectsIntersect, reduceLinkEvent, reduceRerouteEvent, reduceSelectionEvent, reduceViewportEvent, removeEdge, removeNode, removeNodes, removeReroute, resizeGroupToBounds, resolveAnimationConfig, resolveConnectionRules, resolveContextHit, resolveEdgeShape, resolveLodThresholds, resolveLodTier, resolveNodeLocks, resolveSnapOptions, sameMemberSet, samePortRef, screenToGraph, selectEdgeSelection, selectedEdges, selectedNodes, selectionAnchor, semanticEdge, semanticHash, serializeClipboard, serializeKeyBindings, shapePolyline, shiftExpandedBounds, stackNodes, stepCorners, subgraphById, subgraphConversionLocked, subgraphDefaultName, subgraphIdOf, toUiFormat, toggleGroup, toggleGroupCollapse, toggleNodeCollapse, topmostFirst, traverseSelection, tweenViewport, ungroup, unionRect, updateEdgeData, updateNodeData, viewportFocus, visibleEdges, visibleGraphRect, visibleGroups, visibleNodes, widgetBlockHeight, widgetRowHeight, withContainer, withoutCollapsedMembers, withoutMembers, zoomAt, zoomTo };

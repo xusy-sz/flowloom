@@ -5,7 +5,7 @@
  * 命中/几何以常量为准（spec §4.3）。no-op 同引用契约：未知组/重复相位返回原图引用
  * （门面据此零快照零订阅）。另提供折叠交互面：成员命中剔除集与展开框平移（整组拖动
  * 联动，票 10 票内裁定）。 */
-import type { Bounds } from './viewport';
+import type { Bounds, Point } from './viewport';
 import type { CanvasEdge, CanvasGraphState, CanvasGroup, CanvasNode } from './types';
 import { boundsToRect, isValidBounds, rectToBounds } from './geometry';
 
@@ -88,11 +88,56 @@ export function hittableNodes(graph: CanvasGraphState): readonly CanvasNode[] {
   return withoutCollapsedMembers(graph.nodes, graph.groups);
 }
 
-/** 命中/挂载可见边：任一端点落在折叠组内的边剔除（两端都在组外才留）。 */
+/** 命中/挂载可见边（票 21 修正票 10 旧口径）：只隐藏**两端同属同一折叠组**的内部边；
+ * 一端在组内、另一端在组外的跨组边保留（两个不同折叠组之间也保留）。跨组边组内端
+ * 的锚点由 `collapsedEdgeAnchor` 投到折叠卡片边缘。 */
 export function hittableEdges(graph: CanvasGraphState): readonly CanvasEdge[] {
-  const hidden = collapsedMemberIds(graph.groups);
-  if (hidden.size === 0) return graph.edges;
-  return graph.edges.filter((edge) => !hidden.has(edge.from.nodeId) && !hidden.has(edge.to.nodeId));
+  if (!graph.groups.some((group) => group.collapsed === true)) return graph.edges;
+  return graph.edges.filter((edge) => !isInternalCollapsedEdge(edge, graph.groups));
+}
+
+/** 节点所属折叠组（无=undefined；内部边判定与卡片锚点共用单源）。 */
+export function collapsedGroupOfMember(
+  groups: readonly CanvasGroup[],
+  nodeId: string,
+): CanvasGroup | undefined {
+  return groups.find((group) => group.collapsed === true && group.memberIds.includes(nodeId));
+}
+
+/** 折叠内部边：两端同属一个折叠组才隐藏（跨组/组外/两折叠组之间均保留）。 */
+export function isInternalCollapsedEdge(edge: CanvasEdge, groups: readonly CanvasGroup[]): boolean {
+  const group = collapsedGroupOfMember(groups, edge.from.nodeId);
+  return group !== undefined && group.memberIds.includes(edge.to.nodeId);
+}
+
+/** 折叠端锚点（票 21）：端点节点属于折叠组时，返回卡片矩形上离 toward 最近的边界点；
+ * 不属于折叠组=undefined（调用方保留原端口锚点）。toward 落在卡片内时投影到最近边。 */
+export function collapsedEdgeAnchor(
+  groups: readonly CanvasGroup[],
+  nodeId: string,
+  toward: Point,
+): Point | undefined {
+  const group = collapsedGroupOfMember(groups, nodeId);
+  return group === undefined ? undefined : nearestPointOnRect(group, toward);
+}
+
+/** 矩形最近边界点（外点=钳制到矩形；内点=四向最近边，平手按左/右/上/下稳定序）。 */
+function nearestPointOnRect(
+  rect: Pick<CanvasGroup, 'x' | 'y' | 'width' | 'height'>,
+  point: Point,
+): Point {
+  const x = Math.max(rect.x, Math.min(point.x, rect.x + rect.width));
+  const y = Math.max(rect.y, Math.min(point.y, rect.y + rect.height));
+  if (x !== point.x || y !== point.y) return { x, y };
+  const left = point.x - rect.x;
+  const right = rect.x + rect.width - point.x;
+  const top = point.y - rect.y;
+  const bottom = rect.y + rect.height - point.y;
+  const min = Math.min(left, right, top, bottom);
+  if (min === left) return { x: rect.x, y: point.y };
+  if (min === right) return { x: rect.x + rect.width, y: point.y };
+  if (min === top) return { x: point.x, y: rect.y };
+  return { x: point.x, y: rect.y + rect.height };
 }
 
 /** 展开框随整组拖动平移（graph.ts 整组拖动与 duplicate 副本共用；无展开框=同引用）。 */

@@ -14,7 +14,13 @@ import type {
   Rect,
   ShapeWorld,
 } from '../kernel/index';
-import { edgeShapeOf, edgeWaypoints, nodeRectsOf, portPositions } from '../kernel/index';
+import {
+  edgeShapeOf,
+  edgeWaypoints,
+  isInternalCollapsedEdge,
+  nodeRectsOf,
+  portPositions,
+} from '../kernel/index';
 import { SMOOTHSTEP_RADIUS_PX, edgePathD } from './link-path';
 
 /** 画布路径（票 18）：d 串与 SVG 单源同形；bbox=两端节点矩形并集（绘制剔除用）。 */
@@ -99,6 +105,7 @@ function buildPaths(input: EdgeCanvasGeometryInput): EdgeCanvasPath[] {
     ...input.source,
     nodes: input.graph.nodes,
     nodeIndex: new Map(input.graph.nodes.map((node) => [node.id, node])),
+    groups: input.graph.groups,
   };
   const shapes: ShapeWorld = { ...world, edgeShape: input.edgeShape };
   const rects = nodeRectsOf(world, input.graph.nodes);
@@ -107,6 +114,8 @@ function buildPaths(input: EdgeCanvasGeometryInput): EdgeCanvasPath[] {
   const radius = SMOOTHSTEP_RADIUS_PX / scale;
   const paths: EdgeCanvasPath[] = [];
   for (const edge of input.graph.edges) {
+    // 票 21：折叠组内部边不挂载；跨组边保留并锚定卡片边缘（waypoints 已带组）
+    if (isInternalCollapsedEdge(edge, input.graph.groups)) continue;
     if ((edge.reroutes?.length ?? 0) > 0) continue;
     const waypoints = edgeWaypoints(world, edge);
     paths.push({

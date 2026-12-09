@@ -23,7 +23,7 @@ import type { CanvasEdge, CanvasGraphState, KernelInputEvent } from './types';
 import type { LinkWorld } from './link';
 import { edgeShapeOf, shapePolyline, type ShapeWorld } from './edge-shape';
 import { hitTestNode, hitTestPort, portAnchor, topmostFirst, type PortWorld } from './hittest';
-import { hittableEdges, hittableNodes } from './group-collapse';
+import { collapsedEdgeAnchor, hittableEdges, hittableNodes } from './group-collapse';
 import { graphToScreen, screenToGraph, type Point } from './viewport';
 import { insertReroute, moveReroute, removeReroute, reroutesOf } from './reroute-data';
 
@@ -44,12 +44,17 @@ export const REROUTE_CLICK_THRESHOLD_PX = 3;
 // ---------- 分段几何（图坐标域——渲染层拼路径串、命中测试取段） ----------
 
 /** 边全程 waypoints：[from 锚点, …中继点（序）, to 锚点]——分段曲线的顶点列。
- * 渲染层分段渲染与本模块命中测试共用的单一几何源。 */
+ * 渲染层分段渲染与本模块命中测试共用的单一几何源。票 21：端点节点属于折叠组时，
+ * 该端锚定到折叠卡片最近边缘（toward=另一端原锚点）；world.groups 缺省=旧行为。 */
 export function edgeWaypoints(world: PortWorld, edge: CanvasEdge): Point[] {
+  const from = portAnchor(world, edge.from, 'output');
+  const to = portAnchor(world, edge.to, 'input');
+  const groups = world.groups;
+  if (groups === undefined) return [from, ...reroutesOf(edge), to];
   return [
-    portAnchor(world, edge.from, 'output'),
+    collapsedEdgeAnchor(groups, edge.from.nodeId, to) ?? from,
     ...reroutesOf(edge),
-    portAnchor(world, edge.to, 'input'),
+    collapsedEdgeAnchor(groups, edge.to.nodeId, from) ?? to,
   ];
 }
 
@@ -192,10 +197,16 @@ function noOp(state: RerouteMachineState, graph: CanvasGraphState): RerouteMachi
   return { state, graph, commit: false };
 }
 
-/** LinkWorld→PortWorld 投影（端口合成查询面——hitTestPort 消费）。 */
+/** LinkWorld→PortWorld 投影（端口合成查询面——hitTestPort 消费；票 21 带组表
+ * 供跨组边折叠端锚定）。 */
 function portWorldOf(world: LinkWorld): PortWorld {
   const nodes = hittableNodes(world.graph);
-  return { registry: world.registry, nodes, subgraphs: world.subgraphs };
+  return {
+    registry: world.registry,
+    nodes,
+    subgraphs: world.subgraphs,
+    groups: world.graph.groups,
+  };
 }
 
 function pointerDown(
