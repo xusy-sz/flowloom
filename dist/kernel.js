@@ -382,41 +382,45 @@ function isInternalCollapsedEdge(edge, groups) {
 	const group = collapsedGroupOfMember(groups, edge.from.nodeId);
 	return group !== void 0 && group.memberIds.includes(edge.to.nodeId);
 }
-/** 折叠端锚点（票 21）：端点节点属于折叠组时，返回卡片矩形上离 toward 最近的边界点；
-* 不属于折叠组=undefined（调用方保留原端口锚点）。toward 落在卡片内时投影到最近边。 */
+/** 折叠端锚点（票 21）：端点节点属于折叠组时，返回卡片**最近一侧的边中点**（线头
+* 落在组块边的中间，不落角上）；不属于折叠组=undefined（调用方保留原端口锚点）。 */
 function collapsedEdgeAnchor(groups, nodeId, toward) {
 	const group = collapsedGroupOfMember(groups, nodeId);
-	return group === void 0 ? void 0 : nearestPointOnRect(group, toward);
+	return group === void 0 ? void 0 : nearestSideMidpoint(group, toward);
 }
-/** 矩形最近边界点（外点=钳制到矩形；内点=四向最近边，平手按左/右/上/下稳定序）。 */
-function nearestPointOnRect(rect, point) {
-	const x = Math.max(rect.x, Math.min(point.x, rect.x + rect.width));
-	const y = Math.max(rect.y, Math.min(point.y, rect.y + rect.height));
-	if (x !== point.x || y !== point.y) return {
-		x,
-		y
-	};
-	const left = point.x - rect.x;
-	const right = rect.x + rect.width - point.x;
-	const top = point.y - rect.y;
-	const bottom = rect.y + rect.height - point.y;
-	const min = Math.min(left, right, top, bottom);
-	if (min === left) return {
-		x: rect.x,
-		y: point.y
-	};
-	if (min === right) return {
-		x: rect.x + rect.width,
-		y: point.y
-	};
-	if (min === top) return {
-		x: point.x,
-		y: rect.y
-	};
-	return {
-		x: point.x,
-		y: rect.y + rect.height
-	};
+/** 矩形四侧边中点的最近者（点在外/在内同判：取到 toward 距离最小的侧中点；
+* 平手按左/右/上/下稳定序）。线头因此恒落在某条边的正中间，而非角点。 */
+function nearestSideMidpoint(rect, point) {
+	const cx = rect.x + rect.width / 2;
+	const cy = rect.y + rect.height / 2;
+	const mids = [
+		{
+			x: rect.x,
+			y: cy
+		},
+		{
+			x: rect.x + rect.width,
+			y: cy
+		},
+		{
+			x: cx,
+			y: rect.y
+		},
+		{
+			x: cx,
+			y: rect.y + rect.height
+		}
+	];
+	let best = mids[0];
+	let bestDist = Math.hypot(point.x - best.x, point.y - best.y);
+	for (let i = 1; i < mids.length; i++) {
+		const dist = Math.hypot(point.x - mids[i].x, point.y - mids[i].y);
+		if (dist < bestDist) {
+			best = mids[i];
+			bestDist = dist;
+		}
+	}
+	return best;
 }
 /** 展开框随整组拖动平移（graph.ts 整组拖动与 duplicate 副本共用；无展开框=同引用）。 */
 function shiftExpandedBounds(group, dx, dy) {

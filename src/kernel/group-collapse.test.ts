@@ -134,7 +134,7 @@ describe('分组折叠相位（票 10 内核纯函数）', () => {
     expect(hittableNodes(expandGroup(collapsed, 'g1'))).toBe(g.nodes);
   });
 
-  it('票 21 跨组边保留：只隐藏两端同属一个折叠组的内部边；组内端锚定卡片最近边缘', () => {
+  it('票 21 跨组边保留：只隐藏两端同属一个折叠组的内部边；组内端锚定卡片最近侧边中点', () => {
     const g = demo();
     const external = {
       id: 'e3',
@@ -146,13 +146,13 @@ describe('分组折叠相位（票 10 内核纯函数）', () => {
     expect(hittableEdges(collapsed).map((e) => e.id)).toEqual(['e2', 'e3']);
     expect(isInternalCollapsedEdge(withCross.edges[0]!, collapsed.groups)).toBe(true);
     expect(isInternalCollapsedEdge(external, collapsed.groups)).toBe(false);
-    // 卡片 x=-20,y=-20,w=220,h=64；b 的端口锚点在卡片内/右侧，向 c(600,0) 投影到右缘
-    expect(collapsedEdgeAnchor(collapsed.groups, 'b', { x: 600, y: 0 })).toEqual({ x: 200, y: 0 });
+    // 卡片 x=-20,y=-20,w=220,h=64；线头取最近一侧的边中点（不落角）
+    expect(collapsedEdgeAnchor(collapsed.groups, 'b', { x: 600, y: 0 })).toEqual({ x: 200, y: 12 });
     expect(collapsedEdgeAnchor(collapsed.groups, 'b', { x: -500, y: 0 })).toEqual({
       x: -20,
-      y: 0,
+      y: 12,
     });
-    expect(collapsedEdgeAnchor(collapsed.groups, 'b', { x: 0, y: 10 })).toEqual({ x: -20, y: 10 });
+    expect(collapsedEdgeAnchor(collapsed.groups, 'b', { x: 0, y: 10 })).toEqual({ x: -20, y: 12 });
     expect(collapsedEdgeAnchor(collapsed.groups, 'c', { x: 0, y: 0 })).toBeUndefined();
     // 跨组边仍可命中：卡片边缘锚点落在 e3 路径上（渲染与命中同源）
     const anchor = collapsedEdgeAnchor(collapsed.groups, 'b', { x: 80, y: 224 })!;
