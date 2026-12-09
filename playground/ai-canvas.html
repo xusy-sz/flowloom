@@ -196,9 +196,57 @@
       #app .fl-node[data-fl-focus] {
         box-shadow: 0 0 0 2px var(--fl-selection, #2563eb);
       }
+      /* 直接用 file:// 打开时 ES module 被浏览器 CORS 拦截——静态提示走 HTTP */
+      #fl-file-hint {
+        position: fixed;
+        inset: 0;
+        z-index: 99;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: var(--fl-canvas-bg, #f6f7f9);
+      }
+      #fl-file-hint[hidden] {
+        display: none;
+      }
+      #fl-file-hint > div {
+        max-width: 560px;
+        padding: 24px;
+        border: 1px solid var(--fl-panel-border, #e2e8f0);
+        border-radius: 10px;
+        background: var(--fl-panel-bg, #fff);
+        box-shadow: 0 8px 30px rgb(15 23 42 / 12%);
+        line-height: 1.7;
+      }
+      #fl-file-hint h2 {
+        margin: 0 0 8px;
+        font-size: 16px;
+      }
+      #fl-file-hint p {
+        margin: 0 0 10px;
+      }
+      #fl-file-hint pre {
+        margin: 0 0 12px;
+        padding: 8px;
+        border-radius: 6px;
+        background: rgb(100 116 139 / 10%);
+      }
     </style>
   </head>
   <body>
+    <div id="fl-file-hint" hidden>
+      <div>
+        <h2>请通过 HTTP 打开此页</h2>
+        <p>浏览器禁止 <code>file://</code> 页面加载 ES module，页面脚本不会运行。</p>
+        <p>在仓库根目录运行：</p>
+        <pre>npm run play</pre>
+        <p>
+          然后打开
+          <a href="http://localhost:5199/ai-canvas.html">http://localhost:5199/ai-canvas.html</a>
+          （或从 <a href="http://localhost:5199/hub.html">枢纽</a> 进入）。
+        </p>
+      </div>
+    </div>
     <div id="app">
       <div id="fl-stage"></div>
 
@@ -309,6 +357,12 @@
         </details>
       </aside>
     </div>
+    <!-- classic script（非 module）：file:// 下仍可执行，把上面的提示显示出来 -->
+    <script>
+      if (location.protocol === 'file:') {
+        document.getElementById('fl-file-hint').hidden = false;
+      }
+    </script>
     <script type="module" src="./ai-canvas-demo.js"></script>
   </body>
 </html>
