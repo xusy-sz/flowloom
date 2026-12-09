@@ -109,7 +109,7 @@ describe('CanvasView 分组折叠渲染（票 10）', () => {
       expect(nodeBox(f, 'b')).toBeNull();
       expect(nodeBox(f, 'c')).not.toBeNull();
       expect(nodeBox(f, 'd')).not.toBeNull();
-      expect(edgePaths(f)).toEqual(['e3']); // 组内/跨界边不挂载
+      expect(edgePaths(f)).toEqual(['e2', 'e3']); // 只隐藏组内边 e1；跨组边 e2 保留
       expect(box.querySelector('[data-fl-group-member-count]')?.textContent).toContain('2');
       expect(box.querySelector('.fl-group-arrow')).not.toBeNull();
       expect(f.toggle()!.getAttribute('aria-expanded')).toBe('false');

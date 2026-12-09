@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// 折叠组命中面（票 10 复核 P0）：隐藏成员的旧矩形不遮住其下方的可见边（节点让位
-// 只认 hittableNodes）；任一端点落在折叠组内的边不悬停（hittableEdges）。jsdom 无
-// PointerEvent 构造器——MouseEvent 携同型字段（CanvasView 系列先例）。
+// 折叠组命中面（票 10 复核 P0，票 21 修正）：隐藏成员的旧矩形不遮住其下方的可见边
+// （节点让位只认 hittableNodes）；内部边（两端同属折叠组）不挂载不悬停，跨组边保留
+// 并锚定卡片边缘、仍可悬停。jsdom 无 PointerEvent 构造器——MouseEvent 携同型字段
+// （CanvasView 系列先例）。
 import { describe, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { collapseGroup, createGraph, addNode, addEdge, groupNodes } from '../kernel/index';
@@ -14,7 +15,8 @@ const registry = createNodeRegistry([{ typeId: 'step', label: '步骤', inputs: 
 
 /** a(0,0)/b(200,0) 成组 g1；left(-200,0)/c(400,0)/d(0,200) 组外。
  * e-visible=left→c（水平 y=24，穿过隐藏成员 a/b 的旧矩形）；
- * e-hidden=a→d（竖直 x=80，a 在折叠组内）。未注册端口 → 中心锚点回退。 */
+ * e-hidden=a→d（跨组边，保留并锚定折叠卡片边缘）；
+ * e-internal=a→b（两端同属折叠组，内部边不挂载）。未注册端口 → 中心锚点回退。 */
 function buildGraph(): CanvasGraphState {
   let graph = createGraph();
   for (const [id, x, y] of [
@@ -36,6 +38,11 @@ function buildGraph(): CanvasGraphState {
     id: 'e-hidden',
     from: { nodeId: 'a', portId: 'out' },
     to: { nodeId: 'd', portId: 'in' },
+  });
+  graph = addEdge(graph, {
+    id: 'e-internal',
+    from: { nodeId: 'a', portId: 'out' },
+    to: { nodeId: 'b', portId: 'in' },
   });
   // 直接折叠（不经让位）：保持 c 坐标固定，悬停点按图面常数给。
   return collapseGroup(graph, 'g1');
@@ -71,12 +78,15 @@ function hover(target: HTMLElement, x: number, y: number): string | undefined {
   return path?.getAttribute('data-fl-edge') ?? undefined;
 }
 
-describe('折叠组命中面（票 10 复核 P0）', () => {
-  it('折叠组内边不悬停：e-hidden 路径中点无悬停钩子', () => {
+describe('折叠组命中面（票 10 复核 P0 / 票 21）', () => {
+  it('内部边不挂载不悬停；跨组边保留并锚定卡片边缘、仍可悬停', () => {
     const f = mountView();
     try {
       expect(f.target.querySelector('[data-fl-edge="e-visible"]')).not.toBeNull();
-      expect(hover(f.target, 80, 150)).toBeUndefined();
+      expect(f.target.querySelector('[data-fl-edge="e-hidden"]')).not.toBeNull();
+      expect(f.target.querySelector('[data-fl-edge="e-internal"]')).toBeNull();
+      // e-hidden 现从卡片下缘 (80,44) 竖直连到 d 中心 (80,224)；中点可悬停
+      expect(hover(f.target, 80, 150)).toBe('e-hidden');
     } finally {
       f.teardown();
     }

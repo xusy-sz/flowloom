@@ -6,7 +6,14 @@
  * 相邻顶点间各自走形状段。本模块只产纯几何（顶点列/切向/命中折线）与词表解析
  * （edgeShape 词表宿主数据透传内核只搬运——color/typeId 可选键同款姿态），不产
  * 渲染方言（d 串归 link-render）。 */
-import type { CanvasNode, CanvasSubgraph, EdgeShape, NodeTypeDef, PortRef } from './types';
+import type {
+  CanvasGroup,
+  CanvasNode,
+  CanvasSubgraph,
+  EdgeShape,
+  NodeTypeDef,
+  PortRef,
+} from './types';
 import type { NodeRegistry } from './registry';
 import { effectiveNodeDef } from './subgraph-ports';
 import { linkControlPoints } from './link';
@@ -40,6 +47,8 @@ export interface ShapeWorld {
   registry: NodeRegistry;
   nodes: readonly CanvasNode[];
   subgraphs?: readonly CanvasSubgraph[];
+  /** 组表（票 21 可选）：跨组边折叠端锚定用；形状解析本身不消费。 */
+  groups?: readonly CanvasGroup[];
   /** 全局缺省（渲染层 props 贯入的旁边带——undefined='bezier'）。 */
   edgeShape?: EdgeShape;
 }

@@ -26,6 +26,7 @@ import {
   collapsedMemberIds,
   edgeShapeOf,
   edgeWaypoints,
+  isInternalCollapsedEdge,
   nodeRect,
   portAnchor as anchorOf,
   portPositions,
@@ -134,7 +135,7 @@ export function linkRenderModel(
 ): LinkRenderModel {
   // 节点索引一遍建（票 15 裁定 B）：逐边锚点 O(1)，粗筛与 portAnchor 共用。
   const nodeIndex = new Map(graph.nodes.map((node) => [node.id, node]));
-  const world: PortWorld = { ...source, nodes: graph.nodes, nodeIndex };
+  const world: PortWorld = { ...source, nodes: graph.nodes, nodeIndex, groups: graph.groups };
   // 折叠组成员隐藏集（票 10）：成员节点上的边与端口点不挂载（图数据不动）。
   const hiddenNodes = collapsedMemberIds(graph.groups);
   const scale = extras.scale ?? 1;
@@ -236,8 +237,8 @@ function candidateEdges(
   return culled.filter(
     (edge) =>
       edge.id !== filters.movedEdgeId &&
-      !filters.hiddenNodes.has(edge.from.nodeId) &&
-      !filters.hiddenNodes.has(edge.to.nodeId),
+      // 票 21：只隐藏两端同属一个折叠组的内部边；跨组边保留（端点锚点走卡片边缘）
+      !isInternalCollapsedEdge(edge, graph.groups),
   );
 }
 

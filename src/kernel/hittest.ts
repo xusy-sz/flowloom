@@ -113,6 +113,9 @@ export interface PortWorld extends PortSource {
   /** id→节点索引（票 15 裁定 B，可选）：渲染层每趟建一次、逐边锚定 O(1)；缺省=
    * 线性 find 回退（内核加法、向后兼容——不传索引的存量调用零变化）。 */
   nodeIndex?: ReadonlyMap<string, CanvasNode>;
+  /** 组表（票 21 可选）：跨组边的折叠端锚定到卡片边缘；缺省=无折叠锚定（旧调用
+   * 逐字不变）。 */
+  groups?: readonly CanvasGroup[];
 }
 
 /** 端口几何（图坐标）：入在左缘、出在右缘，**行心锚定**（票 22 chrome 行化——第 i

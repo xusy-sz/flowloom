@@ -1,4 +1,4 @@
-import { ANIM_EASING, DEFAULT_EDGE_SHAPE, DEFAULT_KEY_BINDINGS, DEFAULT_VIEWPORT_LIMITS, EMPTY_EDGES, FIT_VIEW_MARGIN, NODE_HEADER_HEIGHT, PASTE_OFFSET_PX, PORT_ROW_HEIGHT, SUBGRAPH_TYPE_ID, TAB_TRAVERSAL_CONDITION, TAB_TRAVERSAL_CONDITION as TAB_TRAVERSAL_CONDITION$1, TITLE_DATA_KEY, WIDGET_BLOCK_TAIL, addEdge, addNode, alignNodes, applyExternalChangeSet, autoLayoutNodes, bezierPointAt, boundsToRect, boxRect, centerViewportOn, clampNavPath, clipboardFromSelection, collapseGroupLayout, collapsedMemberIds, compileEntryTimeline, computeSnap, connectSelectionTo, containerViewAt, convertSelectionToSubgraph, createCommandTable, createGraph, createSnapshotStore, createViewportMemory, describeChange, diffExternalGraph, displayNodeTitle, distributeNodes, dragGapSegment, duplicateSelection, edgeArrowDirection, edgeIdOf, edgeShapeOf, edgeWaypoints, effectiveNodeDef, entryCameraViewport, entryOffsetVector, exportBounds, firstAllowedPortOn, fitSelectedGroupsToContents, fitView, gapBetween, globalNodeIds, graphBounds, graphToScreen, groupContainingAll, groupIdOf, hasEdgeBetween, hitTestEdgePath, hitTestGroup, hitTestGroupHeader, hitTestNode, hitTestPort, hitTestSelectableEdge, hittableNodes, initialLinkMachineState, initialRerouteMachineState, initialSelectionMachineState, initialViewportMachineState, isEdgeFrozen, isNodeLocked, isReservedNode, keyComboFrom, linkControlPoints, moveNode, moveNodes, moveNodesTo, nextEdgeSeq, nextGroupSeq, nodeById, nodeCategoryColor, nodeChrome, nodeContentSize, nodeCustomTitle, nodeLowTier, nodeRect, nodeRectsOf, nodeSize, nodeWidgets, nodesBounding, orderedAxisNodes, parseClipboard, partialEdgePoints, pasteClipboard, pastedAt, portAnchor, portPositions, portRefOf, portRowPairs, pruneSelection, pruneSubgraphCascades, rectToBounds, rectsIntersect, reduceLinkEvent, reduceRerouteEvent, reduceSelectionEvent, reduceViewportEvent, removeEdge, removeNode, resizeGroupToBounds, resolveAnimationConfig, resolveConnectionRules, resolveContextHit, resolveLodThresholds, resolveLodTier, resolveNodeLocks, resolveSnapOptions, screenToGraph, selectEdgeSelection, selectedEdges, selectedNodes, selectionAnchor, serializeClipboard, shapePolyline, stackNodes, stepCorners, subgraphById, subgraphConversionLocked, subgraphDefaultName, subgraphIdOf, toUiFormat, toggleGroup, toggleNodeCollapse, traverseSelection, tweenViewport, updateEdgeData, updateNodeData, viewportFocus, visibleEdges, visibleGraphRect, visibleGroups, visibleNodes, widgetRowHeight, withContainer, withoutCollapsedMembers, zoomAt, zoomTo } from "./kernel.js";
+import { ANIM_EASING, DEFAULT_EDGE_SHAPE, DEFAULT_KEY_BINDINGS, DEFAULT_VIEWPORT_LIMITS, EMPTY_EDGES, FIT_VIEW_MARGIN, NODE_HEADER_HEIGHT, PASTE_OFFSET_PX, PORT_ROW_HEIGHT, SUBGRAPH_TYPE_ID, TAB_TRAVERSAL_CONDITION, TAB_TRAVERSAL_CONDITION as TAB_TRAVERSAL_CONDITION$1, TITLE_DATA_KEY, WIDGET_BLOCK_TAIL, addEdge, addNode, alignNodes, applyExternalChangeSet, autoLayoutNodes, bezierPointAt, boundsToRect, boxRect, centerViewportOn, clampNavPath, clipboardFromSelection, collapseGroupLayout, collapsedMemberIds, compileEntryTimeline, computeSnap, connectSelectionTo, containerViewAt, convertSelectionToSubgraph, createCommandTable, createGraph, createSnapshotStore, createViewportMemory, describeChange, diffExternalGraph, displayNodeTitle, distributeNodes, dragGapSegment, duplicateSelection, edgeArrowDirection, edgeIdOf, edgeShapeOf, edgeWaypoints, effectiveNodeDef, entryCameraViewport, entryOffsetVector, exportBounds, firstAllowedPortOn, fitSelectedGroupsToContents, fitView, gapBetween, globalNodeIds, graphBounds, graphToScreen, groupContainingAll, groupIdOf, hasEdgeBetween, hitTestEdgePath, hitTestGroup, hitTestGroupHeader, hitTestNode, hitTestPort, hitTestSelectableEdge, hittableNodes, initialLinkMachineState, initialRerouteMachineState, initialSelectionMachineState, initialViewportMachineState, isEdgeFrozen, isInternalCollapsedEdge, isNodeLocked, isReservedNode, keyComboFrom, linkControlPoints, moveNode, moveNodes, moveNodesTo, nextEdgeSeq, nextGroupSeq, nodeById, nodeCategoryColor, nodeChrome, nodeContentSize, nodeCustomTitle, nodeLowTier, nodeRect, nodeRectsOf, nodeSize, nodeWidgets, nodesBounding, orderedAxisNodes, parseClipboard, partialEdgePoints, pasteClipboard, pastedAt, portAnchor, portPositions, portRefOf, portRowPairs, pruneSelection, pruneSubgraphCascades, rectToBounds, rectsIntersect, reduceLinkEvent, reduceRerouteEvent, reduceSelectionEvent, reduceViewportEvent, removeEdge, removeNode, resizeGroupToBounds, resolveAnimationConfig, resolveConnectionRules, resolveContextHit, resolveLodThresholds, resolveLodTier, resolveNodeLocks, resolveSnapOptions, screenToGraph, selectEdgeSelection, selectedEdges, selectedNodes, selectionAnchor, serializeClipboard, shapePolyline, stackNodes, stepCorners, subgraphById, subgraphConversionLocked, subgraphDefaultName, subgraphIdOf, toUiFormat, toggleGroup, toggleNodeCollapse, traverseSelection, tweenViewport, updateEdgeData, updateNodeData, viewportFocus, visibleEdges, visibleGraphRect, visibleGroups, visibleNodes, widgetRowHeight, withContainer, withoutCollapsedMembers, zoomAt, zoomTo } from "./kernel.js";
 import { readable } from "svelte/store";
 import "svelte/internal/disclose-version";
 import * as $ from "svelte/internal/client";
@@ -2242,7 +2242,8 @@ function linkRenderModel(source, graph, gesture, extras = {}) {
 	const world = {
 		...source,
 		nodes: graph.nodes,
-		nodeIndex
+		nodeIndex,
+		groups: graph.groups
 	};
 	const hiddenNodes = collapsedMemberIds(graph.groups);
 	const scale = extras.scale ?? 1;
@@ -2308,7 +2309,7 @@ function edgeViews(world, graph, filters) {
 /** 候选边：剔除粗筛先行（bbox 相交，**先于**锚点/路径串），再摘改连在途的隐藏边
 * （曲线与中继点一并隐藏）与折叠组相关边（票 10）。 */
 function candidateEdges(world, graph, filters) {
-	return (filters.cull === void 0 ? graph.edges : visibleEdges(world, graph.edges, filters.cull.rect, filters.cull)).filter((edge) => edge.id !== filters.movedEdgeId && !filters.hiddenNodes.has(edge.from.nodeId) && !filters.hiddenNodes.has(edge.to.nodeId));
+	return (filters.cull === void 0 ? graph.edges : visibleEdges(world, graph.edges, filters.cull.rect, filters.cull)).filter((edge) => edge.id !== filters.movedEdgeId && !isInternalCollapsedEdge(edge, graph.groups));
 }
 /** 候选边 → waypoints/生效形状（唯一的几何展开点——剔除后只对候选边调用）。 */
 function edgeWaypointsOf(world, edges, shapes) {
@@ -3899,7 +3900,8 @@ function buildPaths(input) {
 	const world = {
 		...input.source,
 		nodes: input.graph.nodes,
-		nodeIndex: new Map(input.graph.nodes.map((node) => [node.id, node]))
+		nodeIndex: new Map(input.graph.nodes.map((node) => [node.id, node])),
+		groups: input.graph.groups
 	};
 	const shapes = {
 		...world,
@@ -3910,6 +3912,7 @@ function buildPaths(input) {
 	const radius = 6 / (input.scale > 0 ? input.scale : 1);
 	const paths = [];
 	for (const edge of input.graph.edges) {
+		if (isInternalCollapsedEdge(edge, input.graph.groups)) continue;
 		if ((edge.reroutes?.length ?? 0) > 0) continue;
 		const waypoints = edgeWaypoints(world, edge);
 		paths.push({
@@ -5442,6 +5445,7 @@ var EdgeGrowthImpl = class {
 			registry: this.spec.host.controller.registry,
 			nodes: graph.nodes,
 			subgraphs: graph.subgraphs,
+			groups: graph.groups,
 			edgeShape: this.spec.host.edgeShape()
 		};
 		const d = edgePrefixPath(edgeWaypoints(world, edge), edgeShapeOf(world, edge), progress);
@@ -9287,7 +9291,8 @@ function edgeCutTarget(deps, edgeId) {
 	const world = {
 		registry: deps.controller.registry,
 		subgraphs: graph.subgraphs,
-		nodes: graph.nodes
+		nodes: graph.nodes,
+		groups: graph.groups
 	};
 	const points = pathPoints(edgeWaypoints(world, edge), edgeShapeOf(world, edge));
 	const screen = graphToScreen(deps.viewport(), polylineMidpoint(points));

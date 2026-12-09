@@ -170,6 +170,7 @@ function edgeCutTarget(deps: EdgeToolsDeps, edgeId: string): EdgeCutTarget | und
     registry: deps.controller.registry,
     subgraphs: graph.subgraphs,
     nodes: graph.nodes,
+    groups: graph.groups,
   };
   const points = pathPoints(edgeWaypoints(world, edge), edgeShapeOf(world, edge));
   const screen = graphToScreen(deps.viewport(), polylineMidpoint(points));

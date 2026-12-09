@@ -226,6 +226,7 @@ class EdgeGrowthImpl implements EdgeGrowth {
       registry: this.spec.host.controller.registry,
       nodes: graph.nodes,
       subgraphs: graph.subgraphs,
+      groups: graph.groups,
       edgeShape: this.spec.host.edgeShape(),
     };
     const d = edgePrefixPath(edgeWaypoints(world, edge), edgeShapeOf(world, edge), progress);
